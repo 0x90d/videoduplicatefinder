@@ -118,4 +118,17 @@ public class VideoStreamDecoderTests {
 		Assert.True(vsd.TryDecodeFrame(out _, TimeSpan.FromSeconds(1)),
 			"second position failed after idling past the timeout — the deadline was not re-armed per call");
 	}
+
+	[SkippableFact]
+	public void TryDecodeFrame_Hevc10Bit_MultiplePositionsDecodeWithoutThrowing() {
+		Skip.If(!_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
+		Skip.If(_fixture.HEVC_10bit == null, "HEVC 10-bit test video not generated");
+
+		using var vsd = new VideoStreamDecoder(_fixture.HEVC_10bit!);
+
+		foreach (double pos in new[] { 0.0, 0.5, 1.0, 1.5 }) {
+			bool decoded = vsd.TryDecodeFrame(out _, TimeSpan.FromSeconds(pos));
+			Assert.True(decoded, $"TryDecodeFrame returned false at pos={pos:F2}s on HEVC 10-bit clip");
+		}
+	}
 }
