@@ -24,7 +24,7 @@ namespace VDF.GUI.Tests;
 /// </summary>
 public class LocaleParityTests {
 
-	static string LocalesFolder() {
+	internal static string LocalesFolder() {
 		// Walk up from the test bin folder to the repo root.
 		var dir = new DirectoryInfo(AppContext.BaseDirectory);
 		while (dir != null && !File.Exists(Path.Combine(dir.FullName, "VDF.GUI", "Assets", "Locales", "en.json")))
