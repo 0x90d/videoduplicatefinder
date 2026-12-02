@@ -1,0 +1,45 @@
+// /*
+//     Copyright (C) 2026 0x90d
+//     This file is part of VideoDuplicateFinder
+//     VideoDuplicateFinder is free software: you can redistribute it and/or modify
+//     it under the terms of the GNU Affero General Public License as published by
+//     the Free Software Foundation, either version 3 of the License, or
+//     (at your option) any later version.
+//     VideoDuplicateFinder is distributed in the hope that it will be useful,
+//     but WITHOUT ANY WARRANTY without even the implied warranty of
+//     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//     GNU Affero General Public License for more details.
+//     You should have received a copy of the GNU Affero General Public License
+//     along with VideoDuplicateFinder.  If not, see <http://www.gnu.org/licenses/>.
+// */
+//
+namespace VDF.GUI.Tests;
+
+public class LanguageServiceTests {
+
+	static readonly string[] Locales = { "de", "en", "es", "fr", "ko", "pt", "ru", "zh-Hans" };
+
+	[Theory]
+	[InlineData("de", "de")]
+	[InlineData("ZH-hans", "zh-Hans")]
+	// Issue #943: Chinese Windows reports "zh", and the only Chinese file is zh-Hans.json.
+	[InlineData("zh", "zh-Hans")]
+	[InlineData("zh-CN", "zh-Hans")]
+	[InlineData("pt-BR", "pt")]
+	// Traditional Chinese must not get the Simplified file.
+	[InlineData("zh-TW", "zh-TW")]
+	[InlineData("zh-Hant", "zh-Hant")]
+	[InlineData("ja", "ja")]
+	[InlineData("zh_CN", "zh_CN")]
+	public void ToAvailableLanguage_PicksTheLocaleFileForTheCode(string code, string expected) =>
+		Assert.Equal(expected, LanguageService.ToAvailableLanguage(code, Locales));
+
+	[Fact]
+	public void ToAvailableLanguage_MapsChineseToAShippedLocaleFile() {
+		var shipped = Directory.GetFiles(LocaleParityTests.LocalesFolder(), "*.json")
+			.Select(Path.GetFileNameWithoutExtension)
+			.ToList();
+
+		Assert.Contains(LanguageService.ToAvailableLanguage("zh", shipped!), shipped);
+	}
+}
