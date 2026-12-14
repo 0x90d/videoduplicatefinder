@@ -64,8 +64,10 @@ namespace VDF.Core.FFTools {
 		// (e.g. a hardware-decode mismatch — issue #795), fall back to process mode for the
 		// rest of the scan after a few failures, with one summary message instead
 		// of a per-file stack-trace storm. Only failures that can mean the binding itself is
-		// broken count (see CountsTowardsSwitchOff), and only until native has decoded a file
+		// broken count (see CountsTowardsSwitchOff), and only until native has decoded a frame
 		// this scan: from then on it demonstrably works and a failure is the file's problem.
+		// A failure counts only once the FFmpeg process has decoded the frames native could
+		// not (see RecordNativeFailure): a file both fail on is damaged, whatever the error.
 		static int _nativeConsecutiveFailures;
 		static bool _nativeDisabledForSession;
 		static volatile bool _nativeHasSucceeded;
@@ -142,7 +144,7 @@ namespace VDF.Core.FFTools {
 		}
 
 		// Per-scan cap on native-failure log output. The circuit breaker above stops counting
-		// once native has decoded a file, so it never trips on a library where working files
+		// once native has decoded a frame, so it never trips on a library where working files
 		// sit among the bad ones, and a scan with many isolated bad files logged a full stack
 		// trace per failure — one report (issue #861) reached an 820 MB log. Total-count tiers
 		// instead: full detail for the first few, a compact line for a while, then only
@@ -164,20 +166,27 @@ namespace VDF.Core.FFTools {
 				: NativeFailureLogMode.Suppressed;
 		}
 
+		/// <summary>
+		/// Counts a native failure towards switching native off, once the FFmpeg process has
+		/// decoded the frames native could not: only then does the failure point at the binding
+		/// rather than the file. Eligibility is checked now, not when native failed, because the
+		/// process can take a while and native may have decoded something meanwhile.
+		/// </summary>
 		internal static void RecordNativeFailure(string file, Exception e, FfmpegErrorCategory category, bool isRetry) {
+			if (_nativeDisabledForSession || !CountsTowardsSwitchOff(category, isRetry, _nativeHasSucceeded))
+				return;
+			if (Interlocked.Increment(ref _nativeConsecutiveFailures) == NativeFailureThreshold) {
+				_nativeDisabledForSession = true;
+				Logger.Instance.Warn(
+					$"Native FFmpeg binding failed on {NativeFailureThreshold} files that the FFmpeg process could decode, before decoding any itself this scan; " +
+					$"using process mode for the rest of this scan. Last error on '{file}': {e.GetType().Name}: {e.Message}. " +
+					$"If this persists, set hardware acceleration to 'none' or disable 'Use native FFmpeg binding'.");
+			}
+		}
+
+		static void LogNativeFailure(string file, Exception e) {
 			if (_nativeDisabledForSession)
 				return;
-			if (CountsTowardsSwitchOff(category, isRetry, _nativeHasSucceeded)) {
-				int n = Interlocked.Increment(ref _nativeConsecutiveFailures);
-				if (n >= NativeFailureThreshold) {
-					_nativeDisabledForSession = true;
-					Logger.Instance.Warn(
-						$"Native FFmpeg binding failed on {n} files before decoding any this scan; using process mode for the rest of this scan. " +
-						$"Last error on '{file}': {e.GetType().Name}: {e.Message}.{BuildNativeFailureDetail(e)} " +
-						$"If this persists, set hardware acceleration to 'none' or disable 'Use native FFmpeg binding'.");
-					return;
-				}
-			}
 			int logged = Interlocked.Increment(ref _nativeFailureLogCount);
 			switch (GetNativeFailureLogMode(logged)) {
 				case NativeFailureLogMode.Full:
@@ -389,7 +398,7 @@ namespace VDF.Core.FFTools {
 		/// <paramref name="failureCategory"/> reports the classified cause of a failure so the
 		/// caller can decide whether that fallback is worth attempting at all (#867).
 		/// <paramref name="recordFailure"/> is false for an attempt the caller retries in software,
-		/// so a file still records one failure at most.
+		/// so a file still logs one failure at most.
 		/// </summary>
 		static unsafe bool TryGetGrayBytesFromVideoNativeBatch(
 			FileEntry videoFile,
@@ -399,7 +408,6 @@ namespace VDF.Core.FFTools {
 			Action<int>? onSampleComplete,
 			AVHWDeviceType deviceType,
 			bool recordFailure,
-			bool isRetry,
 			out FfmpegErrorCategory failureCategory,
 			out Exception? failure,
 			out bool decodedOnGpu,
@@ -475,6 +483,10 @@ namespace VDF.Core.FFTools {
 							embeddingSink!.SubmitFrame(videoFile, position, orientation.Apply(
 								ExtractRgb224FromFrame(aiConverter.Convert(srcFrame)), AI.OnnxEmbedder.InputSide, AI.OnnxEmbedder.InputSide, 3));
 						}
+						// One decoded frame proves the binding works. Waiting for the whole file let
+						// damaged files, which fail fast, switch native off before a good file on a
+						// slow share had finished.
+						RecordNativeSuccess();
 
 						onSampleComplete?.Invoke(i + 1);
 					}
@@ -490,11 +502,10 @@ namespace VDF.Core.FFTools {
 			catch (Exception e) {
 				failureCategory = ClassifyNativeFailure(e);
 				failure = e;
-				// One failure recorded per video file (not per position) so the session
-				// circuit breaker reflects per-file native health (issues #793/#795). The
-				// per-sample fallback below still re-attempts native but does not record.
+				// One failure logged per video file (not per position) (issues #793/#795). The
+				// caller counts it towards the switch-off only if the process then decodes the file.
 				if (recordFailure)
-					RecordNativeFailure(videoFile.Path, e, failureCategory, isRetry);
+					LogNativeFailure(videoFile.Path, e);
 				return false;
 			}
 		}
@@ -569,11 +580,12 @@ namespace VDF.Core.FFTools {
 					RecordNativeSuccess();
 				}
 				catch (Exception e) {
-					// One failure recorded per video file; the per-frame fallback below still
-					// re-attempts native but does not record (issues #793/#795). A file the gate
-					// decodes is already fully sampled, so a failure here comes from the file, as
-					// for any other re-open of a fully sampled file (see IsRetry).
-					RecordNativeFailure(filePath, e, ClassifyNativeFailure(e), isRetry: true);
+					// One failure logged per video file; the per-frame fallback below still
+					// re-attempts native but does not log (issues #793/#795). It never counts
+					// towards the switch-off: a file the gate decodes is already fully sampled, so
+					// a failure here comes from the file, as for any other re-open of a fully
+					// sampled file (see IsRetry).
+					LogNativeFailure(filePath, e);
 				}
 			}
 
@@ -678,7 +690,7 @@ namespace VDF.Core.FFTools {
 
 					if (convertedFrame.data[0] == null)
 						throw new Exception("Converted frame has no data[0] (null).");
-
+					RecordNativeSuccess(); // a decoded frame proves the binding works
 
 					if (isRgbFrame) {
 						return orientation.Apply(ExtractRgb224FromFrame(convertedFrame), AI.OnnxEmbedder.InputSide, AI.OnnxEmbedder.InputSide, 3);
@@ -1073,6 +1085,9 @@ namespace VDF.Core.FFTools {
 			}
 
 			int tooDarkCounter = 0;
+			// Native's software-decode failure, counted once the process fallback shows the file decodes.
+			Exception? nativeFailure = null;
+			FfmpegErrorCategory nativeFailureCategory = FfmpegErrorCategory.Unknown;
 
 			// Native batch path: open file + decoder + sws context once, walk all positions.
 			// The for-loop fallback below recreates them per position, so on a 4-position scan
@@ -1090,7 +1105,9 @@ namespace VDF.Core.FFTools {
 					}
 				};
 				bool decoded = TryGetGrayBytesFromVideoNativeBatch(videoFile, positions, maxSamplingDurationSeconds, ref tooDarkCounter, reportProgress,
-					deviceType, recordFailure: !hardware, isRetry, out FfmpegErrorCategory nativeFailureCategory, out Exception? hardwareFailure, out bool decodedOnGpu, embeddingSink);
+					deviceType, recordFailure: !hardware, out nativeFailureCategory, out Exception? hardwareFailure, out bool decodedOnGpu, embeddingSink);
+				if (!hardware)
+					nativeFailure = hardwareFailure;
 				// A hardware-configured decode that silently ran in software is neither a success nor a rescue.
 				if (decoded && decodedOnGpu)
 					RecordHardwareSuccess();
@@ -1102,7 +1119,7 @@ namespace VDF.Core.FFTools {
 					// damaged one.
 					deviceType = AVHWDeviceType.AV_HWDEVICE_TYPE_NONE;
 					decoded = TryGetGrayBytesFromVideoNativeBatch(videoFile, positions, maxSamplingDurationSeconds, ref tooDarkCounter, reportProgress,
-						deviceType, recordFailure: true, isRetry, out nativeFailureCategory, out _, out _, embeddingSink);
+						deviceType, recordFailure: true, out nativeFailureCategory, out nativeFailure, out _, embeddingSink);
 					if (decoded) {
 						RecordHardwareRescue();
 						LogSoftwareFallback(videoFile.Path, hardwareFailure!);
@@ -1191,6 +1208,10 @@ namespace VDF.Core.FFTools {
 				}
 				onSampleComplete?.Invoke(i + 1);
 			}
+			// Every missing frame decoded after native failed on the file: native may be at fault.
+			// Frames GetThumbnail decoded natively mark native as working, so they do not count.
+			if (nativeFailure != null && missingPositions > 0)
+				RecordNativeFailure(videoFile.Path, nativeFailure, nativeFailureCategory, isRetry);
 			if (missingPositions > 0 && tooDarkCounter == missingPositions) {
 				videoFile.Flags.Set(EntryFlags.TooDark);
 				Logger.Instance.Warn($"Graybytes too dark of: {videoFile.Path}");

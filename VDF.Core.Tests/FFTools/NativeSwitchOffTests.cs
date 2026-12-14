@@ -25,7 +25,7 @@ public class NativeSwitchOffCollection { }
 /// <summary>
 /// Native FFmpeg switches itself off for the rest of a scan only on evidence that the binding
 /// itself is broken: failures that could be the binding's, on files sampled for the first
-/// time, before native has decoded anything.
+/// time that the FFmpeg process could decode, before native has decoded anything.
 /// </summary>
 [Collection(nameof(NativeSwitchOffTests))] // the switch-off state is static
 public class NativeSwitchOffTests : IDisposable {
@@ -35,6 +35,7 @@ public class NativeSwitchOffTests : IDisposable {
 
 	public void Dispose() => FfmpegEngine.UseNativeBinding = _useNativeBinding;
 
+	/// <summary>Native failures on files the FFmpeg process then decoded, as sampling records them.</summary>
 	static void Fail(int times, FfmpegErrorCategory category, bool isRetry = false) {
 		for (int i = 0; i < times; i++)
 			FfmpegEngine.RecordNativeFailure($"file{i}.mp4", new Exception("decode failed"), category, isRetry);

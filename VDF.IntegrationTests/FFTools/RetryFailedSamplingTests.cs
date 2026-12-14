@@ -55,7 +55,7 @@ public class RetryFailedSamplingTests {
 
 	/// <summary>
 	/// A file with no video stream: native decoding fails with "Stream not found", which the
-	/// classifier cannot place, so it counts towards the switch-off unless the file is a retry.
+	/// classifier cannot place, and the FFmpeg process fails on it too.
 	/// </summary>
 	string AudioOnlyFile() {
 		string path = Path.Combine(_fixture.TempDir, "audio_only.mp4");
@@ -111,16 +111,20 @@ public class RetryFailedSamplingTests {
 		Assert.False(FfmpegEngine.NativeDisabledForSession);
 	}
 
+	/// <summary>
+	/// A damaged file sampled for the first time: the FFmpeg process fails on it as well, so
+	/// it is the file that is broken, not the binding. Five of them among a rescan's new files
+	/// switched native off for the whole scan.
+	/// </summary>
 	[SkippableFact]
-	public void FilesSampledForTheFirstTime_StillSwitchItOff() {
+	public void FilesThatTheProcessCannotDecodeEither_DoNotSwitchItOff() {
 		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
 		Skip.If(!_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
 		string path = AudioOnlyFile();
 		using var guard = NativeSoftwareDecode();
 
-		// The same file and failures as above, so the two tests above can fail.
 		FailFiveTimes(() => AudioOnlyEntry(path));
-		Assert.True(FfmpegEngine.NativeDisabledForSession);
+		Assert.False(FfmpegEngine.NativeDisabledForSession);
 	}
 
 	[SkippableFact]
