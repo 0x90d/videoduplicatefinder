@@ -410,12 +410,10 @@ namespace VDF.Core.FFTools {
 			bool recordFailure,
 			out FfmpegErrorCategory failureCategory,
 			out Exception? failure,
-			out bool decodedOnGpu,
 			AI.IEmbeddingFrameSink? embeddingSink = null) {
 			const int N = 32;
 			failureCategory = FfmpegErrorCategory.Unknown;
 			failure = null;
-			decodedOnGpu = false;
 			try {
 				FfmpegLogCapture.Reset();
 				using var vsd = new VideoStreamDecoder(videoFile.Path, deviceType);
@@ -483,10 +481,14 @@ namespace VDF.Core.FFTools {
 							embeddingSink!.SubmitFrame(videoFile, position, orientation.Apply(
 								ExtractRgb224FromFrame(aiConverter.Convert(srcFrame)), AI.OnnxEmbedder.InputSide, AI.OnnxEmbedder.InputSide, 3));
 						}
-						// One decoded frame proves the binding works. Waiting for the whole file let
-						// damaged files, which fail fast, switch native off before a good file on a
-						// slow share had finished.
+						// One decoded frame proves the binding works, and one frame from the GPU that
+						// hardware decoding does. Waiting for the whole file let damaged files, which
+						// fail fast, switch them off before a good file on a slow share had finished.
+						// A hardware-configured decode that silently ran in software proves nothing
+						// about the GPU.
 						RecordNativeSuccess();
+						if (vsd.DecodedOnGpu)
+							RecordHardwareSuccess();
 
 						onSampleComplete?.Invoke(i + 1);
 					}
@@ -496,7 +498,6 @@ namespace VDF.Core.FFTools {
 					aiConverter?.Dispose();
 				}
 				RecordNativeSuccess();
-				decodedOnGpu = vsd.DecodedOnGpu;
 				return true;
 			}
 			catch (Exception e) {
@@ -1105,12 +1106,9 @@ namespace VDF.Core.FFTools {
 					}
 				};
 				bool decoded = TryGetGrayBytesFromVideoNativeBatch(videoFile, positions, maxSamplingDurationSeconds, ref tooDarkCounter, reportProgress,
-					deviceType, recordFailure: !hardware, out nativeFailureCategory, out Exception? hardwareFailure, out bool decodedOnGpu, embeddingSink);
+					deviceType, recordFailure: !hardware, out nativeFailureCategory, out Exception? hardwareFailure, embeddingSink);
 				if (!hardware)
 					nativeFailure = hardwareFailure;
-				// A hardware-configured decode that silently ran in software is neither a success nor a rescue.
-				if (decoded && decodedOnGpu)
-					RecordHardwareSuccess();
 				if (!decoded && hardware) {
 					// Hardware decoders reject individual files (a profile, resolution or stream
 					// quirk) that decode fine in software, and the process fallback would use the
@@ -1119,7 +1117,7 @@ namespace VDF.Core.FFTools {
 					// damaged one.
 					deviceType = AVHWDeviceType.AV_HWDEVICE_TYPE_NONE;
 					decoded = TryGetGrayBytesFromVideoNativeBatch(videoFile, positions, maxSamplingDurationSeconds, ref tooDarkCounter, reportProgress,
-						deviceType, recordFailure: true, out nativeFailureCategory, out nativeFailure, out _, embeddingSink);
+						deviceType, recordFailure: true, out nativeFailureCategory, out nativeFailure, embeddingSink);
 					if (decoded) {
 						RecordHardwareRescue();
 						LogSoftwareFallback(videoFile.Path, hardwareFailure!);
