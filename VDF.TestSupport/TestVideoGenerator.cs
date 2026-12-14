@@ -106,6 +106,16 @@ public static class TestVideoGenerator {
 			$"-c:v libx264 -preset ultrafast -crf 23 -pix_fmt yuv420p \"{outputPath}\"");
 
 	/// <summary>
+	/// 4s MPEG-4 Part 2 AVI with B-frames: a test pattern for 2s, then color bars, all in one
+	/// GOP. AVI stores no presentation timestamps, so its keyframe decodes without a pts, as in
+	/// many real AVI files; a seek into the bars must still decode forward to them.
+	/// </summary>
+	public static bool GenerateMpeg4Avi_NoKeyframePts(string ffmpegPath, string outputPath) =>
+		RunFfmpeg(ffmpegPath,
+			$"-y -f lavfi -i \"testsrc2=duration=2:size=320x240:rate=25 [a]; smptebars=duration=2:size=320x240:rate=25 [b]; [a][b] concat [out0]\" " +
+			$"-c:v mpeg4 -bf 2 -g 100 -q:v 3 \"{outputPath}\"");
+
+	/// <summary>
 	/// H.264 with the bitstream deliberately corrupted via the noise BSF, used to
 	/// regression-test the AVERROR_INVALIDDATA tolerance in <c>VideoStreamDecoder.TryDecodeFrame</c>.
 	/// </summary>

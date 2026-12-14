@@ -262,8 +262,13 @@ namespace VDF.Core.FFTools.FFmpegNative {
 					return false;
 				}
 
-				// Check if we've reached or passed the target position
-				if (_pFrame->pts >= targetPts || _pFrame->pts == ffmpeg.AV_NOPTS_VALUE)
+				// Check if we've reached or passed the target position. Containers without
+				// presentation timestamps (AVI, some WMV) leave pts unset on many frames,
+				// keyframes included; stopping at those returned the keyframe's picture,
+				// seconds early. FFmpeg's best-effort timestamp fills them in from the packet
+				// timing, as the FFmpeg CLI does when it seeks.
+				long framePts = _pFrame->best_effort_timestamp;
+				if (framePts >= targetPts || framePts == ffmpeg.AV_NOPTS_VALUE)
 					break;
 
 				// Not at target yet - discard this frame and decode the next
