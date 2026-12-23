@@ -1,0 +1,192 @@
+// /*
+//     Copyright (C) 2026 0x90d
+//     This file is part of VideoDuplicateFinder
+//     VideoDuplicateFinder is free software: you can redistribute it and/or modify
+//     it under the terms of the GNU Affero General Public License as published by
+//     the Free Software Foundation, either version 3 of the License, or
+//     (at your option) any later version.
+//     VideoDuplicateFinder is distributed in the hope that it will be useful,
+//     but WITHOUT ANY WARRANTY without even the implied warranty of
+//     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//     GNU Affero General Public License for more details.
+//     You should have received a copy of the GNU Affero General Public License
+//     along with VideoDuplicateFinder.  If not, see <http://www.gnu.org/licenses/>.
+// */
+//
+using System.Diagnostics;
+using System.Globalization;
+using VDF.Core;
+using VDF.Core.FFTools;
+using VDF.Core.Utils;
+using VDF.Core.ViewModels;
+using VDF.IntegrationTests.Fixtures;
+
+namespace VDF.IntegrationTests.FFTools;
+
+/// <summary>
+/// #935 with real files: excerpts cut between two one-second fingerprint blocks are found, in both
+/// FFmpeg modes and after re-encoding, and unrelated audio still is not.
+/// </summary>
+[Collection("Ffmpeg")]
+public sealed class PartialClipNearMissScanTests : IDisposable {
+	const int SampleRate = 44100;
+	const int SourceSeconds = 64;
+	const double CutAt = 10.5;
+	const int ClipSeconds = 24;
+
+	readonly FfmpegFixture _fixture;
+	readonly FfmpegStaticStateGuard _stateGuard = new();
+	readonly List<FileEntry> added = new();
+	readonly string dir = Path.Combine(Path.GetTempPath(), $"vdf_nearmiss_{Guid.NewGuid():N}");
+
+	public PartialClipNearMissScanTests(FfmpegFixture fixture) {
+		_fixture = fixture;
+		Directory.CreateDirectory(dir);
+	}
+
+	public void Dispose() {
+		foreach (var e in added)
+			DatabaseUtils.Database.Remove(e);
+		_stateGuard.Dispose();
+		try { Directory.Delete(dir, true); } catch { }
+	}
+
+	/// <summary>Two voices of random notes, 0.2 to 0.6 seconds each, so every stretch sounds different.</summary>
+	static short[] Melody(int seed) {
+		var random = new Random(seed);
+		var samples = new double[SourceSeconds * SampleRate];
+		for (int voice = 0; voice < 2; voice++) {
+			for (int pos = 0; pos < samples.Length;) {
+				int length = (int)((0.2 + random.NextDouble() * 0.4) * SampleRate);
+				double frequency = 220 * Math.Pow(2, random.Next(0, 30) / 12.0);
+				for (int i = 0; i < length && pos + i < samples.Length; i++)
+					samples[pos + i] += 0.3 * Math.Sin(2 * Math.PI * frequency * i / SampleRate) * Math.Min(1, (length - i) / 2000.0);
+				pos += length;
+			}
+		}
+		return Array.ConvertAll(samples, s => (short)(s * short.MaxValue));
+	}
+
+	string WriteWav(string name, ReadOnlySpan<short> samples) {
+		string path = Path.Combine(dir, name);
+		using var w = new BinaryWriter(File.Create(path));
+		int bytes = samples.Length * 2;
+		w.Write("RIFF"u8); w.Write(36 + bytes); w.Write("WAVEfmt "u8); w.Write(16); w.Write((short)1); w.Write((short)1);
+		w.Write(SampleRate); w.Write(SampleRate * 2); w.Write((short)2); w.Write((short)16); w.Write("data"u8); w.Write(bytes);
+		foreach (short s in samples)
+			w.Write(s);
+		return path;
+	}
+
+	string RunFfmpeg(string output, params string[] args) {
+		string path = Path.Combine(dir, output);
+		var psi = new ProcessStartInfo(FfmpegEngine.FFmpegPath) { RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+		foreach (string a in new[] { "-hide_banner", "-loglevel", "error", "-y" }.Concat(args).Append(path))
+			psi.ArgumentList.Add(a);
+		using var p = Process.Start(psi)!;
+		string err = p.StandardError.ReadToEnd();
+		p.WaitForExit();
+		Assert.True(p.ExitCode == 0, $"ffmpeg failed: {err}");
+		return path;
+	}
+
+	/// <summary>A video of moving pictures starting at <paramref name="from"/>, with the given stretch of the melody.</summary>
+	string MakeVideo(string name, short[] melody, double from, int seconds, params string[] audioCodec) {
+		string wav = WriteWav(name + ".wav", melody.AsSpan((int)(from * SampleRate), seconds * SampleRate));
+		return RunFfmpeg(name, [
+			"-f", "lavfi", "-i", $"testsrc2=size=160x120:rate=20:duration={SourceSeconds}", "-i", wav,
+			"-filter_complex", string.Create(CultureInfo.InvariantCulture, $"[0:v]trim=start={from}:duration={seconds},setpts=PTS-STARTPTS[v]"),
+			"-map", "[v]", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast", .. audioCodec]);
+	}
+
+	FileEntry Add(string path) {
+		var entry = new FileEntry(new FileInfo(path)) { invalid = false, mediaInfo = FFProbeEngine.GetMediaInfo(path, false) };
+		ScanEngine.ExtractAudioFingerprint(entry);
+		Assert.True(entry.AudioFingerprint!.Length > 10);
+		DatabaseUtils.Database.Add(entry);
+		added.Add(entry);
+		return entry;
+	}
+
+	void UseMode(bool native) {
+		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason ?? "FFmpeg CLI not available");
+		Skip.If(native && !_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
+		FfmpegEngine.UseNativeBinding = native;
+		FfmpegEngine.HardwareAccelerationMode = FFHardwareAccelerationMode.none;
+		FfmpegEngine.CustomFFArguments = string.Empty;
+	}
+
+	static ScanEngine NewEngine(bool native) {
+		var engine = new ScanEngine();
+		engine.Settings.EnablePartialClipDetection = true;
+		engine.Settings.PartialClipRequireVisualMatch = true;
+		engine.Settings.UseNativeFfmpegBinding = native;
+		return engine;
+	}
+
+	[SkippableTheory]
+	[InlineData(false, "pcm_s16le", "clip.mkv")]
+	[InlineData(true, "pcm_s16le", "clip.mkv")]
+	[InlineData(false, "aac", "clip.mp4")]
+	[InlineData(true, "aac", "clip.mp4")]
+	public void ExcerptCutBetweenTwoBlocks_IsFoundByTheScan_WithVisualConfirmation(bool native, string codec, string clipName) {
+		UseMode(native);
+		short[] melody = Melody(935);
+		var source = Add(MakeVideo("source.mkv", melody, 0, SourceSeconds, "-c:a", "pcm_s16le"));
+		var clip = Add(MakeVideo(clipName, melody, CutAt, ClipSeconds, "-c:a", codec, "-b:a", "64k"));
+		float coarse = ScanEngine.SlidingWindowCompare(clip.AudioFingerprint!, source.AudioFingerprint!).similarity;
+		Assert.InRange(coarse, ScanEngine.PartialClipNearMissSimilarity, 0.7999f); // the case #935 is about
+
+		var engine = NewEngine(native);
+		engine.ScanForPartialDuplicates();
+
+		DuplicateItem found = Assert.Single(engine.Duplicates, d => d.Path == clip.Path);
+		Assert.True(found.Similarity > 85, $"similarity {found.Similarity}");
+		Assert.InRange(found.PartialClipOffset.TotalSeconds, CutAt - 0.15, CutAt + 0.15);
+	}
+
+	[SkippableFact]
+	public void UnrelatedAudio_IsNotFound() {
+		UseMode(native: false);
+		Add(MakeVideo("source.mkv", Melody(935), 0, SourceSeconds, "-c:a", "pcm_s16le"));
+		Add(MakeVideo("other.mkv", Melody(1), CutAt, ClipSeconds, "-c:a", "pcm_s16le"));
+
+		var engine = NewEngine(native: false);
+		engine.Settings.PartialClipRequireVisualMatch = false; // the pictures are the same; the audio has to decide
+		engine.ScanForPartialDuplicates();
+
+		Assert.Empty(engine.Duplicates);
+	}
+
+	[SkippableFact]
+	public async Task PairTest_PassesForAnExcerptTheScanFinds() {
+		UseMode(native: false);
+		short[] melody = Melody(935);
+		string source = MakeVideo("source.mkv", melody, 0, SourceSeconds, "-c:a", "pcm_s16le");
+		string clip = MakeVideo("clip.mkv", melody, CutAt, ClipSeconds, "-c:a", "pcm_s16le");
+
+		string report = await NewEngine(native: false).TestFilePairAsync(source, clip);
+
+		Assert.Contains("Best audio match at a sub-second offset: ", report);
+		Assert.Contains("PASS — the shorter video would be detected as a partial clip of the longer one (offset 10.", report);
+	}
+
+	/// <summary>Skipping samples inside the one read gives what cutting the file there would.</summary>
+	[SkippableTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void ShiftedFingerprints_EqualThoseOfAFileCutAtThatPoint(bool native) {
+		UseMode(native);
+		string whole = WriteWav("whole.wav", Melody(935).AsSpan(0, 20 * SampleRate));
+		uint[][] shifted = ChromaprintEngine.ExtractShiftedFingerprints(whole, false)!;
+		Assert.Equal(ChromaprintEngine.SubSecondSteps - 1, shifted.Length);
+
+		for (int k = 1; k < ChromaprintEngine.SubSecondSteps; k++) {
+			string cut = WriteWav($"cut{k}.wav", Melody(935).AsSpan(k * SampleRate / ChromaprintEngine.SubSecondSteps, 20 * SampleRate - k * SampleRate / ChromaprintEngine.SubSecondSteps));
+			uint[] expected = ChromaprintEngine.ExtractFingerprint(cut, false)![..^1];
+			var (similarity, _) = ScanEngine.SlidingWindowCompare(shifted[k - 1], expected);
+			Assert.Equal(expected.Length, shifted[k - 1].Length);
+			Assert.True(similarity > 0.98f, $"shift {k}/8: {similarity}"); // resampling differs at the cut
+		}
+	}
+}

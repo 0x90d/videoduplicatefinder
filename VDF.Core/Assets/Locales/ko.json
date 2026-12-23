@@ -22,6 +22,7 @@
   "Scan.Stage.ComparingDuplicates": "중복 비교",
   "Scan.Stage.ValidatingGroups": "중복 그룹 검증",
   "Scan.Stage.PartialCompare": "부분 클립 비교",
+  "Scan.Stage.PartialNearMiss": "근접한 부분 클립 다시 확인",
   "Scan.Stage.PartialVisualVerify": "부분 클립 확인",
   "Scan.Stage.AiEmbedding": "AI 임베딩 계산 중",
   "Scan.Stage.AiPrepare": "AI 부분 감지: 준비 중",

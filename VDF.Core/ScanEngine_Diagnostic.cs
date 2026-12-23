@@ -407,13 +407,6 @@ namespace VDF.Core {
 			return sb.ToString();
 		}
 
-		/// <summary>
-		/// Lowest audio similarity at which the test suggests lowering the threshold. Unrelated
-		/// audio scores 55% on average and up to about 71%, while an excerpt cut between two
-		/// one-second fingerprint blocks scores 70-80% (#935), so a lower score is no near miss.
-		/// </summary>
-		const float PartialClipNearMissSimilarity = 0.7f;
-
 		// Runs the same gates as ScanForPartialDuplicates for a single pair and
 		// appends the outcome. Returns true when the pair would be detected as a
 		// partial clip.
@@ -482,8 +475,21 @@ namespace VDF.Core {
 			float simThreshold = (float)Settings.PartialClipSimilarityThreshold;
 			// No minimum here, unlike the scan: the scan's early exit skips every offset below the
 			// threshold and returns (0, 0), which this test reported as the best match (#935).
-			var (similarity, offsetSec) = SlidingWindowCompare(clip.AudioFingerprint, source.AudioFingerprint);
+			(float similarity, double offsetSec) = SlidingWindowCompare(clip.AudioFingerprint, source.AudioFingerprint);
 			sb.AppendLine($"Best audio match: {formatSimilarity(similarity)} at offset {formatSeconds(offsetSec)} — required: at least {(Settings.PartialClipSimilarityThreshold * 100).ToString("0.#", inv)}%");
+			if (similarity < simThreshold && similarity >= PartialClipNearMissSimilarity) {
+				// The scan's second look at near misses (RecheckNearMisses).
+				sb.AppendLine("Close to the threshold: reading the shorter video's audio again to compare it at sub-second offsets...");
+				if (extractShiftedFingerprints(clip, CancellationToken.None) is { } shifted) {
+					var (fineSimilarity, fineOffsetSec) = CompareShiftedFingerprints(shifted, source.AudioFingerprint);
+					sb.AppendLine($"Best audio match at a sub-second offset: {formatSimilarity(fineSimilarity)} at offset {formatSeconds(fineOffsetSec)}");
+					if (fineSimilarity > similarity)
+						(similarity, offsetSec) = (fineSimilarity, fineOffsetSec);
+				}
+				else {
+					sb.AppendLine("The audio could not be read again, so the first result stands.");
+				}
+			}
 			if (similarity < simThreshold) {
 				sb.AppendLine("FAIL — the audio similarity is below the configured threshold.");
 				failures.Add($"Best partial clip audio similarity is {formatSimilarity(similarity)} but at least {(Settings.PartialClipSimilarityThreshold * 100).ToString("0.#", inv)}% is required.");

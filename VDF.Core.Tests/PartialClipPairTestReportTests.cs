@@ -33,7 +33,8 @@ public class PartialClipPairTestReportTests {
 	};
 
 	/// <summary>A clip found at 7s in the source, with <paramref name="wrongBits"/> of every 32 bits flipped.</summary>
-	static (bool Detected, string Report, List<string> Failures, List<string> Hints) Test(int wrongBits) {
+	static (bool Detected, string Report, List<string> Failures, List<string> Hints) Test(
+		int wrongBits, Func<uint[], uint[][]?>? read = null) {
 		var random = new Random(935);
 		uint[] source = Enumerable.Range(0, 60).Select(_ => (uint)random.NextInt64(1L << 32)).ToArray();
 		uint mask = (uint)((1L << wrongBits) - 1);
@@ -42,6 +43,7 @@ public class PartialClipPairTestReportTests {
 		var engine = new ScanEngine();
 		engine.Settings.PartialClipSimilarityThreshold = 0.8;
 		engine.Settings.PartialClipRequireVisualMatch = false;
+		engine.extractShiftedFingerprints = (_, _) => read?.Invoke(source);
 		var report = new StringBuilder();
 		List<string> failures = new(), hints = new();
 		bool detected = engine.TestPartialClipPair(report, Video("source.mp4", source), Video("clip.mp4", clip), failures, hints,
@@ -58,6 +60,23 @@ public class PartialClipPairTestReportTests {
 		Assert.Contains("Best audio match: 75.0% at offset 7.0s", report);
 		Assert.Contains("75.0%", Assert.Single(failures));
 		Assert.Contains("below 75.0%", Assert.Single(hints));
+		Assert.Contains("could not be read again", report);
+	}
+
+	[Fact]
+	public void PairThatMatchesAtASubSecondOffset_PassesLikeInAScan() {
+		var (detected, report, failures, hints) = Test(wrongBits: 8, source => {
+			uint[][] shifted = Enumerable.Range(0, 7).Select(_ => new uint[ClipSeconds - 1]).ToArray();
+			shifted[3] = source.Skip(ClipOffset + 1).Take(ClipSeconds - 1).ToArray();
+			return shifted;
+		});
+
+		Assert.True(detected);
+		Assert.Contains("Best audio match: 75.0% at offset 7.0s", report);
+		Assert.Contains("Best audio match at a sub-second offset: 100.0% at offset 7.5s", report);
+		Assert.Contains("PASS", report);
+		Assert.Empty(failures);
+		Assert.Empty(hints);
 	}
 
 	[Fact]

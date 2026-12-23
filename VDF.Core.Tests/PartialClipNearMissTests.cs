@@ -1,0 +1,219 @@
+// /*
+//     Copyright (C) 2026 0x90d
+//     This file is part of VideoDuplicateFinder
+//     VideoDuplicateFinder is free software: you can redistribute it and/or modify
+//     it under the terms of the GNU Affero General Public License as published by
+//     the Free Software Foundation, either version 3 of the License, or
+//     (at your option) any later version.
+//     VideoDuplicateFinder is distributed in the hope that it will be useful,
+//     but WITHOUT ANY WARRANTY without even the implied warranty of
+//     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//     GNU Affero General Public License for more details.
+//     You should have received a copy of the GNU Affero General Public License
+//     along with VideoDuplicateFinder.  If not, see <http://www.gnu.org/licenses/>.
+// */
+//
+using System.Collections.Concurrent;
+using VDF.Core.Utils;
+using VDF.Core.ViewModels;
+
+namespace VDF.Core.Tests;
+
+/// <summary>
+/// #935: an excerpt cut between two one-second blocks of its source scores just below the
+/// threshold. The scan reads such a clip once more and compares it at sub-second offsets.
+/// </summary>
+[Collection("DatabaseUtils")] // ScanForPartialDuplicates reads the shared static database
+public class PartialClipNearMissTests : IDisposable {
+	const int ClipSeconds = 20;
+	const int NearMissBits = 8;   // 75%
+	const int UnrelatedBits = 12; // 62.5%
+	const int MatchingBits = 3;   // 90.6%
+
+	readonly List<FileEntry> added = new();
+	readonly ConcurrentQueue<string> reads = new();
+	readonly string folder = Path.Combine(Path.GetTempPath(), "vdf-nearmiss-" + Guid.NewGuid().ToString("N"));
+	readonly Random random = new(935);
+
+	public void Dispose() {
+		foreach (var e in added)
+			DatabaseUtils.Database.Remove(e);
+	}
+
+	FileEntry Add(string name, uint[] fingerprint) {
+		var entry = new FileEntry {
+			_Path = Path.Combine(folder, name),
+			Folder = folder,
+			FileSize = 1,
+			invalid = false,
+			AudioFingerprint = fingerprint,
+			mediaInfo = new MediaInfo { Duration = TimeSpan.FromSeconds(fingerprint.Length) },
+		};
+		DatabaseUtils.Database.Add(entry);
+		added.Add(entry);
+		return entry;
+	}
+
+	uint[] RandomBlocks(int count) => Enumerable.Range(0, count).Select(_ => (uint)random.NextInt64(1L << 32)).ToArray();
+
+	/// <summary>The source's blocks from <paramref name="start"/> on, with some of every 32 bits flipped.</summary>
+	static uint[] Excerpt(uint[] source, int start, int wrongBits, int count = ClipSeconds) =>
+		source.Skip(start).Take(count).Select(block => block ^ (uint)((1L << wrongBits) - 1)).ToArray();
+
+	/// <summary>What a second read yields for a clip cut half a second before <paramref name="block"/>.</summary>
+	uint[][] ShiftedByHalfASecond(uint[] source, int block) {
+		uint[][] shifted = Enumerable.Range(1, 7).Select(_ => RandomBlocks(ClipSeconds - 1)).ToArray();
+		shifted[3] = Excerpt(source, block, wrongBits: 1, count: ClipSeconds - 1); // index 3 = 4/8 of a second
+		return shifted;
+	}
+
+	ScanEngine NewEngine(Func<FileEntry, uint[][]?> read) {
+		var engine = new ScanEngine();
+		engine.Settings.EnablePartialClipDetection = true;
+		engine.Settings.PartialClipSimilarityThreshold = 0.8;
+		engine.Settings.PartialClipRequireVisualMatch = false; // no frame decoding in this test
+		engine.extractShiftedFingerprints = (entry, _) => {
+			reads.Enqueue(Path.GetFileName(entry.Path));
+			return read(entry);
+		};
+		engine.ElapsedTimer.Start();
+		return engine;
+	}
+
+	[Fact]
+	public void ClipCutBetweenTwoBlocks_IsFoundAtItsSubSecondOffset() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		var clip = Add("clip.mp4", Excerpt(source, 10, NearMissBits));
+		var engine = NewEngine(_ => ShiftedByHalfASecond(source, 11));
+
+		engine.ScanForPartialDuplicates();
+
+		Assert.Equal(2, engine.Duplicates.Count);
+		DuplicateItem found = Assert.Single(engine.Duplicates, d => d.Path == clip.Path);
+		Assert.True(found.Flags.HasFlag(DuplicateFlags.PartialClip));
+		Assert.Equal(10.5, found.PartialClipOffset.TotalSeconds, 6);
+		Assert.Equal(96.9f, found.Similarity, 0.1f);
+	}
+
+	[Fact]
+	public void OnlyNearMissesAreReadAgain() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		Add("matching.mp4", Excerpt(source, 5, MatchingBits, 21));
+		Add("near.mp4", Excerpt(source, 10, NearMissBits, 22));
+		Add("unrelated.mp4", Excerpt(source, 15, UnrelatedBits, 23));
+
+		NewEngine(_ => null).ScanForPartialDuplicates();
+
+		Assert.Equal("near.mp4", Assert.Single(reads));
+	}
+
+	[Fact]
+	public void ClipNearSeveralSources_IsReadOnce_AndGoesToTheOneThatMatches() {
+		uint[] right = RandomBlocks(60);
+		uint[] wrong = RandomBlocks(80);
+		uint[] clipBlocks = Excerpt(right, 10, NearMissBits);
+		for (int i = 0; i < clipBlocks.Length; i++)
+			wrong[30 + i] = clipBlocks[i] ^ 0xFF000000; // also 75%, but not at any sub-second offset
+		Add("wrong.mp4", wrong);
+		var source = Add("right.mp4", right);
+		var clip = Add("clip.mp4", clipBlocks);
+		var engine = NewEngine(_ => ShiftedByHalfASecond(right, 11));
+
+		engine.ScanForPartialDuplicates();
+
+		Assert.Single(reads);
+		Assert.Equal(new[] { clip.Path, source.Path }.Order(), engine.Duplicates.Select(d => d.Path).Order());
+	}
+
+	[Fact]
+	public void FailedRead_LeavesTheEntryAsItWas() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		var clip = Add("clip.mp4", Excerpt(source, 10, NearMissBits));
+		uint[] before = clip.AudioFingerprint!;
+		var flags = clip.Flags;
+		var engine = NewEngine(_ => null);
+
+		engine.ScanForPartialDuplicates();
+
+		Assert.Single(reads);
+		Assert.Empty(engine.Duplicates);
+		Assert.Same(before, clip.AudioFingerprint);
+		Assert.Equal(flags, clip.Flags);
+	}
+
+	[Fact]
+	public void ClipWhoseAudioCrashedTheProcess_IsNotReadAgain() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		// What the crash journal leaves behind: the flag, next to the fingerprint it had.
+		Add("clip.mp4", Excerpt(source, 10, NearMissBits)).Flags.Set(EntryFlags.AudioFingerprintError);
+
+		NewEngine(_ => ShiftedByHalfASecond(source, 11)).ScanForPartialDuplicates();
+
+		Assert.Empty(reads);
+	}
+
+	[Fact]
+	public void ThresholdAtOrBelowTheNearMissLimit_ReadsNothingAgain() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		Add("clip.mp4", Excerpt(source, 10, UnrelatedBits));
+		var engine = NewEngine(_ => null);
+		engine.Settings.PartialClipSimilarityThreshold = 0.65;
+
+		engine.ScanForPartialDuplicates();
+
+		Assert.Empty(reads);
+	}
+
+	[Fact]
+	public void Recheck_IsItsOwnProgressStage() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		Add("a.mp4", Excerpt(source, 10, NearMissBits, 20));
+		Add("b.mp4", Excerpt(source, 15, NearMissBits, 21));
+		var engine = NewEngine(_ => null);
+		var events = new ConcurrentQueue<ScanProgressSnapshot>();
+		engine.Progress += (_, e) => events.Enqueue(e);
+
+		engine.ScanForPartialDuplicates();
+
+		var stage = events.Where(e => e.CurrentStage == "re-checking near-miss clips").ToList();
+		Assert.Equal(0, stage.First().CurrentPosition);
+		Assert.Equal(2, stage.Last().CurrentPosition);
+		Assert.All(stage, e => Assert.Equal(2, e.MaxPosition));
+	}
+
+	[Fact]
+	public async Task Recheck_HonorsPause() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		Add("clip.mp4", Excerpt(source, 10, NearMissBits));
+		var engine = NewEngine(_ => ShiftedByHalfASecond(source, 11));
+		// Pause as soon as the re-check starts; the pair comparison before it honors pause too.
+		engine.Progress += (_, e) => {
+			if (e.CurrentStage == "re-checking near-miss clips" && e.CurrentPosition == 0)
+				engine.pauseTokenSource.IsPaused = true;
+		};
+
+		var scan = Task.Run(engine.ScanForPartialDuplicates);
+		var early = await Task.WhenAny(scan, Task.Delay(TimeSpan.FromMilliseconds(400)));
+		Assert.NotSame(scan, early);
+		Assert.Empty(reads);
+
+		engine.pauseTokenSource.IsPaused = false;
+		await scan.WaitAsync(TimeSpan.FromSeconds(30));
+		Assert.Equal(2, engine.Duplicates.Count);
+	}
+
+	[Fact]
+	public void OffsetIsNeverNegative() {
+		uint[] source = RandomBlocks(60);
+		var (sim, offset) = ScanEngine.CompareShiftedFingerprints(ShiftedByHalfASecond(source, 0), source);
+		Assert.True(sim > 0.9f);
+		Assert.Equal(0, offset);
+	}
+}

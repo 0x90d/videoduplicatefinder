@@ -22,6 +22,7 @@
   "Scan.Stage.ComparingDuplicates": "Duplikate vergleichen",
   "Scan.Stage.ValidatingGroups": "Duplikatgruppen prüfen",
   "Scan.Stage.PartialCompare": "Teilclips vergleichen",
+  "Scan.Stage.PartialNearMiss": "Knapp verfehlte Teilclips erneut prüfen",
   "Scan.Stage.PartialVisualVerify": "Teilclips visuell prüfen",
   "Scan.Stage.AiEmbedding": "KI-Embeddings berechnen",
   "Scan.Stage.AiPrepare": "KI-Teilclips: vorbereiten",

@@ -22,6 +22,7 @@
   "Scan.Stage.ComparingDuplicates": "сравнение дубликатов",
   "Scan.Stage.ValidatingGroups": "проверка групп дубликатов",
   "Scan.Stage.PartialCompare": "сравнение частичных клипов",
+  "Scan.Stage.PartialNearMiss": "повторная проверка почти совпавших клипов",
   "Scan.Stage.PartialVisualVerify": "проверка частичных клипов",
   "Scan.Stage.AiEmbedding": "вычисление векторных представлений ИИ",
   "Scan.Stage.AiPrepare": "ИИ частичное: подготовка",
