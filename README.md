@@ -72,6 +72,8 @@ CLI: `--ai-matching`, `--ai-percent`, `--ai-partial`, `--ai-partial-hit-percent`
 
 > **Prefer the classic interface?** 4.1 introduces a redesigned interface. The final classic-UI build stays available on the [4.0.x release](https://github.com/0x90d/videoduplicatefinder/releases/tag/4.0.x) — databases and settings are compatible both ways.
 
+> **Older PCs:** on x64, VDF needs a CPU with SSE4.2 and POPCNT, a requirement of .NET 11. Without them it does not start. Version [4.1.1](https://github.com/0x90d/videoduplicatefinder/releases/tag/v4.1.1) is the last one that runs on such a CPU (Docker: `ghcr.io/0x90d/vdf-web:4.1.1`). It gets no updates.
+
 > **Upgrading from 3.x:** your scan database is migrated automatically on first load. Cached image hashes are recomputed on the next scan (image processing moved from ImageSharp to FFmpeg); video hashes are unaffected. Downgrading back to 3.x after the migration is not recommended. The last 3.x build remains available on the [3.0.x release](https://github.com/0x90d/videoduplicatefinder/releases/tag/3.0.x).
 
 Available packages per platform:
@@ -284,6 +286,7 @@ Docker is the easiest way to run the Web UI on a NAS, home server, or any Linux 
 ### Requirements
 
 - [Docker](https://docs.docker.com/get-docker/) installed
+- On x64, a CPU with SSE4.2 and POPCNT. For older ones use the image `ghcr.io/0x90d/vdf-web:4.1.1` instead of `latest`, see [Downloads](#downloads)
 
 ### Quick start
 
