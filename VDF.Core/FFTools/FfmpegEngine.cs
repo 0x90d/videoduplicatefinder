@@ -52,6 +52,7 @@ namespace VDF.Core.FFTools {
 				_nativeFailureLogCount = 0;
 				_nativeDisabledForSession = false;
 				_nativeHasSucceeded = false;
+				_confirmedCorruptFiles = 0;
 				_softwareFallbackCount = 0;
 				_hardwareRescueCount = 0;
 				_hardwareHasSucceeded = false;
@@ -74,15 +75,40 @@ namespace VDF.Core.FFTools {
 		const int NativeFailureThreshold = 5;
 
 		/// <summary>
-		/// Whether a native failure counts towards switching native off for the scan. Damaged,
-		/// unreadable and unsupported files fail the same way in process mode, so they say
-		/// nothing about the binding. Neither does a retry (see <see cref="IsRetry"/>).
+		/// Whether a native failure counts towards switching native off for the scan. Unreadable
+		/// and unsupported files fail the same way in process mode, so they say nothing about the
+		/// binding. Neither does a retry (see <see cref="IsRetry"/>). A file native calls damaged
+		/// does count: this is only asked once the process has decoded it, so it was not.
 		/// Hardware failures rarely reach this: sampling retries them in software and records
 		/// only that attempt. They still count when they do, as a broken hardware setup would.
 		/// </summary>
 		internal static bool CountsTowardsSwitchOff(FfmpegErrorCategory category, bool isRetry, bool nativeHasSucceeded) =>
 			!nativeHasSucceeded && !isRetry &&
-			category is FfmpegErrorCategory.Unknown or FfmpegErrorCategory.LibraryLoad or FfmpegErrorCategory.HardwareAcceleration;
+			category is FfmpegErrorCategory.Unknown or FfmpegErrorCategory.LibraryLoad or FfmpegErrorCategory.HardwareAcceleration
+				or FfmpegErrorCategory.CorruptOrTruncated;
+
+		// Files native called damaged and the FFmpeg process could not decode either.
+		static int _confirmedCorruptFiles;
+		const int ConfirmedCorruptFilesForTrust = 3;
+
+		/// <summary>
+		/// Whether native may call a file damaged without asking the FFmpeg process for a second
+		/// opinion. A broken binding can make every good file look damaged, and believing it would
+		/// mark the whole library as failed. So it takes proof first: native has decoded something
+		/// this scan, or the process agreed about the first few files and disagreed about none.
+		/// A retry needs none: the file already failed in an earlier scan.
+		/// </summary>
+		static bool TrustsNativeCorruptVerdict(bool isRetry) =>
+			isRetry || _nativeHasSucceeded ||
+			(Volatile.Read(ref _confirmedCorruptFiles) >= ConfirmedCorruptFilesForTrust && Volatile.Read(ref _nativeConsecutiveFailures) == 0);
+
+		/// <summary>Tests make native decoding fail with this, as a broken binding would.</summary>
+		internal static Action<string, AVHWDeviceType>? beforeNativeOpen;
+
+		static VideoStreamDecoder OpenNativeDecoder(string file, AVHWDeviceType deviceType) {
+			beforeNativeOpen?.Invoke(file, deviceType);
+			return new VideoStreamDecoder(file, deviceType);
+		}
 
 		/// <summary>
 		/// Whether sampling revisits a file an earlier scan already handled: one marked as failed
@@ -416,7 +442,7 @@ namespace VDF.Core.FFTools {
 			failure = null;
 			try {
 				FfmpegLogCapture.Reset();
-				using var vsd = new VideoStreamDecoder(videoFile.Path, deviceType);
+				using var vsd = OpenNativeDecoder(videoFile.Path, deviceType);
 				VideoFrameConverter? converter = null;
 				VideoFrameConverter? aiConverter = null;
 				Size converterSourceSize = default;
@@ -545,7 +571,7 @@ namespace VDF.Core.FFTools {
 					// inside the GPU driver (nvcuda64.dll on the reporter's machine) takes the
 					// whole process down because this decode runs in-process. The per-frame
 					// fallback below skips hardware acceleration for the same reason.
-					using var vsd = new VideoStreamDecoder(filePath, AVHWDeviceType.AV_HWDEVICE_TYPE_NONE);
+					using var vsd = OpenNativeDecoder(filePath, AVHWDeviceType.AV_HWDEVICE_TYPE_NONE);
 					VideoFrameConverter? converter = null;
 					Size converterSourceSize = default;
 					AVPixelFormat converterSrcFmt = AVPixelFormat.AV_PIX_FMT_NONE;
@@ -621,7 +647,7 @@ namespace VDF.Core.FFTools {
 						? AVHWDeviceType.AV_HWDEVICE_TYPE_NONE
 						: GetConfiguredHardwareDeviceType();
 
-					using var vsd = new VideoStreamDecoder(settings.File, HWDevice);
+					using var vsd = OpenNativeDecoder(settings.File, HWDevice);
 
 					// Tiled HEIF (Apple photos): the picture only exists as an assembled tile
 					// grid; the native binding would decode one tile or an aux stream (#869).
@@ -1089,6 +1115,14 @@ namespace VDF.Core.FFTools {
 			// Native's software-decode failure, counted once the process fallback shows the file decodes.
 			Exception? nativeFailure = null;
 			FfmpegErrorCategory nativeFailureCategory = FfmpegErrorCategory.Unknown;
+			// The process would use the same hardware decoder and get no picture out of it either.
+			bool hardwareFailed = false;
+			bool ProcessFailed() {
+				if (nativeFailure != null && nativeFailureCategory == FfmpegErrorCategory.CorruptOrTruncated)
+					Interlocked.Increment(ref _confirmedCorruptFiles);
+				videoFile.Flags.Set(EntryFlags.ThumbnailError);
+				return false;
+			}
 
 			// Native batch path: open file + decoder + sws context once, walk all positions.
 			// The for-loop fallback below recreates them per position, so on a 4-position scan
@@ -1133,7 +1167,8 @@ namespace VDF.Core.FFTools {
 						videoFile.Flags.Set(EntryFlags.ThumbnailError, false);
 					return true;
 				}
-				if (ShouldSkipProcessRetryForCorruptFile(nativeFailureCategory, deviceType)) {
+				hardwareFailed = hardware;
+				if (ShouldSkipProcessRetryForCorruptFile(nativeFailureCategory, deviceType) && TrustsNativeCorruptVerdict(isRetry)) {
 					// The gray frames may all be present (cached, or extracted before the
 					// failure) with only AI embedding frames missing — then the file stays
 					// fully comparable and the AI pass simply abstains for it.
@@ -1160,11 +1195,9 @@ namespace VDF.Core.FFTools {
 				// Both frames wanted: one seek+decode via the split filter instead of two
 				// full FFmpeg runs. Not with CustomFFArguments — see GetGrayAndRgb224Cli.
 				if (needGray && needRgb && string.IsNullOrWhiteSpace(CustomFFArguments)) {
-					(byte[]? data, byte[]? rgb) = GetGrayAndRgb224Cli(videoFile.Path, TimeSpan.FromSeconds(position), softwareDecodeOnly: false, extendedLogging);
-					if (data == null) {
-						videoFile.Flags.Set(EntryFlags.ThumbnailError);
-						return false;
-					}
+					(byte[]? data, byte[]? rgb) = GetGrayAndRgb224Cli(videoFile.Path, TimeSpan.FromSeconds(position), softwareDecodeOnly: hardwareFailed, extendedLogging);
+					if (data == null)
+						return ProcessFailed();
 					if (!GrayBytesUtils.VerifyGrayScaleValues(data))
 						tooDarkCounter++;
 					videoFile.grayBytes.Add(position, data);
@@ -1182,11 +1215,10 @@ namespace VDF.Core.FFTools {
 						File = videoFile.Path,
 						Position = TimeSpan.FromSeconds(position),
 						GrayScale = 1,
+						SoftwareDecodeOnly = hardwareFailed,
 					}, extendedLogging);
-					if (data == null) {
-						videoFile.Flags.Set(EntryFlags.ThumbnailError);
-						return false;
-					}
+					if (data == null)
+						return ProcessFailed();
 					if (!GrayBytesUtils.VerifyGrayScaleValues(data))
 						tooDarkCounter++;
 					videoFile.grayBytes.Add(position, data);
@@ -1200,6 +1232,7 @@ namespace VDF.Core.FFTools {
 						File = videoFile.Path,
 						Position = TimeSpan.FromSeconds(position),
 						Rgb224 = true,
+						SoftwareDecodeOnly = hardwareFailed,
 					}, extendedLogging);
 					if (rgb != null)
 						embeddingSink!.SubmitFrame(videoFile, position, rgb);

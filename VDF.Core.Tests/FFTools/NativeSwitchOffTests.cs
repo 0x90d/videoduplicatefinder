@@ -46,6 +46,7 @@ public class NativeSwitchOffTests : IDisposable {
 	[InlineData("Unknown")]
 	[InlineData("LibraryLoad")]
 	[InlineData("HardwareAcceleration")]
+	[InlineData("CorruptOrTruncated")] // the process decoded the file, so native was wrong about it
 	public void FailuresThatCanBeTheBindings_SwitchItOff(string categoryName) {
 		var category = Enum.Parse<FfmpegErrorCategory>(categoryName);
 		Fail(4, category);
@@ -55,7 +56,6 @@ public class NativeSwitchOffTests : IDisposable {
 	}
 
 	[Theory]
-	[InlineData("CorruptOrTruncated")]
 	[InlineData("FileAccess")]
 	[InlineData("UnsupportedCodec")]
 	public void FailuresOfTheFile_DoNotCount(string categoryName) {

@@ -36,5 +36,6 @@ sealed class FfmpegStaticStateGuard : IDisposable {
 		FfmpegEngine.UseNativeBinding = _useNativeBinding;
 		FfmpegEngine.HardwareAccelerationMode = _hwMode;
 		FfmpegEngine.CustomFFArguments = _customArgs;
+		FfmpegEngine.beforeNativeOpen = null;
 	}
 }

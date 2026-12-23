@@ -51,6 +51,12 @@ public class CorruptFileFastFailTests {
 		return entry;
 	}
 
+	/// <summary>Native is only believed about damaged files once it has decoded a good one this scan.</summary>
+	void ProveNativeWorks() {
+		Skip.If(_fixture.H264_8bit == null, "H264 test video not generated");
+		Assert.True(FfmpegEngine.GetGrayBytesFromVideo(EntryFor(_fixture.H264_8bit!), new List<float> { 0.5f }, 0, extendedLogging: false));
+	}
+
 	[SkippableFact]
 	public void GetGrayBytesFromVideo_CorruptFile_SkipsProcessRetry() {
 		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
@@ -61,6 +67,7 @@ public class CorruptFileFastFailTests {
 		FfmpegEngine.UseNativeBinding = true;
 		FfmpegEngine.HardwareAccelerationMode = FFHardwareAccelerationMode.none;
 		FfmpegEngine.CustomFFArguments = string.Empty;
+		ProveNativeWorks();
 
 		var entry = EntryFor(_fixture.H264_FullyCorrupted!);
 		var positions = new List<float> { 0.3f, 0.7f };

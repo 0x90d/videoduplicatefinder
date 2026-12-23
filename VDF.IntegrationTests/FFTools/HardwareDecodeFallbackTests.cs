@@ -28,18 +28,21 @@ namespace VDF.IntegrationTests.FFTools;
 public class HardwareDecodeFallbackTests {
 	readonly FfmpegFixture _fixture;
 
+	// A decoder that cannot exist on the machine running the tests.
+	static FFHardwareAccelerationMode ImpossibleHardware =>
+		OperatingSystem.IsMacOS() ? FFHardwareAccelerationMode.cuda : FFHardwareAccelerationMode.videotoolbox;
+
 	public HardwareDecodeFallbackTests(FfmpegFixture fixture) => _fixture = fixture;
 
 	[SkippableFact]
 	public void HardwareDecoderFailure_IsDecodedNativelyInSoftware() {
-		Skip.If(!OperatingSystem.IsMacOS(), "needs a hardware decoder that cannot exist here: CUDA on macOS");
 		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
 		Skip.If(!_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
 		Skip.If(_fixture.H264_8bit == null, "H264 test video not generated");
 
 		using var guard = new FfmpegStaticStateGuard();
 		FfmpegEngine.UseNativeBinding = true;
-		FfmpegEngine.HardwareAccelerationMode = FFHardwareAccelerationMode.cuda;
+		FfmpegEngine.HardwareAccelerationMode = ImpossibleHardware;
 		FfmpegEngine.CustomFFArguments = string.Empty;
 
 		var entry = new FileEntry(_fixture.H264_8bit!);
@@ -58,14 +61,13 @@ public class HardwareDecodeFallbackTests {
 
 	[SkippableFact]
 	public void HardwareDecoderThatNeverWorks_IsSkippedAfterFiveRescues() {
-		Skip.If(!OperatingSystem.IsMacOS(), "needs a hardware decoder that cannot exist here: CUDA on macOS");
 		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
 		Skip.If(!_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
 		Skip.If(_fixture.H264_8bit == null, "H264 test video not generated");
 
 		using var guard = new FfmpegStaticStateGuard();
 		FfmpegEngine.UseNativeBinding = true;
-		FfmpegEngine.HardwareAccelerationMode = FFHardwareAccelerationMode.cuda;
+		FfmpegEngine.HardwareAccelerationMode = ImpossibleHardware;
 		FfmpegEngine.CustomFFArguments = string.Empty;
 
 		using var log = new LogCollector();
@@ -83,14 +85,13 @@ public class HardwareDecodeFallbackTests {
 
 	[SkippableFact]
 	public void ThumbnailHardwareDecoderFailure_IsDecodedInSoftware() {
-		Skip.If(!OperatingSystem.IsMacOS(), "needs a hardware decoder that cannot exist here: CUDA on macOS");
 		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
 		Skip.If(!_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
 		Skip.If(_fixture.H264_8bit == null, "H264 test video not generated");
 
 		using var guard = new FfmpegStaticStateGuard();
 		FfmpegEngine.UseNativeBinding = true;
-		FfmpegEngine.HardwareAccelerationMode = FFHardwareAccelerationMode.cuda;
+		FfmpegEngine.HardwareAccelerationMode = ImpossibleHardware;
 		FfmpegEngine.CustomFFArguments = string.Empty;
 
 		using var log = new LogCollector();
