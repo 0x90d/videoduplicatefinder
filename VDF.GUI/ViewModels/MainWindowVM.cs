@@ -1427,50 +1427,23 @@ namespace VDF.GUI.ViewModels {
 				}
 			}
 
-			string[]? cmd = null;
 			string command = string.Empty;
 			if (!string.IsNullOrEmpty(cmdSingle) && (string.IsNullOrEmpty(cmdMulti) || items.Count == 1))
 				command = cmdSingle;
 			else if (items.Count > 1)
 				command = cmdMulti;
-			if (!string.IsNullOrEmpty(command)) {
-				if (command[0] == '"' || command[0] == '\'') {
-					cmd = command.Split(command[0] + " ", 2);
-					cmd[0] += command[0];
-				}
-				else
-					cmd = command.Split(' ', 2);
-			}
-			if (string.IsNullOrEmpty(cmd?[0]))
-				return false;
 
-			command = cmd[0];
 			// Started and let go. Its stderr used to be redirected into a pipe nobody read, so a
 			// program that wrote enough to it stalled once the pipe was full; now it goes nowhere.
-			var psi = new ProcessStartInfo {
-				FileName = command,
-				UseShellExecute = false,
-			};
-
-			if (cmd.Length == 2 && cmd[1].Contains("%f")) {
-				// When the user has a %f placeholder, substitute file paths into the argument template.
-				// Each file gets its own copy of the template as a separate argument to avoid injection.
-				foreach (var item in items) {
-					psi.ArgumentList.Add(cmd[1].Replace("%f", item.ItemInfo.Path));
-				}
-			}
-			else {
-				if (cmd.Length == 2)
-					psi.ArgumentList.Add(cmd[1]);
-				foreach (var item in items)
-					psi.ArgumentList.Add(item.ItemInfo.Path);
-			}
+			var psi = Utils.CustomOpenCommand.CreateStartInfo(command, items.Select(i => i.ItemInfo.Path));
+			if (psi == null)
+				return false;
 
 			try {
 				Process.StartAndForget(psi);
 			}
 			catch (Exception e) {
-				Logger.Instance.Error(string.Format(App.Lang["Log.CustomCommandFailed"], command,
+				Logger.Instance.Error(string.Format(App.Lang["Log.CustomCommandFailed"], psi.FileName,
 					string.Join(" ", psi.ArgumentList), e.Message));
 			}
 
