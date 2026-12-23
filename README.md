@@ -66,7 +66,7 @@ CLI: `--ai-matching`, `--ai-percent`, `--ai-partial`, `--ai-partial-hit-percent`
 
 # Downloads
 
-[Daily build](https://github.com/0x90d/videoduplicatefinder/releases/tag/4.1.x) — attachments are automatically rebuilt and replaced on every commit.
+[Daily build](https://github.com/0x90d/videoduplicatefinder/releases/tag/4.2.x) — attachments are automatically rebuilt and replaced on every commit.
 
 [Versioned releases](https://github.com/0x90d/videoduplicatefinder/releases) (tags like `v4.1.1`) are published now and then, and their files never change afterwards. Package managers and anyone who needs a fixed download should use those.
 
@@ -145,7 +145,7 @@ Same as the GUI: FFmpeg and FFprobe must be on your `PATH` or in the same direct
 
 ### Installation
 
-Download `CLI-<platform>` from the [releases page](https://github.com/0x90d/videoduplicatefinder/releases/tag/4.1.x) and extract it.
+Download `CLI-<platform>` from the [releases page](https://github.com/0x90d/videoduplicatefinder/releases/tag/4.2.x) and extract it.
 
 On Linux/macOS, make the binary executable:
 ```bash
@@ -247,7 +247,7 @@ FFmpeg and FFprobe are required. When running outside Docker, VDF.Web will attem
 
 ### Installation (self-contained archive)
 
-Download `Web-<platform>` from the [releases page](https://github.com/0x90d/videoduplicatefinder/releases/tag/4.1.x) and extract it.
+Download `Web-<platform>` from the [releases page](https://github.com/0x90d/videoduplicatefinder/releases/tag/4.2.x) and extract it.
 
 On Linux/macOS:
 ```bash
