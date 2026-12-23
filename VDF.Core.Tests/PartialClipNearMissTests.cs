@@ -23,7 +23,7 @@ namespace VDF.Core.Tests;
 /// #935: an excerpt cut between two one-second blocks of its source scores just below the
 /// threshold. The scan reads such a clip once more and compares it at sub-second offsets.
 /// </summary>
-[Collection("DatabaseUtils")] // ScanForPartialDuplicates reads the shared static database
+[Collection("DatabaseUtils")] // reads the shared static database and redirects the database folder
 public class PartialClipNearMissTests : IDisposable {
 	const int ClipSeconds = 20;
 	const int NearMissBits = 8;   // 75%
@@ -33,11 +33,22 @@ public class PartialClipNearMissTests : IDisposable {
 	readonly List<FileEntry> added = new();
 	readonly ConcurrentQueue<string> reads = new();
 	readonly string folder = Path.Combine(Path.GetTempPath(), "vdf-nearmiss-" + Guid.NewGuid().ToString("N"));
+	readonly string dbFolder = Path.Combine(Path.GetTempPath(), "vdf-nearmiss-db-" + Guid.NewGuid().ToString("N"));
 	readonly Random random = new(935);
+
+	public PartialClipNearMissTests() {
+		// The pair cache lives next to the database.
+		Directory.CreateDirectory(dbFolder);
+		DatabaseUtils.CustomDatabaseFolder = dbFolder;
+		DatabaseUtils.InvalidateDatabaseFolder();
+	}
 
 	public void Dispose() {
 		foreach (var e in added)
 			DatabaseUtils.Database.Remove(e);
+		DatabaseUtils.CustomDatabaseFolder = null;
+		DatabaseUtils.InvalidateDatabaseFolder();
+		try { Directory.Delete(dbFolder, recursive: true); } catch (Exception) { }
 	}
 
 	FileEntry Add(string name, uint[] fingerprint) {
@@ -207,6 +218,98 @@ public class PartialClipNearMissTests : IDisposable {
 		engine.pauseTokenSource.IsPaused = false;
 		await scan.WaitAsync(TimeSpan.FromSeconds(30));
 		Assert.Equal(2, engine.Duplicates.Count);
+	}
+
+	(ScanEngine engine, string[] read) Scan(Func<FileEntry, uint[][]?> read) {
+		reads.Clear();
+		var engine = NewEngine(read);
+		engine.ScanForPartialDuplicates();
+		return (engine, reads.ToArray());
+	}
+
+	[Fact]
+	public void SecondScan_KeepsTheSubSecondMatch_WithoutReadingTheClipAgain() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		var clip = Add("clip.mp4", Excerpt(source, 10, NearMissBits));
+		Assert.Equal(2, Scan(_ => ShiftedByHalfASecond(source, 11)).engine.Duplicates.Count);
+
+		var (engine, read) = Scan(_ => null);
+
+		Assert.Empty(read);
+		Assert.Equal(0, engine.PartialPairsComputed);
+		Assert.Equal(2, engine.Duplicates.Count);
+		Assert.Equal(10.5, Assert.Single(engine.Duplicates, d => d.Path == clip.Path).PartialClipOffset.TotalSeconds, 6);
+	}
+
+	[Fact]
+	public void SecondScan_DoesNotReadASettledNonMatchAgain() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		Add("clip.mp4", Excerpt(source, 10, NearMissBits));
+		uint[][] noMatch = Enumerable.Range(1, 7).Select(_ => RandomBlocks(ClipSeconds - 1)).ToArray();
+		Assert.Single(Scan(_ => noMatch).read);
+
+		var (engine, read) = Scan(_ => ShiftedByHalfASecond(source, 11));
+
+		Assert.Empty(read);
+		Assert.Empty(engine.Duplicates);
+	}
+
+	[Theory]
+	[InlineData(false)] // could not be read (share offline)
+	[InlineData(true)]  // read, but without any audio
+	public void ClipThatCouldNotBeRead_GetsItsSecondLookOnTheNextScan(bool empty) {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		Add("clip.mp4", Excerpt(source, 10, NearMissBits));
+		uint[][]? nothing = empty ? Enumerable.Repeat(Array.Empty<uint>(), 7).ToArray() : null;
+		Assert.Empty(Scan(_ => nothing).engine.Duplicates);
+
+		var (engine, read) = Scan(_ => ShiftedByHalfASecond(source, 11));
+
+		Assert.Single(read);
+		Assert.Equal(0, engine.PartialPairsComputed); // only the second look is repeated, not the comparison
+		Assert.Equal(2, engine.Duplicates.Count);
+	}
+
+	[Fact]
+	public void StopDuringTheRecheck_KeepsWhatWasDone_AndTheNextScanDoesTheRest() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		Add("a.mp4", Excerpt(source, 10, NearMissBits, 20));
+		Add("b.mp4", Excerpt(source, 30, NearMissBits, 21));
+		uint[][] ReadClip(FileEntry e) => ShiftedByHalfASecond(source, Path.GetFileName(e.Path) == "a.mp4" ? 11 : 31);
+
+		reads.Clear();
+		ScanEngine stopped = null!;
+		stopped = NewEngine(e => {
+			var shifted = ReadClip(e);
+			stopped.cancelationTokenSource.Cancel(); // like a real read: what was being read when Stop came is thrown away
+			return reads.Count == 1 ? shifted : null;
+		});
+		stopped.Settings.MaxDegreeOfParallelism = 1;
+		stopped.ScanForPartialDuplicates();
+		string done = Assert.Single(reads);
+
+		var (engine, read) = Scan(ReadClip);
+
+		Assert.Equal(0, engine.PartialPairsComputed);
+		Assert.Equal(done == "a.mp4" ? "b.mp4" : "a.mp4", Assert.Single(read));
+		Assert.Equal(new[] { "a.mp4", "b.mp4", "source.mp4" }, engine.Duplicates.Select(d => Path.GetFileName(d.Path)).Order());
+	}
+
+	[Fact]
+	public void StopDuringThePairComparison_SavesNothing() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		Add("clip.mp4", Excerpt(source, 10, NearMissBits));
+		var stopped = NewEngine(_ => null);
+		stopped.cancelationTokenSource.Cancel();
+		stopped.ScanForPartialDuplicates();
+
+		Assert.False(File.Exists(PartialClipCache.FilePath));
+		Assert.Equal(2, Scan(_ => ShiftedByHalfASecond(source, 11)).engine.Duplicates.Count);
 	}
 
 	[Fact]

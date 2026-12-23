@@ -20,18 +20,20 @@ namespace VDF.GUI.Tests {
 	public class ResultsPreviewWidthClampTests {
 		[Fact]
 		public void PreviewColumn_CanGrowPastTheOld480Cap() {
-			double original = SettingsFile.Instance.ResultsPreviewWidth;
+			// Held on to: a test running in parallel may load settings, which replaces Instance.
+			SettingsFile settings = SettingsFile.Instance;
+			double original = settings.ResultsPreviewWidth;
 			try {
 				// #834: the 480px cap made previews unresizable on large screens.
-				SettingsFile.Instance.ResultsPreviewWidth = 1200;
-				Assert.Equal(1200, SettingsFile.Instance.ResultsPreviewWidth);
-				SettingsFile.Instance.ResultsPreviewWidth = 99999;
-				Assert.Equal(1600, SettingsFile.Instance.ResultsPreviewWidth);
-				SettingsFile.Instance.ResultsPreviewWidth = 1;
-				Assert.Equal(56, SettingsFile.Instance.ResultsPreviewWidth);
+				settings.ResultsPreviewWidth = 1200;
+				Assert.Equal(1200, settings.ResultsPreviewWidth);
+				settings.ResultsPreviewWidth = 99999;
+				Assert.Equal(1600, settings.ResultsPreviewWidth);
+				settings.ResultsPreviewWidth = 1;
+				Assert.Equal(56, settings.ResultsPreviewWidth);
 			}
 			finally {
-				SettingsFile.Instance.ResultsPreviewWidth = original;
+				settings.ResultsPreviewWidth = original;
 			}
 		}
 	}
