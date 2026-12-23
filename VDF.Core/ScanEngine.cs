@@ -538,6 +538,12 @@ namespace VDF.Core {
 			static HashSet<string> Normalize(HashSet<string> paths) {
 				var result = new HashSet<string>();
 				foreach (var path in paths) {
+					// An exclude pattern without a root ("*sample*") matches folder names anywhere;
+					// as a path below the working directory it would match nothing.
+					if (path.IndexOfAny(['*', '?']) >= 0 && !Path.IsPathRooted(path)) {
+						result.Add(path);
+						continue;
+					}
 					string normalized = path;
 					try {
 						normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
