@@ -27,9 +27,11 @@ namespace VDF.Core.FFTools.FFmpegNative {
 		readonly int _streamIndex;
 		readonly AVIOInterruptCB_callback _interruptCbDelegate;
 		readonly long _timeoutTicks;
+		readonly long _positionTimeoutTicks;
 		long _deadlineTicks;
+		long _positionDeadlineTicks;
 
-		public VideoStreamDecoder(string url, AVHWDeviceType HWDeviceType = AVHWDeviceType.AV_HWDEVICE_TYPE_NONE, int timeoutMs = 15_000) {
+		public VideoStreamDecoder(string url, AVHWDeviceType HWDeviceType = AVHWDeviceType.AV_HWDEVICE_TYPE_NONE, int timeoutMs = 15_000, int positionTimeoutMs = 60_000) {
 			_pFormatContext = ffmpeg.avformat_alloc_context();
 			if (_pFormatContext == null)
 				throw new FFInvalidExitCodeException("Failed to allocate AVFormatContext.");
@@ -42,7 +44,10 @@ namespace VDF.Core.FFTools.FFmpegNative {
 			// single construction-time deadline made the TOTAL decode time of the batch
 			// count against one 15 s budget — long/slow files tripped the interrupt
 			// halfway through and every remaining position failed to CLI fallback.
+			// timeoutMs is the longest wait for the next packet; positionTimeoutMs caps one
+			// position as a whole, however steadily its packets arrive.
 			_timeoutTicks = (long)(timeoutMs / 1000.0 * Stopwatch.Frequency);
+			_positionTimeoutTicks = (long)(positionTimeoutMs / 1000.0 * Stopwatch.Frequency);
 			_deadlineTicks = Stopwatch.GetTimestamp() + _timeoutTicks;
 			_interruptCbDelegate = _ => Stopwatch.GetTimestamp() > _deadlineTicks ? 1 : 0;
 			_pFormatContext->interrupt_callback = new AVIOInterruptCB { callback = _interruptCbDelegate };
@@ -189,9 +194,18 @@ namespace VDF.Core.FFTools.FFmpegNative {
 			return SendPacketAction.Error;
 		}
 
+		/// <summary>
+		/// Allows another full wait for the next packet, but never past the position's own limit:
+		/// with a keyframe minutes before the target, steady reads alone would go on for minutes,
+		/// and a scan cannot be stopped inside a decode.
+		/// </summary>
+		void ResetStallDeadline() =>
+			_deadlineTicks = Math.Min(Stopwatch.GetTimestamp() + _timeoutTicks, _positionDeadlineTicks);
+
 		public bool TryDecodeFrame(out AVFrame frame, TimeSpan position) {
 			// Fresh timeout budget per position — see the constructor note.
-			_deadlineTicks = Stopwatch.GetTimestamp() + _timeoutTicks;
+			_positionDeadlineTicks = Stopwatch.GetTimestamp() + _positionTimeoutTicks;
+			ResetStallDeadline();
 			ffmpeg.av_frame_unref(_pFrame);
 			ffmpeg.av_frame_unref(_pReceivedFrame);
 
@@ -230,6 +244,10 @@ namespace VDF.Core.FFTools.FFmpegNative {
 			bool foundFrame = false;
 			try {
 				for (int iter = 0; iter < maxIterations; iter++) {
+					// The interrupt callback only runs when FFmpeg reads from the file. Packets
+					// it has already buffered can keep the decoder busy without a single read.
+					if (Stopwatch.GetTimestamp() > _positionDeadlineTicks)
+						ffmpeg.AVERROR_EXIT.ThrowExceptionIfError();
 					if (!draining) {
 						if (!hasPendingPacket) {
 							int error;
@@ -258,7 +276,7 @@ namespace VDF.Core.FFTools.FFmpegNative {
 								error.ThrowExceptionIfError();
 								// Reset the stall deadline whenever forward packet I/O succeeds, so slow
 								// network shares making steady progress don't trip the timeout (#793).
-								_deadlineTicks = Stopwatch.GetTimestamp() + _timeoutTicks;
+								ResetStallDeadline();
 								if (_pPacket->stream_index == _streamIndex) {
 									hasPendingPacket = true;
 									break;
