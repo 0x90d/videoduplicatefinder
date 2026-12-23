@@ -139,3 +139,28 @@ public class NativeFailureLogThrottleTests {
 		Assert.Equal(FfmpegEngine.NativeFailureLogMode.Suppressed, FfmpegEngine.GetNativeFailureLogMode(n));
 	}
 }
+
+public class VideoStreamDecoderSendPacketTests {
+	[Fact]
+	public void NonNegative_IsSent() =>
+		Assert.Equal(VideoStreamDecoder.SendPacketAction.Sent,
+			VideoStreamDecoder.ClassifySendPacketResult(0));
+
+	[Fact]
+	public void Eagain_RetriesAfterDrain() =>
+		Assert.Equal(VideoStreamDecoder.SendPacketAction.RetryAfterDrain,
+			VideoStreamDecoder.ClassifySendPacketResult(ffmpeg.AVERROR(ffmpeg.EAGAIN)));
+
+	[Fact]
+	public void InvalidDataAndEinval_SkipCorruptPacket() {
+		Assert.Equal(VideoStreamDecoder.SendPacketAction.SkipCorruptPacket,
+			VideoStreamDecoder.ClassifySendPacketResult(ffmpeg.AVERROR_INVALIDDATA));
+		Assert.Equal(VideoStreamDecoder.SendPacketAction.SkipCorruptPacket,
+			VideoStreamDecoder.ClassifySendPacketResult(ffmpeg.AVERROR(ffmpeg.EINVAL)));
+	}
+
+	[Fact]
+	public void OtherNegative_IsError() =>
+		Assert.Equal(VideoStreamDecoder.SendPacketAction.Error,
+			VideoStreamDecoder.ClassifySendPacketResult(ffmpeg.AVERROR_EXIT));
+}

@@ -62,6 +62,12 @@ namespace VDF.Core.FFTools.FFmpegNative {
 
 			_streamIndex = ffmpeg.av_find_best_stream(_pFormatContext,
 				AVMediaType.AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0).ThrowExceptionIfError();
+			// Skip audio/subtitle/data packets at the demuxer level so slow/network storage
+			// doesn't waste I/O reading streams we never decode (mirrors AudioStreamDecoder).
+			for (int i = 0; i < (int)_pFormatContext->nb_streams; i++) {
+				if (i != _streamIndex)
+					_pFormatContext->streams[i]->discard = AVDiscard.AVDISCARD_ALL;
+			}
 			_pCodecContext = ffmpeg.avcodec_alloc_context3(codec);
 			if (_pCodecContext == null)
 				throw new FFInvalidExitCodeException("Failed to allocate AVCodecContext.");
@@ -167,6 +173,22 @@ namespace VDF.Core.FFTools.FFmpegNative {
 			}
 		}
 
+		internal enum SendPacketAction { Sent, RetryAfterDrain, SkipCorruptPacket, Error }
+
+		/// <summary>
+		/// Classifies an <c>avcodec_send_packet</c> return code so <see cref="TryDecodeFrame"/>
+		/// drains buffered frames on <c>EAGAIN</c> and retries the packet instead of throwing.
+		/// </summary>
+		internal static SendPacketAction ClassifySendPacketResult(int sendErr) {
+			if (sendErr >= 0)
+				return SendPacketAction.Sent;
+			if (sendErr == ffmpeg.AVERROR(ffmpeg.EAGAIN))
+				return SendPacketAction.RetryAfterDrain;
+			if (sendErr == ffmpeg.AVERROR_INVALIDDATA || sendErr == ffmpeg.AVERROR(ffmpeg.EINVAL))
+				return SendPacketAction.SkipCorruptPacket;
+			return SendPacketAction.Error;
+		}
+
 		public bool TryDecodeFrame(out AVFrame frame, TimeSpan position) {
 			// Fresh timeout budget per position — see the constructor note.
 			_deadlineTicks = Stopwatch.GetTimestamp() + _timeoutTicks;
@@ -204,70 +226,106 @@ namespace VDF.Core.FFTools.FFmpegNative {
 			// never received and still-image decoding fails outright, forcing a CLI fallback
 			// (native analogue of the #801 -ss-on-stills bug).
 			bool draining = false;
-			for (int iter = 0; iter < maxIterations; iter++) {
-				if (!draining) {
-					int error;
-					while (true) {
-						ffmpeg.av_packet_unref(_pPacket);
-						error = ffmpeg.av_read_frame(_pFormatContext, _pPacket);
-						if (error == ffmpeg.AVERROR_EOF) {
-							// No more packets — flush the decoder rather than giving up.
-							ffmpeg.av_packet_unref(_pPacket);
-							ffmpeg.avcodec_send_packet(_pCodecContext, null).ThrowExceptionIfError();
-							draining = true;
-							break;
-						}
-						if (error == ffmpeg.AVERROR_INVALIDDATA) {
-							if (++badPacketCount > maxBadPackets) {
-								frame = *_pFrame;
-								return false;
-							}
-							continue;
-						}
-						error.ThrowExceptionIfError();
-						if (_pPacket->stream_index == _streamIndex) break;
-					}
-
+			bool hasPendingPacket = false;
+			bool foundFrame = false;
+			try {
+				for (int iter = 0; iter < maxIterations; iter++) {
 					if (!draining) {
-						int sendErr;
-						try {
-							sendErr = ffmpeg.avcodec_send_packet(_pCodecContext, _pPacket);
-						}
-						finally {
-							ffmpeg.av_packet_unref(_pPacket);
-						}
-						if (sendErr == ffmpeg.AVERROR_INVALIDDATA || sendErr == ffmpeg.AVERROR(ffmpeg.EINVAL)) {
-							if (++badPacketCount > maxBadPackets) {
-								frame = *_pFrame;
-								return false;
+						if (!hasPendingPacket) {
+							int error;
+							while (true) {
+								ffmpeg.av_packet_unref(_pPacket);
+								error = ffmpeg.av_read_frame(_pFormatContext, _pPacket);
+								if (error == ffmpeg.AVERROR_EOF) {
+									// No more packets — flush the decoder rather than giving up.
+									ffmpeg.av_packet_unref(_pPacket);
+									int flushErr = ffmpeg.avcodec_send_packet(_pCodecContext, null);
+									if (flushErr == ffmpeg.AVERROR(ffmpeg.EAGAIN)) {
+										// Decoder output buffer is full; drain a frame first before flushing.
+										break;
+									}
+									flushErr.ThrowExceptionIfError();
+									draining = true;
+									break;
+								}
+								if (error == ffmpeg.AVERROR_INVALIDDATA) {
+									if (++badPacketCount > maxBadPackets) {
+										frame = *_pFrame;
+										return false;
+									}
+									continue;
+								}
+								error.ThrowExceptionIfError();
+								// Reset the stall deadline whenever forward packet I/O succeeds, so slow
+								// network shares making steady progress don't trip the timeout (#793).
+								_deadlineTicks = Stopwatch.GetTimestamp() + _timeoutTicks;
+								if (_pPacket->stream_index == _streamIndex) {
+									hasPendingPacket = true;
+									break;
+								}
 							}
-							continue;
 						}
-						sendErr.ThrowExceptionIfError();
-					}
-				}
 
-				int recvErr = ffmpeg.avcodec_receive_frame(_pCodecContext, _pFrame);
-				if (recvErr == ffmpeg.AVERROR(ffmpeg.EAGAIN)) {
-					// In draining mode EAGAIN cannot occur; if it somehow does, the decoder
-					// has nothing left to give, so bail rather than spin to maxIterations.
-					if (draining) {
+						if (hasPendingPacket) {
+							int sendErr = ffmpeg.avcodec_send_packet(_pCodecContext, _pPacket);
+							switch (ClassifySendPacketResult(sendErr)) {
+								case SendPacketAction.RetryAfterDrain:
+									// Decoder input queue is full; keep _pPacket intact, drain via
+									// avcodec_receive_frame below, and retry sending it next iteration.
+									break;
+								case SendPacketAction.SkipCorruptPacket:
+									ffmpeg.av_packet_unref(_pPacket);
+									hasPendingPacket = false;
+									if (++badPacketCount > maxBadPackets) {
+										frame = *_pFrame;
+										return false;
+									}
+									continue;
+								case SendPacketAction.Error:
+									ffmpeg.av_packet_unref(_pPacket);
+									hasPendingPacket = false;
+									sendErr.ThrowExceptionIfError();
+									break;
+								default:
+									ffmpeg.av_packet_unref(_pPacket);
+									hasPendingPacket = false;
+									break;
+							}
+						}
+					}
+
+					int recvErr = ffmpeg.avcodec_receive_frame(_pCodecContext, _pFrame);
+					if (recvErr == ffmpeg.AVERROR(ffmpeg.EAGAIN)) {
+						// In draining mode EAGAIN cannot occur; if it somehow does, the decoder
+						// has nothing left to give, so bail rather than spin to maxIterations.
+						if (draining) {
+							frame = *_pFrame;
+							return false;
+						}
+						continue;
+					}
+					if (recvErr < 0) { // includes AVERROR_EOF: decoder fully drained, no frame at target
 						frame = *_pFrame;
 						return false;
 					}
-					continue;
-				}
-				if (recvErr < 0) { // includes AVERROR_EOF: decoder fully drained, no frame at target
-					frame = *_pFrame;
-					return false;
-				}
 
-				// Check if we've reached or passed the target position
-				if (_pFrame->pts >= targetPts || _pFrame->pts == ffmpeg.AV_NOPTS_VALUE)
-					break;
+					// Check if we've reached or passed the target position
+					if (_pFrame->pts >= targetPts || _pFrame->pts == ffmpeg.AV_NOPTS_VALUE) {
+						foundFrame = true;
+						break;
+					}
 
-				// Not at target yet - discard this frame and decode the next
-				ffmpeg.av_frame_unref(_pFrame);
+					// Not at target yet - discard this frame and decode the next
+					ffmpeg.av_frame_unref(_pFrame);
+				}
+			}
+			finally {
+				ffmpeg.av_packet_unref(_pPacket);
+			}
+
+			if (!foundFrame) {
+				frame = *_pFrame;
+				return false;
 			}
 
 			// Only download when the frame actually lives in GPU memory. Hardware
