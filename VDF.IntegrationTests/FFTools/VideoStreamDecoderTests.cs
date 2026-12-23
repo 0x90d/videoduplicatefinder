@@ -67,6 +67,60 @@ public class VideoStreamDecoderTests {
 		Assert.True(vsd.ThreadCount > 1, $"decoder uses {vsd.ThreadCount} thread(s)");
 	}
 
+	[Theory]
+	[InlineData(1, 8, 8)]
+	[InlineData(1, 32, 16)] // libavcodec's own maximum
+	[InlineData(2, 32, 16)]
+	[InlineData(12, 32, 3)]
+	[InlineData(32, 32, 1)]
+	[InlineData(40, 32, 1)]
+	[InlineData(1, 1, 1)]
+	public void SoftwareDecodeThreads_ShareTheCores(int openDecoders, int cores, int expected) =>
+		Assert.Equal(expected, VideoStreamDecoder.SoftwareDecodeThreads(openDecoders, cores));
+
+	/// <summary>Files decoded at the same time share the cores, and closing one gives its share back.</summary>
+	[SkippableFact]
+	public void Decoders_OpenAtTheSameTime_ShareTheCores() {
+		Skip.If(!_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
+		Skip.If(_fixture.H264_8bit == null, "H264 test video not generated");
+		int cores = Environment.ProcessorCount;
+		Skip.If(cores < 4, "too few cores to tell the shares apart");
+
+		int alone;
+		using (var vsd = new VideoStreamDecoder(_fixture.H264_8bit!))
+			alone = vsd.ThreadCount;
+		var open = new List<VideoStreamDecoder>();
+		try {
+			while (open.Count < cores)
+				open.Add(new VideoStreamDecoder(_fixture.H264_8bit!));
+			Assert.Equal(1, open[^1].ThreadCount);
+			Assert.True(open[0].ThreadCount > 1);
+		}
+		finally {
+			open.ForEach(d => d.Dispose());
+		}
+		using var after = new VideoStreamDecoder(_fixture.H264_8bit!);
+		Assert.Equal(alone, after.ThreadCount);
+	}
+
+	[SkippableFact]
+	public void Decoder_OfAStillImage_UsesOneThread() {
+		Skip.If(!_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
+		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
+		string dir = Directory.CreateTempSubdirectory("vdf-image-threads").FullName;
+		try {
+			string png = Path.Combine(dir, "still.png");
+			using (var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(FfmpegEngine.FFmpegPath) {
+				ArgumentList = { "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240", "-frames:v", "1", png }, CreateNoWindow = true })!)
+				Assert.True(p.WaitForExit(30_000));
+			using var vsd = new VideoStreamDecoder(png);
+			Assert.Equal(1, vsd.ThreadCount);
+		}
+		finally {
+			Directory.Delete(dir, true);
+		}
+	}
+
 	/// <summary>
 	/// Decodes a deliberately corrupted H.264 file. Before the #731 fix, the first
 	/// AVERROR_INVALIDDATA from av_read_frame or avcodec_send_packet bubbled out as

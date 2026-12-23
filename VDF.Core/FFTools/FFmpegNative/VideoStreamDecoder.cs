@@ -30,6 +30,9 @@ namespace VDF.Core.FFTools.FFmpegNative {
 		readonly long _positionTimeoutTicks;
 		long _deadlineTicks;
 		long _positionDeadlineTicks;
+		// Open software decoders of videos, which share the cores between them.
+		static int s_openSoftwareDecoders;
+		bool _sharesCores;
 
 		public VideoStreamDecoder(string url, AVHWDeviceType HWDeviceType = AVHWDeviceType.AV_HWDEVICE_TYPE_NONE, int timeoutMs = 15_000, int positionTimeoutMs = 60_000) {
 			_pFormatContext = ffmpeg.avformat_alloc_context();
@@ -79,12 +82,21 @@ namespace VDF.Core.FFTools.FFmpegNative {
 			if (HWDeviceType != AVHWDeviceType.AV_HWDEVICE_TYPE_NONE)
 				ffmpeg.av_hwdevice_ctx_create(&_pCodecContext->hw_device_ctx, HWDeviceType, null, null, 0).ThrowExceptionIfError();
 			ffmpeg.avcodec_parameters_to_context(_pCodecContext, _pFormatContext->streams[_streamIndex]->codecpar).ThrowExceptionIfError();
-			// 0 = one decoding thread per core, as the ffmpeg command line uses; libavcodec's own
-			// default is a single thread. A sampled frame needs everything from the keyframe before
-			// it decoded, and on one thread that made native decoding up to 3x slower than process
-			// mode when few files are read at once (a network share or hard disk gets 2 workers).
-			_pCodecContext->thread_count = 0;
-			ffmpeg.avcodec_open2(_pCodecContext, codec, null).ThrowExceptionIfError();
+			// libavcodec's own default is a single thread. A sampled frame needs everything from the
+			// keyframe before it decoded, and on one thread that made native decoding several times
+			// slower than process mode when few files are read at once (a network share or hard disk
+			// gets 2 workers). Hardware decoding gains nothing from threads but memory, and a still
+			// image is a single frame.
+			int threads = 1;
+			if (HWDeviceType == AVHWDeviceType.AV_HWDEVICE_TYPE_NONE && !Utils.FileUtils.IsImageFile(url)) {
+				_sharesCores = true;
+				threads = SoftwareDecodeThreads(Interlocked.Increment(ref s_openSoftwareDecoders), Environment.ProcessorCount);
+			}
+			_pCodecContext->thread_count = threads;
+			int openCodecRet = ffmpeg.avcodec_open2(_pCodecContext, codec, null);
+			if (openCodecRet < 0)
+				ReleaseCoreShare();
+			openCodecRet.ThrowExceptionIfError();
 
 			CodecName = ffmpeg.avcodec_get_name(codec->id);
 			AVCodecParameters* codecpar = _pFormatContext->streams[_streamIndex]->codecpar;
@@ -115,6 +127,22 @@ namespace VDF.Core.FFTools.FFmpegNative {
 		}
 
 		public string CodecName { get; }
+		/// <summary>
+		/// Decoding threads for a video opened as the <paramref name="openDecoders"/>th at the same
+		/// time. Every thread keeps frames of its own, so a full set per file took four times the
+		/// memory (6 GB for eight 4K files on 32 cores) and was no faster than sharing the cores.
+		/// More than 16 is what libavcodec itself never picks.
+		/// </summary>
+		internal static int SoftwareDecodeThreads(int openDecoders, int processorCount) =>
+			Math.Clamp((processorCount + openDecoders / 2) / Math.Max(1, openDecoders), 1, 16);
+
+		void ReleaseCoreShare() {
+			if (!_sharesCores)
+				return;
+			_sharesCores = false;
+			Interlocked.Decrement(ref s_openSoftwareDecoders);
+		}
+
 		/// <summary>Decoding threads libavcodec settled on when it opened the codec.</summary>
 		internal int ThreadCount => _pCodecContext->thread_count;
 		/// <summary>The stream's display matrix, as far as it says how to turn the picture (#910).</summary>
@@ -162,6 +190,7 @@ namespace VDF.Core.FFTools.FFmpegNative {
 		}
 
 		public void ReleaseUnmanaged() {
+			ReleaseCoreShare();
 			// Null each field after freeing so a partially-constructed object's finalizer
 			// or a double-Dispose can't pass dangling pointers back to FFmpeg.
 			if (_pFrame != null) {
