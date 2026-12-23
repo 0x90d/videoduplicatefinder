@@ -283,4 +283,195 @@ public class FileUtilsTests {
 			DeleteTempTree(target);
 		}
 	}
+
+	/// <summary>A folder on another filesystem than the temp folder, or null when there is none.</summary>
+	static string? NewTempTreeOnOtherFileSystem() {
+		if (!OperatingSystem.IsLinux() || !Directory.Exists("/dev/shm") ||
+			FileUtils.IsOnSameFileSystem("/dev/shm", Path.GetTempPath()))
+			return null;
+		return Directory.CreateDirectory(Path.Combine("/dev/shm", $"vdf-trash-{Guid.NewGuid():N}")).FullName;
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void MoveToTrash_FileBehindSymlinkToOtherFileSystem_StaysOnThatFileSystem(bool homeTrashUsable) {
+		if (!OperatingSystem.IsLinux()) return;
+		string? other = NewTempTreeOnOtherFileSystem();
+		if (other == null) return; // no second filesystem here
+		string dir = NewTempTree();
+		string name = $"{Guid.NewGuid():N} 100%.mp4";
+		string homeTrash = Path.Combine(dir, "home", "Trash");
+		if (!homeTrashUsable)
+			File.WriteAllText(Path.Combine(dir, "home"), ""); // a file where the folder should be
+		string? trashDir = null;
+		try {
+			File.WriteAllBytes(Path.Combine(other, name), new byte[] { 1 });
+			string link = Path.Combine(dir, "data");
+			Directory.CreateSymbolicLink(link, other);
+
+			Assert.True(FileUtils.MoveToTrashLinux(Path.Combine(link, name), homeTrash));
+
+			Assert.False(File.Exists(Path.Combine(other, name)));
+			Assert.Empty(Directory.GetFiles(dir, "*.mp4*", SearchOption.AllDirectories));
+			string trashed = Assert.Single(Directory.GetFiles("/dev/shm", name,
+				new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 }));
+			trashDir = Path.GetDirectoryName(Path.GetDirectoryName(trashed))!;
+			string[] info = File.ReadAllLines(Path.Combine(trashDir, "info", name + ".trashinfo"));
+			Assert.Equal("[Trash Info]", info[0]);
+			Assert.Equal($"Path={Path.GetFileName(other)}/{name.Replace(" ", "%20").Replace("100%", "100%25")}", info[1]);
+		}
+		finally {
+			if (trashDir != null) {
+				File.Delete(Path.Combine(trashDir, "files", name));
+				File.Delete(Path.Combine(trashDir, "info", name + ".trashinfo"));
+				if (Directory.GetFiles(trashDir, "*", SearchOption.AllDirectories).Length == 0)
+					Directory.Delete(trashDir, recursive: true);
+			}
+			Directory.Delete(other, recursive: true);
+			Directory.Delete(dir, recursive: true);
+		}
+	}
+
+	[Fact]
+	public void MoveToTrash_FileIsSymlinkToOtherFileSystem_TrashesTheLink() {
+		if (!OperatingSystem.IsLinux()) return;
+		string? other = NewTempTreeOnOtherFileSystem();
+		if (other == null) return; // no second filesystem here
+		string dir = NewTempTree();
+		try {
+			string target = Path.Combine(other, "target.mp4");
+			File.WriteAllBytes(target, new byte[] { 1 });
+			string link = Path.Combine(dir, "link.mp4");
+			File.CreateSymbolicLink(link, target);
+			string homeTrash = Path.Combine(dir, "Trash");
+
+			Assert.True(FileUtils.MoveToTrashLinux(link, homeTrash));
+
+			Assert.True(File.Exists(target));
+			Assert.Equal(target, new FileInfo(Path.Combine(homeTrash, "files", "link.mp4")).LinkTarget);
+			Assert.Contains($"Path={link}", File.ReadAllLines(Path.Combine(homeTrash, "info", "link.mp4.trashinfo")));
+		}
+		finally {
+			Directory.Delete(other, recursive: true);
+			Directory.Delete(dir, recursive: true);
+		}
+	}
+
+	[Fact]
+	public void GetTopDir_StopsWhereTheDeviceChanges() {
+		string? other = NewTempTreeOnOtherFileSystem();
+		if (other == null) return; // no second filesystem here
+		try {
+			// Not listed as a mount, like a nested btrfs subvolume.
+			Assert.Equal("/dev/shm", FileUtils.GetTopDir(other, Array.Empty<DriveInfo>()));
+		}
+		finally {
+			Directory.Delete(other, recursive: true);
+		}
+	}
+
+	[Fact]
+	public void GetFilesRecursive_SkipsOnlyTheTrashFoldersOfLinuxDrives() {
+		if (!OperatingSystem.IsLinux()) return;
+		string dir = NewTempTree();
+		try {
+			foreach (string folder in new[] { ".Trash", ".Trash-1000", ".Trash-videos" }) {
+				Directory.CreateDirectory(Path.Combine(dir, folder));
+				File.WriteAllBytes(Path.Combine(dir, folder, "a.mp4"), new byte[] { 1 });
+			}
+
+			Assert.Equal(".Trash-videos", Assert.Single(Scan(dir)).Directory!.Name);
+		}
+		finally {
+			Directory.Delete(dir, recursive: true);
+		}
+	}
+
+	[Theory]
+	[InlineData("absent", false)]
+	[InlineData("sticky", true)]
+	[InlineData("notSticky", false)]
+	[InlineData("symlink", false)]
+	public void MoveToTopDirTrash_UsesSharedTrashOnlyWhenItPassesTheChecks(string sharedTrash, bool expectShared) {
+		if (!OperatingSystem.IsLinux()) return;
+		string topDir = NewTempTree();
+		try {
+			const UnixFileMode all = (UnixFileMode)0b111_111_111;
+			string shared = Path.Combine(topDir, ".Trash");
+			string real = sharedTrash == "symlink" ? Path.Combine(topDir, "elsewhere") : shared;
+			if (sharedTrash != "absent") {
+				Directory.CreateDirectory(real);
+				File.SetUnixFileMode(real, sharedTrash == "notSticky" ? all : all | UnixFileMode.StickyBit);
+			}
+			if (sharedTrash == "symlink")
+				Directory.CreateSymbolicLink(shared, real);
+			string file = Path.Combine(topDir, "a.mp4");
+			File.WriteAllBytes(file, new byte[] { 1 });
+
+			Assert.True(FileUtils.MoveToTopDirTrash(file, topDir));
+
+			Assert.False(File.Exists(file));
+			string trashed = Assert.Single(Directory.GetFiles(topDir, "a.mp4",
+				new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }));
+			Assert.StartsWith(expectShared ? shared + "/" : shared + "-", trashed);
+			Assert.Empty(Scan(topDir)); // trashed files must not come back as duplicates
+		}
+		finally {
+			Directory.Delete(topDir, recursive: true);
+		}
+	}
+
+	[Theory]
+	[InlineData("")]
+	[InlineData("files")]
+	[InlineData("info")]
+	public void MoveToTopDirTrash_TrashFolderIsASymlink_LeavesTheFile(string planted) {
+		if (!OperatingSystem.IsLinux()) return;
+		string elsewhere = NewTempTree();
+		try {
+			AssertRefused(planted, folder => Directory.CreateSymbolicLink(folder, elsewhere));
+			Assert.Empty(Directory.GetFiles(elsewhere, "*", SearchOption.AllDirectories));
+		}
+		finally {
+			Directory.Delete(elsewhere, recursive: true);
+		}
+	}
+
+	[Theory]
+	[InlineData("")]
+	[InlineData("files")]
+	[InlineData("info")]
+	public void MoveToTopDirTrash_TrashFolderBelongsToSomeoneElse_LeavesTheFile(string planted) {
+		if (!OperatingSystem.IsLinux() || !Environment.IsPrivilegedProcess) return; // only root can give a folder away
+		AssertRefused(planted, folder => {
+			Directory.CreateDirectory(folder);
+			using var chown = System.Diagnostics.Process.Start("chown", ["65534", folder]);
+			chown.WaitForExit();
+			Assert.Equal(0, chown.ExitCode);
+		});
+	}
+
+	[System.Runtime.Versioning.SupportedOSPlatform("linux")]
+	static void AssertRefused(string planted, Action<string> plant) {
+		string topDir = NewTempTree();
+		try {
+			string file = Path.Combine(topDir, "a.mp4");
+			File.WriteAllBytes(file, new byte[] { 1 });
+			Assert.True(FileUtils.MoveToTopDirTrash(file, topDir));
+			string trashDir = Assert.Single(Directory.GetDirectories(topDir));
+			Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, File.GetUnixFileMode(trashDir));
+
+			string folder = Path.Combine(trashDir, planted);
+			Directory.Delete(folder, recursive: true);
+			plant(folder);
+			File.WriteAllBytes(file, new byte[] { 1 });
+
+			Assert.False(FileUtils.MoveToTopDirTrash(file, topDir));
+			Assert.True(File.Exists(file));
+		}
+		finally {
+			Directory.Delete(topDir, recursive: true);
+		}
+	}
 }

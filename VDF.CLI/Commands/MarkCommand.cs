@@ -148,22 +148,16 @@ namespace VDF.CLI.Commands {
 					Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
 			}
 			else if (OperatingSystem.IsLinux()) {
-				// XDG trash specification: move to ~/.local/share/Trash/files/
+				if (VDF.Core.Utils.FileUtils.MoveToTrash(path))
+					return;
 				string trashDir = Path.Combine(
 					Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
 					".local", "share", "Trash", "files");
-				Directory.CreateDirectory(trashDir);
-				// Skip trash for cross-filesystem files (e.g. network shares) to avoid downloading
-				if (!VDF.Core.Utils.FileUtils.IsOnSameFileSystem(path, trashDir)) {
-					File.Delete(path);
-					return;
-				}
-				string dest = Path.Combine(trashDir, Path.GetFileName(path));
-				// Avoid overwriting existing trash entries
-				int n = 1;
-				while (File.Exists(dest))
-					dest = Path.Combine(trashDir, $"{Path.GetFileNameWithoutExtension(path)}_{n++}{Path.GetExtension(path)}");
-				File.Move(path, dest);
+				Directory.CreateDirectory(trashDir); // throws, and so keeps the file, when home is unusable
+				if (VDF.Core.Utils.FileUtils.IsOnSameFileSystem(path, trashDir))
+					throw new IOException("the file could not be moved to the trash");
+				// No trash for cross-filesystem files (e.g. network shares): delete permanently
+				File.Delete(path);
 			}
 			else if (OperatingSystem.IsMacOS()) {
 				// macOS: move to ~/.Trash/
