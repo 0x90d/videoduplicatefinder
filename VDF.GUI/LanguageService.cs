@@ -94,7 +94,22 @@ namespace VDF.GUI {
 		/// else the file of a parent culture ("pt-BR" uses "pt"), else a file of the same language
 		/// ("zh" uses "zh-Hans"). Returns the code unchanged when no file fits.
 		/// </summary>
-		public string ToAvailableLanguage(string languageCode) => ToAvailableLanguage(languageCode, AvailableLanguages);
+		public string ToAvailableLanguage(string languageCode) =>
+			ToAvailableLanguage(languageCode, AvailableLanguages, CultureInfo.CurrentUICulture);
+
+		/// <summary>
+		/// The default language is the system's two-letter code, which is "zh" for Simplified and
+		/// Traditional Chinese alike. When that code has no file of its own, the system's full
+		/// culture decides: "zh-CN" gets "zh-Hans", "zh-TW" stays without a file.
+		/// </summary>
+		internal static string ToAvailableLanguage(string languageCode, IReadOnlyList<string> availableLanguages, CultureInfo systemCulture) {
+			bool isSystemLanguage = string.Equals(languageCode, systemCulture.TwoLetterISOLanguageName, StringComparison.OrdinalIgnoreCase);
+			if (!isSystemLanguage || availableLanguages.Contains(languageCode, StringComparer.OrdinalIgnoreCase))
+				return ToAvailableLanguage(languageCode, availableLanguages);
+
+			string match = ToAvailableLanguage(systemCulture.Name, availableLanguages);
+			return availableLanguages.Contains(match) ? match : languageCode;
+		}
 
 		internal static string ToAvailableLanguage(string languageCode, IReadOnlyList<string> availableLanguages) {
 			string? Find(string code) => availableLanguages.FirstOrDefault(available =>

@@ -13,6 +13,8 @@
 //     along with VideoDuplicateFinder.  If not, see <http://www.gnu.org/licenses/>.
 // */
 //
+using System.Globalization;
+
 namespace VDF.GUI.Tests;
 
 public class LanguageServiceTests {
@@ -33,6 +35,25 @@ public class LanguageServiceTests {
 	[InlineData("zh_CN", "zh_CN")]
 	public void ToAvailableLanguage_PicksTheLocaleFileForTheCode(string code, string expected) =>
 		Assert.Equal(expected, LanguageService.ToAvailableLanguage(code, Locales));
+
+	/// <summary>Every Chinese system stores the same "zh"; only its full culture tells the scripts apart.</summary>
+	[Theory]
+	[InlineData("zh", "zh-CN", "zh-Hans")]
+	[InlineData("zh", "zh-SG", "zh-Hans")]
+	[InlineData("zh", "zh-Hans-CN", "zh-Hans")]
+	[InlineData("zh", "zh-Hans", "zh-Hans")]
+	[InlineData("zh", "zh-TW", "zh")]
+	[InlineData("zh", "zh-HK", "zh")]
+	[InlineData("zh", "zh-MO", "zh")]
+	// Chosen by hand on a Traditional Chinese system: stays.
+	[InlineData("zh-Hans", "zh-TW", "zh-Hans")]
+	// Another system's settings file: nothing more is known than "zh".
+	[InlineData("zh", "en-US", "zh-Hans")]
+	[InlineData("pt", "pt-BR", "pt")]
+	[InlineData("de", "zh-TW", "de")]
+	[InlineData("ja", "ja-JP", "ja")]
+	public void ToAvailableLanguage_TellsChineseSystemsApart(string code, string systemCulture, string expected) =>
+		Assert.Equal(expected, LanguageService.ToAvailableLanguage(code, Locales, CultureInfo.GetCultureInfo(systemCulture)));
 
 	[Fact]
 	public void ToAvailableLanguage_MapsChineseToAShippedLocaleFile() {
