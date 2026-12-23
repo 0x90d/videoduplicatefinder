@@ -1714,7 +1714,7 @@ Non-Windows setup:
 		/// defaults (e.g. ThumbnailMaxWidth 100 instead of the configured value),
 		/// producing pixelated thumbnails (issue #778).
 		/// </summary>
-		void SyncCoreSettings() {
+		internal void SyncCoreSettings() {
 			Scanner.Settings.IncludeSubDirectories = SettingsFile.Instance.IncludeSubDirectories;
 			Scanner.Settings.IncludeImages = SettingsFile.Instance.IncludeImages;
 			Scanner.Settings.GeneratePreviewThumbnails = SettingsFile.Instance.GeneratePreviewThumbnails;
@@ -1743,8 +1743,8 @@ Non-Windows setup:
 			Scanner.Settings.CompareHorizontallyFlipped = SettingsFile.Instance.CompareHorizontallyFlipped;
 			Scanner.Settings.CustomDatabaseFolder = SettingsFile.Instance.CustomDatabaseFolder;
 			Scanner.Settings.DatabaseCheckpointIntervalMinutes = SettingsFile.Instance.DatabaseCheckpointIntervalMinutes;
-			SettingsFile.Instance.LanguageCode = App.Lang.CurrentLanguage;
-			Scanner.Settings.LanguageCode = SettingsFile.Instance.LanguageCode;
+			// The language on screen, not the one in the settings: a new choice applies after a restart.
+			Scanner.Settings.LanguageCode = App.Lang.CurrentLanguage;
 			Scanner.Settings.IncludeNonExistingFiles = SettingsFile.Instance.IncludeNonExistingFiles;
 			Scanner.Settings.RememberDeletedContent = SettingsFile.Instance.RememberDeletedContent;
 			Scanner.Settings.FilterByFilePathContains = SettingsFile.Instance.FilterByFilePathContains;
