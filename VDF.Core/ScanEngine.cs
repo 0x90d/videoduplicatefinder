@@ -424,6 +424,7 @@ namespace VDF.Core {
 				PrepareCompare();
 				SearchTimer.Start();
 				ElapsedTimer.Start();
+				await Task.Run(PrepareCompareEntries);
 				Logger.Instance.Info(T("Log.ScanForDuplicates"));
 				if (!cancelationTokenSource.IsCancellationRequested)
 					await Task.Run(ScanForDuplicates, cancelationTokenSource.Token);
@@ -545,9 +546,8 @@ namespace VDF.Core {
 		/// include/blacklist entries arrive as typed (CLI flags, Web text fields, JSON settings).
 		/// A relative path or trailing slash made the StartsWith inclusion check silently skip
 		/// every database entry — scans found 0 duplicates with no hint why (issue #790).
-		/// Every scanned file path is built from these, so they also take the spelling on disk:
-		/// on a case- or normalization-insensitive volume a differently spelled include folder
-		/// still resolves, and would otherwise make every file look new on every scan.
+		/// Only looks at the text: scans start on the UI thread, so anything that asks the disk
+		/// belongs in <see cref="ResolveScanPathSpellings"/>.
 		/// </summary>
 		void NormalizeScanPaths() {
 			static HashSet<string> Normalize(HashSet<string> paths) {
@@ -561,7 +561,7 @@ namespace VDF.Core {
 					}
 					string normalized = path;
 					try {
-						normalized = FileUtils.ResolveOnDiskSpelling(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
+						normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 					}
 					catch { /* keep the original string if it cannot be resolved */ }
 					result.Add(normalized);
@@ -570,6 +570,21 @@ namespace VDF.Core {
 			}
 			Settings.IncludeList = Normalize(Settings.IncludeList);
 			Settings.BlackList = Normalize(Settings.BlackList);
+		}
+
+		/// <summary>Replaceable so tests can see when the disk is asked.</summary>
+		internal Func<string, string> resolveOnDiskSpelling = FileUtils.ResolveOnDiskSpelling;
+
+		/// <summary>
+		/// Gives the include and exclude folders their spelling on disk. Every scanned file path is
+		/// built from the include folders: on a case- or normalization-insensitive volume a
+		/// differently spelled one still resolves, and would otherwise make every file look new on
+		/// every scan. Lists each folder's parents, and an unreachable server can take seconds to
+		/// give up, so this must run on a background thread.
+		/// </summary>
+		void ResolveScanPathSpellings() {
+			Settings.IncludeList = Settings.IncludeList.Select(resolveOnDiskSpelling).ToHashSet();
+			Settings.BlackList = Settings.BlackList.Select(resolveOnDiskSpelling).ToHashSet();
 		}
 
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -602,6 +617,23 @@ namespace VDF.Core {
 				throw new Exception("Number of thumbnails can't be changed between quick rescans! Rescan has been aborted.");
 			}
 			NormalizeScanPaths();
+
+			CancelAllTasks();
+
+			Duplicates.Clear();
+			SearchTimer.Reset();
+			if (!ElapsedTimer.IsRunning)
+				ElapsedTimer.Reset();
+
+			isScanning = true;
+		}
+
+		/// <summary>
+		/// The part of a compare's preparation that reads the disk or walks the whole database.
+		/// Runs on a background thread: compares are started from the UI thread.
+		/// </summary>
+		internal void PrepareCompareEntries() {
+			ResolveScanPathSpellings();
 			bool loadedHere = DatabaseUtils.Database.Count == 0;
 			if (loadedHere) {
 				// Also a compare-only concern: the database is normally loaded by
@@ -633,15 +665,6 @@ namespace VDF.Core {
 			// after a full scan in the same session this finds nothing.
 			ScanCrashJournal.Initialize(DatabaseUtils.GetDatabaseFolderPath());
 			QuarantineCrashSuspects();
-
-			CancelAllTasks();
-
-			Duplicates.Clear();
-			SearchTimer.Reset();
-			if (!ElapsedTimer.IsRunning)
-				ElapsedTimer.Reset();
-
-			isScanning = true;
 		}
 
 		void CancelAllTasks() {
@@ -724,6 +747,7 @@ namespace VDF.Core {
 
 		Task BuildFileList(CancellationToken cancellationToken) => Task.Run(() => {
 
+			ResolveScanPathSpellings();
 			DatabaseUtils.LoadDatabase();
 			QuarantineCrashSuspects();
 			if (DatabaseUtils.DbVersion < 2) {
@@ -825,13 +849,15 @@ namespace VDF.Core {
 		// twins can still arise there on a share served from a normalization-insensitive volume.
 		internal static int PruneStaleSpellings() {
 			var stale = new List<FileEntry>();
+			// A library kept twice on a case-sensitive volume (Videos and videos) makes every file a pair here.
+			var folderListings = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
 			// Normalize() returns the same string when it is already NFC, so ASCII paths cost nothing.
 			foreach (var g in DatabaseUtils.Database.GroupBy(e => FileUtils.NormalizeOrSelf(e.Path), StringComparer.OrdinalIgnoreCase)) {
 				var spellings = g.ToList();
 				if (spellings.Count < 2)
 					continue;
 				var groupStale = spellings.Where(e => spellings.Any(o => !ReferenceEquals(o, e) &&
-					(FileUtils.IsStaleSpellingOf(e.Path, o.Path) || IsUnresolvableSpellingOf(e, o)))).ToList();
+					(FileUtils.IsStaleSpellingOf(e.Path, o.Path, folderListings) || IsUnresolvableSpellingOf(e, o)))).ToList();
 				// No spelling matches the disk (renamed more than once): keep one so the
 				// scan's relink moves it, and its analysis, to the current name instead of re-decoding.
 				if (groupStale.Count == spellings.Count)
@@ -1841,7 +1867,7 @@ namespace VDF.Core {
 					if (unionEmbeddingStore.Count == 0)
 						Logger.Instance.Info("AI matching: no cached embeddings found — the AI pass will abstain. Run a scan to compute them.");
 				}
-				// Also when the scan phase loaded it: PrepareCompare may have respelled entries since.
+				// Also when the scan phase loaded it: PrepareCompareEntries may have respelled entries since.
 				unionEmbeddingStore?.RekeyToDatabaseSpellings(AllDatabasePaths());
 				List<FileEntry> validated = new(ScanList.Count);
 				foreach (FileEntry entry in ScanList) {

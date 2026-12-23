@@ -487,26 +487,31 @@ namespace VDF.Core.Utils {
 		/// <paramref name="path"/> with each segment spelled as its directory listing spells it.
 		/// Segments that don't exist, already match exactly, or match more than one entry are left
 		/// as given; a segment is only respelled when the volume resolves the given spelling to the
-		/// same entry, so a case-sensitive volume never redirects to a different folder.
+		/// same entry, so a case-sensitive volume never redirects to a different folder. A drive
+		/// letter becomes upper case, as Windows and its folder pickers show it.
 		/// </summary>
 		internal static string ResolveOnDiskSpelling(string path) {
 			string? root = Path.GetPathRoot(path);
 			if (string.IsNullOrEmpty(root))
 				return path;
 			var options = new EnumerationOptions { AttributesToSkip = 0, IgnoreInaccessible = true };
-			string current = root;
-			foreach (string segment in path[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries)) {
+			string current = root.Length > 1 && root[1] == ':' && Path.VolumeSeparatorChar == ':' ? root.ToUpperInvariant() : root;
+			string[] segments = path[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+			for (int i = 0; i < segments.Length; i++) {
+				string segment = segments[i];
 				string given = Path.Combine(current, segment);
 				string spelled = segment;
 				try {
-					if (Path.Exists(given)) {
-						var names = Directory.EnumerateFileSystemEntries(current, "*", options).Select(e => Path.GetFileName(e)).ToList();
-						if (!names.Contains(segment, StringComparer.Ordinal)) {
-							string key = NormalizeOrSelf(segment);
-							var matches = names.Where(n => NormalizeOrSelf(n).Equals(key, StringComparison.OrdinalIgnoreCase)).ToList();
-							if (matches.Count == 1)
-								spelled = matches[0];
-						}
+					// Nothing below a missing folder exists either, and asking an unreachable server
+					// again for every further segment could wait for the same timeout each time.
+					if (!Path.Exists(given))
+						return Path.Combine([current, .. segments[i..]]);
+					var names = Directory.EnumerateFileSystemEntries(current, "*", options).Select(e => Path.GetFileName(e)).ToList();
+					if (!names.Contains(segment, StringComparer.Ordinal)) {
+						string key = NormalizeOrSelf(segment);
+						var matches = names.Where(n => NormalizeOrSelf(n).Equals(key, StringComparison.OrdinalIgnoreCase)).ToList();
+						if (matches.Count == 1)
+							spelled = matches[0];
 					}
 				}
 				catch { /* unreadable: keep the given spelling */ }

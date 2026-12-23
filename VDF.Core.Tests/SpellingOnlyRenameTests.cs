@@ -362,6 +362,42 @@ public class SpellingOnlyRenameTests : IDisposable {
 		Assert.Equal(real, FileUtils.ResolveOnDiskSpelling(real));
 		string missing = Path.Combine(_dir, "nowhere", "movies");
 		Assert.Equal(missing, FileUtils.ResolveOnDiskSpelling(missing));
+		string missingDeeper = Path.Combine(_dir, "Media", "gone", "a", "b");
+		Assert.Equal(missingDeeper, FileUtils.ResolveOnDiskSpelling(missingDeeper));
+	}
+
+	[SkippableFact]
+	public void ResolveOnDiskSpelling_WritesTheDriveLetterInUpperCase() {
+		Skip.IfNot(OperatingSystem.IsWindows(), "drive letters exist on Windows only");
+		Assert.Equal(char.ToUpperInvariant(_dir[0]) + _dir[1..], FileUtils.ResolveOnDiskSpelling(char.ToLowerInvariant(_dir[0]) + _dir[1..]));
+	}
+
+	[Fact]
+	public async Task StartCompare_ReturnsBeforeTheFoldersAreLookedUpOnDisk() {
+		// The GUI starts compares on its UI thread, and an unreachable server takes seconds to give up.
+		var engine = new ScanEngine();
+		engine.Settings.IncludeList.Add(_dir);
+		engine.Settings.CustomDatabaseFolder = _dir;
+		DatabaseUtils.CustomDatabaseFolder = _dir;
+		using var release = new ManualResetEventSlim();
+		int asked = 0;
+		engine.resolveOnDiskSpelling = path => { Interlocked.Increment(ref asked); release.Wait(TimeSpan.FromSeconds(30)); return path; };
+		var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		engine.ScanDone += (_, _) => ended.TrySetResult();
+		engine.ScanAborted += (_, _) => ended.TrySetResult();
+		try {
+			var start = Task.Run(engine.StartCompare);
+			bool returned = await Task.WhenAny(start, Task.Delay(TimeSpan.FromSeconds(10))) == start;
+			release.Set();
+			await ended.Task.WaitAsync(TimeSpan.FromSeconds(30));
+			Assert.True(returned, "StartCompare waited for the disk.");
+			Assert.Equal(1, asked);
+		}
+		finally {
+			release.Set();
+			DatabaseUtils.CustomDatabaseFolder = null;
+			DatabaseUtils.InvalidateDatabaseFolder();
+		}
 	}
 
 	[SkippableFact]
@@ -378,7 +414,7 @@ public class SpellingOnlyRenameTests : IDisposable {
 		DatabaseUtils.Database.Add(new FileEntry { _Path = elsewhere, Folder = Path.GetDirectoryName(elsewhere)! });
 
 		var engine = new ScanEngine();
-		engine.Settings.IncludeList.Add(real); // as NormalizeScanPaths spells it
+		engine.Settings.IncludeList.Add(real); // as the compare spells it
 
 		Assert.Equal(1, engine.RespellEntriesUnderIncludeFolders());
 		Assert.Equal(Path.Combine(real, "clip.mp4"), stored.Path);
@@ -444,7 +480,7 @@ public class SpellingOnlyRenameTests : IDisposable {
 	[SkippableFact]
 	public void CompareOnly_WithADatabaseLoadedEarlier_StillComparesEntriesStoredUnderTheTypedIncludeFolder() {
 		Skip.IfNot(IgnoresCase(), "needs a case-insensitive volume");
-		// The GUI loads the database at startup, so PrepareCompare finds it populated and does not load it.
+		// The GUI loads the database at startup, so the compare finds it populated and does not load it.
 		string real = Path.Combine(_dir, "Media");
 		Directory.CreateDirectory(real);
 		string file = Path.Combine(real, "clip.mp4");
@@ -453,11 +489,12 @@ public class SpellingOnlyRenameTests : IDisposable {
 		DatabaseUtils.Database.Add(stored);
 
 		var engine = new ScanEngine();
-		engine.Settings.IncludeList.Add(Path.Combine(_dir, "media")); // as typed; NormalizeScanPaths spells it as on disk
+		engine.Settings.IncludeList.Add(Path.Combine(_dir, "media")); // as typed; the compare spells it as on disk
 		engine.Settings.CustomDatabaseFolder = _dir;
 		DatabaseUtils.CustomDatabaseFolder = _dir;
 		try {
 			engine.PrepareCompare();
+			engine.PrepareCompareEntries();
 		}
 		finally {
 			DatabaseUtils.CustomDatabaseFolder = null;

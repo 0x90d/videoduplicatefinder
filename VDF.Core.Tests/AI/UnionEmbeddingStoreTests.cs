@@ -115,14 +115,14 @@ public class UnionEmbeddingStoreTests : IDisposable {
 		var store = new UnionEmbeddingStore();
 		store.Put(oldSpelling, 12.5, Embedding(1));
 		store.Put(Entry("stale.mp4", folder: @"D:\elsewhere"), 12.5, Embedding(2));
-		store.Save(new HashSet<string>(new[] { newSpelling.Path }, StringComparer.Ordinal));
+		store.Save(new HashSet<string>(new[] { newSpelling.Path }, CoreUtils.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal));
 
 		var loaded = UnionEmbeddingStore.Load();
 		Assert.Equal(1, loaded.Count);
 		Assert.Equal(Embedding(1), loaded.GetEmbedding(newSpelling, 12.5));
 		// Windows paths ignore case, so there the old spelling still finds the re-keyed record.
 		if (!CoreUtils.IsWindows)
-		Assert.Null(loaded.GetEmbedding(oldSpelling, 12.5));
+			Assert.Null(loaded.GetEmbedding(oldSpelling, 12.5));
 	}
 
 	[Fact]

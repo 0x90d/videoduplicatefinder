@@ -62,7 +62,7 @@ public class DenseEmbeddingStoreTests : IDisposable {
 		var store = new DenseEmbeddingStore();
 		store.Put(@"D:\media\a.mp4", record);
 		store.Put(@"D:\elsewhere\stale.mp4", Record(2));
-		store.Save(new HashSet<string>(new[] { @"D:\Media\a.mp4" }, StringComparer.Ordinal));
+		store.Save(new HashSet<string>(new[] { @"D:\Media\a.mp4" }, CoreUtils.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal));
 
 		var loaded = DenseEmbeddingStore.Load();
 		Assert.Equal(1, loaded.Count);
@@ -70,7 +70,7 @@ public class DenseEmbeddingStoreTests : IDisposable {
 		Assert.Equal(record.Frames[0], got.Frames[0]);
 		// Windows paths ignore case, so there the old spelling still finds the re-keyed record.
 		if (!CoreUtils.IsWindows)
-		Assert.False(loaded.TryGet(@"D:\media\a.mp4", record.FileSize, record.MTimeUtcTicks, out _));
+			Assert.False(loaded.TryGet(@"D:\media\a.mp4", record.FileSize, record.MTimeUtcTicks, out _));
 	}
 
 	[Fact]
