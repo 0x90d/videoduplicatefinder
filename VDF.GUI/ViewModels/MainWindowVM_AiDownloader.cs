@@ -23,6 +23,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveUI;
 using VDF.Core.AI;
+using VDF.GUI.Data;
 using VDF.GUI.Views;
 
 namespace VDF.GUI.ViewModels {
@@ -49,8 +50,34 @@ namespace VDF.GUI.ViewModels {
 			AiComponentsState.Ready => string.Format(CultureInfo.InvariantCulture, App.Lang["Settings.AiComponents.Ready"], AiComponents.RuntimeVersion),
 			AiComponentsState.RuntimeMissing => App.Lang["Settings.AiComponents.RuntimeMissing"],
 			AiComponentsState.ModelMissing => App.Lang["Settings.AiComponents.ModelMissing"],
+			AiComponentsState.Unsupported => App.Lang["Settings.AiComponents.Unsupported"],
 			_ => App.Lang["Settings.AiComponents.Missing"],
 		};
+
+		/// <summary>False on Intel Macs, where no download can make AI matching work.</summary>
+		public bool AiComponentsSupported => AiComponents.IsSupported;
+
+		/// <summary>
+		/// Before a scan with an AI option on: offers the download when something is missing or
+		/// outdated, and on a system without ONNX Runtime a scan without AI matching. False when
+		/// the scan must not start.
+		/// </summary>
+		internal async Task<bool> PrepareAiForScanAsync() {
+			SettingsFile settings = SettingsFile.Instance;
+			if (!settings.NeedsAiComponents || AiComponents.IsReady)
+				return true;
+			if (!AiComponents.IsSupported) {
+				if (await MessageBoxService.Show(App.Lang["Message.AiNotSupportedPrompt"], MessageBoxButtons.Yes | MessageBoxButtons.No) != MessageBoxButtons.Yes)
+					return false;
+				settings.UseAiMatching = false;
+				settings.EnableAiPartialDetection = false;
+				return true;
+			}
+			if (await MessageBoxService.Show(App.Lang["Message.AiComponentsMissingPrompt"], MessageBoxButtons.Yes | MessageBoxButtons.No) != MessageBoxButtons.Yes)
+				return false;
+			await DownloadAiComponentsAsync();
+			return AiComponents.IsReady;
+		}
 
 		void RefreshAiComponentsStatus() => AiComponentsStatusText = BuildAiComponentsStatusText();
 

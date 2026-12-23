@@ -41,6 +41,8 @@ namespace VDF.Core.AI {
 
 		public OnnxEmbedder(string modelPath) {
 			AiComponents.LoadRuntime();
+			// Windows: no trace events about the model and the session, see AiComponents.DisableRuntimeTelemetry.
+			OrtEnv.Instance().DisableTelemetryEvents();
 			// InferenceSession does NOT take ownership of caller-supplied options —
 			// without the using this native handle waited for its finalizer.
 			using var options = new SessionOptions();

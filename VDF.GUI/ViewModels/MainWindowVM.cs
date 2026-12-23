@@ -1637,14 +1637,8 @@ Non-Windows setup:
 				await MessageBoxService.Show(App.Lang["Message.NativeFfmpegAutoNotSupported"]);
 				return;
 			}
-			if (SettingsFile.Instance.NeedsAiComponents &&
-				!VDF.Core.AI.AiComponents.IsReady) {
-				if (await MessageBoxService.Show(App.Lang["Message.AiComponentsMissingPrompt"], MessageBoxButtons.Yes | MessageBoxButtons.No) != MessageBoxButtons.Yes)
-					return;
-				await DownloadAiComponentsAsync();
-				if (!VDF.Core.AI.AiComponents.IsReady)
-					return;
-			}
+			if (!await PrepareAiForScanAsync())
+				return;
 			if (SettingsFile.Instance.Includes.Count == 0) {
 				await MessageBoxService.Show(App.Lang["Message.NoScanFolders"]);
 				return;

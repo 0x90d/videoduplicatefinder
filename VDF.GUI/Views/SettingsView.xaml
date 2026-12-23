@@ -323,6 +323,7 @@
                   <TextBlock VerticalAlignment="Center" FontSize="12.5" Opacity="{DynamicResource VdfTextDim80Opacity}" MaxWidth="260" TextWrapping="Wrap"
                              Text="{Binding AiComponentsStatusText}" />
                   <Button FontSize="12.5" VerticalAlignment="Center" Command="{Binding DownloadAiComponentsCommand}"
+                          IsEnabled="{Binding AiComponentsSupported}"
                           Content="{Binding Source={x:Static local:App.Lang}, Path=[Settings.Row.AiComponents.Download]}" />
                 </StackPanel>
               </views:SettingRow>

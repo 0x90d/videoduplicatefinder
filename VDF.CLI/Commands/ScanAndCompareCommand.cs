@@ -61,6 +61,10 @@ namespace VDF.CLI.Commands {
 					Console.Error.WriteLine(nativeProblem);
 					return 1;
 				}
+				if (ScanRunner.AiProblem(engine.Settings) is { } aiProblem) {
+					Console.Error.WriteLine(aiProblem);
+					return 1;
+				}
 
 				ScanRunner.WireProgress(engine);
 

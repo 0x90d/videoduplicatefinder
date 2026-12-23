@@ -126,7 +126,7 @@ namespace VDF.Web.Services {
 				// continuations queue behind the blocked handler forever).
 				if (_engine.Settings.NeedsAiComponents &&
 					!VDF.Core.AI.AiComponents.IsReady) {
-					VDF.Core.Utils.Logger.Instance.Info("Downloading AI components (ONNX Runtime + model, ~100 MB)...");
+					VDF.Core.Utils.Logger.Instance.Info("Downloading AI components (ONNX Runtime + model, ~35 MB)...");
 					await VDF.Core.AI.AiComponents.DownloadAsync(null, _cts.Token);
 				}
 				_engine.StartSearch();

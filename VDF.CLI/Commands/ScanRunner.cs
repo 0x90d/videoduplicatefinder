@@ -37,7 +37,7 @@ namespace VDF.CLI.Commands {
 				return;
 			if (VDF.Core.AI.AiComponents.IsReady)
 				return;
-			Console.Error.WriteLine($"[scan] Downloading AI components (ONNX Runtime {VDF.Core.AI.AiComponents.RuntimeVersion} + model, ~100 MB) to '{VDF.Core.AI.AiComponents.AiFolder}'...");
+			Console.Error.WriteLine($"[scan] Downloading AI components (ONNX Runtime {VDF.Core.AI.AiComponents.RuntimeVersion} + model, ~35 MB) to '{VDF.Core.AI.AiComponents.AiFolder}'...");
 			// One line per ~5 MB, not per chunk — CI logs stay readable. Buckets are
 			// per step: the runtime and model download concurrently, and a shared
 			// counter would swallow whichever step reaches a bucket second.
@@ -51,6 +51,15 @@ namespace VDF.CLI.Commands {
 			await VDF.Core.AI.AiComponents.DownloadAsync(progress, ct);
 			Console.Error.WriteLine("[scan] AI components ready.");
 		}
+
+		/// <summary>
+		/// An AI option on a system without ONNX Runtime (Intel Macs): the error to print before
+		/// the scan. Null when no AI option is on or AI matching works here.
+		/// </summary>
+		internal static string? AiProblem(VDF.Core.Settings settings) =>
+			settings.NeedsAiComponents && !VDF.Core.AI.AiComponents.IsSupported
+				? $"Error: {VDF.Core.AI.AiComponents.UnsupportedMessage}"
+				: null;
 
 		/// <summary>How the native-binding check looks for FFmpeg of another version; tests swap it.</summary>
 		internal static Func<VDF.Core.FFTools.FFmpegNative.NativeLibraryMismatch?> FindNativeMismatch =

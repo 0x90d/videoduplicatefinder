@@ -12,6 +12,7 @@
     <InternalsVisibleTo Include="VDF.Core.Tests" />
     <InternalsVisibleTo Include="VDF.CLI.Tests" />
     <InternalsVisibleTo Include="VDF.Web.Tests" />
+    <InternalsVisibleTo Include="VDF.GUI.HeadlessTests" />
     <InternalsVisibleTo Include="VDF.IntegrationTests" />
     <InternalsVisibleTo Include="VDF.Benchmarks" />
   </ItemGroup>
@@ -21,7 +22,7 @@
     <!-- Managed-only wrapper (pure P/Invoke, Native-AOT-safe). The native onnxruntime
          library is NOT bundled: AI.AiComponents downloads the pinned version on demand
          and routes the DllImport to it. Version must equal AiComponents.RuntimeVersion. -->
-    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.23.2" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.32.0" />
     <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" />
   </ItemGroup>
   <ItemGroup>

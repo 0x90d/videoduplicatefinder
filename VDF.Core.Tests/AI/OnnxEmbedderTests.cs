@@ -14,6 +14,7 @@
 // */
 //
 
+using System.Runtime.InteropServices;
 using VDF.Core.AI;
 using VDF.TestSupport;
 
@@ -43,6 +44,28 @@ public class OnnxEmbedderTests {
 		rng.NextBytes(img);
 		return img;
 	}
+
+	/// <summary>
+	/// "Nothing is uploaded" has to hold for ONNX Runtime too, which reports to Microsoft by
+	/// default. Asks the C library, not .NET: outside Windows .NET only changes its own copy of
+	/// the environment, and the runtime would not see the switch.
+	/// </summary>
+	[Fact]
+	public void LoadingTheRuntime_SwitchesItsUsageReportsOff() {
+		using var embedder = new OnnxEmbedder(TestModels.TinyEmbedderPath);
+
+		Assert.Equal("1", ReadNativeEnvironment("ORT_DISABLE_TELEMETRY"));
+	}
+
+	static string? ReadNativeEnvironment(string name) =>
+		OperatingSystem.IsWindows() ? Environment.GetEnvironmentVariable(name) // asks Windows itself
+		: Marshal.PtrToStringUTF8(OperatingSystem.IsMacOS() ? GetEnvMac(name) : GetEnvLinux(name));
+
+	[DllImport("libc", EntryPoint = "getenv")]
+	static extern IntPtr GetEnvLinux([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+	[DllImport("/usr/lib/libc.dylib", EntryPoint = "getenv")]
+	static extern IntPtr GetEnvMac([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
 
 	[Fact]
 	public void EmbedBatch_ReturnsNormalized384DimVectors() {
