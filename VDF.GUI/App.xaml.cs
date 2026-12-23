@@ -44,15 +44,23 @@ namespace VDF.GUI {
 				desktop.MainWindow = new MainWindow {
 					DataContext = new MainWindowVM(),
 				};
-				desktop.ShutdownRequested += OnShutdownRequested;
-				desktop.Exit += OnExitCleanup; //fallback
+				CleanUpOnExit(desktop);
 				AppDomain.CurrentDomain.ProcessExit += (_, __) => SafeCleanup();
 			}
 
 			base.OnFrameworkInitializationCompleted();
 		}
-		void OnShutdownRequested(object? sender, ShutdownRequestedEventArgs e) => SafeCleanup();
-		void OnExitCleanup(object? sender, ControlledApplicationLifetimeExitEventArgs e) => SafeCleanup();
+		/// <summary>
+		/// ShutdownRequested is only a question: when Windows shuts down, the main window refuses
+		/// first to ask about saving, and the user may cancel the shutdown. The app then goes on
+		/// and still needs its thumbnails and temporary files, so those go away at the real exit.
+		/// Only the crash journal is cleared at once: Windows may end the process while the
+		/// question is still open, and that is not a crash either (#861).
+		/// </summary>
+		internal static void CleanUpOnExit(IClassicDesktopStyleApplicationLifetime desktop) {
+			desktop.ShutdownRequested += (_, _) => VDF.Core.Utils.ScanCrashJournal.ClearOnCleanShutdown();
+			desktop.Exit += (_, _) => SafeCleanup();
+		}
 		static void OnUnhandledException(object sender, UnhandledExceptionEventArgs e) {
 			try {
 				string detail = e.ExceptionObject is Exception ex ? ex.ToString() : e.ExceptionObject?.ToString() ?? "<null>";
