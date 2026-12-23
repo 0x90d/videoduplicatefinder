@@ -116,6 +116,9 @@ namespace VDF.Core {
 		const int maxExcludedLogsPerReason = 5;
 		// On a network share each directory listing is a round trip, so listing several folders at once hides the latency.
 		const int networkFolderWalkParallelism = 8;
+		/// <summary>Folders listed at once. A setting of 1 promises one read at a time, on network shares too.</summary>
+		internal static int FolderWalkParallelism(bool isNetwork, int maxDegreeOfParallelism) =>
+			isNetwork && maxDegreeOfParallelism != 1 ? networkFolderWalkParallelism : 1;
 		readonly ConcurrentDictionary<string, int> excludedReasonCounts = new();
 		readonly ConcurrentDictionary<string, int> excludedReasonLoggedCounts = new();
 		// Files whose stored pHash for the comparison position is null. Dedupes the
@@ -780,7 +783,7 @@ namespace VDF.Core {
 
 				foreach (FileInfo file in FileUtils.GetFilesRecursive(path, Settings.IgnoreReadOnlyFolders, Settings.IgnoreReparsePoints,
 					Settings.IncludeSubDirectories, Settings.IncludeImages, Settings.BlackList.ToList(), cancellationToken,
-					DriveScanPlanner.IsNetworkRoot(path) ? networkFolderWalkParallelism : 1)) {
+					FolderWalkParallelism(DriveScanPlanner.IsNetworkRoot(path), Settings.MaxDegreeOfParallelism))) {
 					if (cancellationToken.IsCancellationRequested)
 						return;
 					FileEntry fEntry;

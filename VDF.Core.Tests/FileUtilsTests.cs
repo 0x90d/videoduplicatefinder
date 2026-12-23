@@ -314,6 +314,14 @@ public class FileUtilsTests {
 		}
 	}
 
+	[Theory]
+	[InlineData(true, -1, 8)]
+	[InlineData(true, 4, 8)]
+	[InlineData(true, 1, 1)] // "one file at a time"
+	[InlineData(false, -1, 1)]
+	public void FolderWalkParallelism_ReadsOneFolderAtATime_WhenAskedTo(bool network, int setting, int expected) =>
+		Assert.Equal(expected, ScanEngine.FolderWalkParallelism(network, setting));
+
 	[Fact]
 	public void GetFilesRecursive_ParallelWalk_ReturnsSamePathsInSameOrderAsSingleThread() {
 		string dir = NewTempTree();
