@@ -39,6 +39,7 @@ using VDF.Core;
 using VDF.Core.Utils;
 using VDF.Core.ViewModels;
 using VDF.GUI.Data;
+using Bidi = VDF.GUI.Utils.Bidi;
 using VDF.GUI.Views;
 
 namespace VDF.GUI.ViewModels {
@@ -306,7 +307,7 @@ namespace VDF.GUI.ViewModels {
 				this.RaisePropertyChanged(nameof(DuplicatesCheckedSize));
 			}
 		}
-		public string DuplicatesCheckedSize => DuplicatesCheckedSizeInternal.BytesToString();
+		public string DuplicatesCheckedSize => Bidi.Isolate(DuplicatesCheckedSizeInternal.BytesToString());
 		// SizeLong is -1 when the file no longer exists on disk; don't let those
 		// items distort the checked-size total.
 		static long CheckedSizeOf(DuplicateItemVM item) => Math.Max(0, item.ItemInfo.SizeLong);
@@ -387,7 +388,7 @@ namespace VDF.GUI.ViewModels {
 
 		public bool IsWindows => CoreUtils.IsWindows;
 
-		public string TotalSizeRemoved => TotalSizeRemovedInternal.BytesToString();
+		public string TotalSizeRemoved => Bidi.Isolate(TotalSizeRemovedInternal.BytesToString());
 #if DEBUG
 		public static bool IsDebug => true;
 #else
@@ -840,9 +841,9 @@ namespace VDF.GUI.ViewModels {
 				totalSize += groupTotal;
 				savings += groupTotal - largest;
 			}
-			TotalDuplicatesSize = totalSize.BytesToString();
+			TotalDuplicatesSize = Bidi.Isolate(totalSize.BytesToString());
 			TotalDuplicateGroups = groupCount;
-			PotentialSavings = savings.BytesToString();
+			PotentialSavings = Bidi.Isolate(savings.BytesToString());
 		}
 
 		DuplicateItemVM? GetSelectedDuplicateItem() =>
@@ -2003,7 +2004,7 @@ Non-Windows setup:
 					? (!permanently ? App.Lang["Message.DeleteToTrashConfirm"] : App.Lang["Message.DeletePermanentlyConfirm"])
 					: (blackList ? App.Lang["Message.DeleteFromListBlacklistConfirm"] : App.Lang["Message.DeleteFromListConfirm"]);
 			confirmMessage += Environment.NewLine + Environment.NewLine +
-				string.Format(App.Lang["Message.DeleteConfirmStats"], toDelete.Count, totalSizeToDelete.BytesToString());
+				string.Format(App.Lang["Message.DeleteConfirmStats"], toDelete.Count, Bidi.Isolate(totalSizeToDelete.BytesToString()));
 
 			MessageBoxButtons? dlgResult = await MessageBoxService.Show(confirmMessage,
 				MessageBoxButtons.Yes | MessageBoxButtons.No);

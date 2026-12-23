@@ -39,6 +39,16 @@ namespace VDF.GUI {
 			}
 		} = "en";
 
+		/// <summary>True when the loaded language is written from right to left, which the layout of every window follows.</summary>
+		public bool IsRightToLeft { get; private set; }
+
+		// A list instead of CultureInfo.TextInfo: that answer depends on the ICU data of the
+		// system, and without any (minimal Linux installs) every culture claims to be left to right.
+		static readonly string[] rightToLeftLanguages = { "ar", "ckb", "dv", "fa", "he", "ps", "sd", "ug", "ur", "yi" };
+
+		internal static bool IsWrittenRightToLeft(string langCode) =>
+			rightToLeftLanguages.Contains(langCode.Split('-', '_')[0], StringComparer.OrdinalIgnoreCase);
+
 		public void LoadLanguage(string langCode) {
 			try {
 				var uri = new Uri($"avares://VDF.GUI/Assets/Locales/{langCode}.json");
@@ -46,6 +56,11 @@ namespace VDF.GUI {
 				using var reader = new StreamReader(stream);
 				var json = reader.ReadToEnd();
 				_translations = JsonSerializer.Deserialize(json, Data.GuiJsonContext.Default.DictionaryStringString) ?? new();
+				IsRightToLeft = IsWrittenRightToLeft(langCode);
+				if (IsRightToLeft)
+					foreach (string key in _translations.Keys.ToList())
+						_translations[key] = Utils.Bidi.CloseSentence(_translations[key], true);
+				this.RaisePropertyChanged(nameof(IsRightToLeft));
 				this.RaisePropertyChanged("Item[]");
 			}
 			catch (Exception) {

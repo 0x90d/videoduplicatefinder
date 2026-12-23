@@ -1,0 +1,81 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- What a mirror image does not get right by itself. Appearance.ApplyDirection sets the
+         flow direction of every window for the language and gives it the class "rtl" when that
+         is right to left: panels, margins, borders and shapes are mirrored then, text and
+         pictures only change sides. Four classes mark content with a direction of its own.
+         They do nothing in left to right languages. Two rules for new XAML: TextAlignment is
+         Start or End (Left and Right are never mirrored), and a value with a unit inside a
+         sentence goes through Bidi.Isolate. -->
+
+    <!-- ltr: file names, paths, measurements, metadata. Written from left to right in every
+         language, placed where the text around them starts. Without it the bidi algorithm
+         takes such text apart: "1.8 GB" becomes "GB 1.8", "/home/x" becomes "home/x/". -->
+    <Style Selector="Window.rtl TextBlock.ltr">
+        <Setter Property="FlowDirection" Value="LeftToRight" />
+        <Setter Property="TextAlignment" Value="Right" />
+    </Style>
+    <Style Selector="Window.rtl TextBox.ltr">
+        <Setter Property="FlowDirection" Value="LeftToRight" />
+        <Setter Property="TextAlignment" Value="Right" />
+    </Style>
+    <Style Selector="Window.rtl ListBox.ltr TextBlock">
+        <Setter Property="FlowDirection" Value="LeftToRight" />
+        <Setter Property="TextAlignment" Value="Right" />
+    </Style>
+    <Style Selector="Window.rtl StackPanel.ltr">
+        <Setter Property="FlowDirection" Value="LeftToRight" />
+        <!-- In the mirrored coordinates of the parent, so this is the right-hand side. -->
+        <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <!-- ltr end: the same in a column that is aligned to its far side. -->
+    <Style Selector="TextBlock.ltr.end">
+        <Setter Property="TextAlignment" Value="End" />
+    </Style>
+    <Style Selector="Window.rtl TextBlock.ltr.end">
+        <Setter Property="TextAlignment" Value="Left" />
+    </Style>
+    <!-- Numbers in number boxes: "-1" would read "1-". The buttons stay where they are mirrored to. -->
+    <Style Selector="Window.rtl NumericUpDown /template/ TextBox#PART_TextBox">
+        <Setter Property="FlowDirection" Value="LeftToRight" />
+        <Setter Property="TextAlignment" Value="Right" />
+    </Style>
+
+    <!-- Log messages are partly translated, partly not: each line has the direction of its own
+         text (TextDirectionConverter), all of them start on the right. -->
+    <Style Selector="Window.rtl TextBlock.lmsg">
+        <Setter Property="TextAlignment" Value="Right" />
+    </Style>
+
+    <!-- code: expressions and reports. Left to right, and starting on the left. -->
+    <Style Selector="Window.rtl :is(Control).code">
+        <Setter Property="FlowDirection" Value="LeftToRight" />
+    </Style>
+
+    <!-- natural: back to the direction of the language, inside a part that is pinned to left
+         to right because it is about left and right (the comparer's panes). -->
+    <Style Selector="Window.rtl :is(Control).natural">
+        <Setter Property="FlowDirection" Value="RightToLeft" />
+    </Style>
+    <Style Selector="Window.rtl ToolTip">
+        <Setter Property="FlowDirection" Value="RightToLeft" />
+    </Style>
+
+    <!-- directional: glyphs that point to where reading goes on. Text is not mirrored, so the
+         arrow has to be. Not for media controls: play and next frame point right everywhere. -->
+    <Style Selector="Window.rtl TextBlock.directional">
+        <Setter Property="RenderTransform" Value="scaleX(-1)" />
+    </Style>
+    <Style Selector="Window.rtl Button.chevron.collapsed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="RenderTransform" Value="scaleX(-1)" />
+    </Style>
+
+    <!-- Title bar buttons of the app itself. They sit at the end of the bar and leave room for
+         the caption buttons there. Avalonia draws those, and mirrors them along with the window,
+         so in right to left both are on the left. The room is also enough for the window buttons
+         macOS has on that side. -->
+    <Style Selector=":is(Control).titlebarend">
+        <Setter Property="Margin" Value="0,0,190,0" />
+    </Style>
+</Styles>

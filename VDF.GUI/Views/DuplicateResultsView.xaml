@@ -455,7 +455,7 @@
             </Thumb.Template>
           </Thumb>
         </Grid>
-        <TextBlock DockPanel.Dock="Right" Classes="colheader" Width="76" TextAlignment="Right"
+        <TextBlock DockPanel.Dock="Right" Classes="colheader" Width="76" TextAlignment="End"
                    IsVisible="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=ShowSimilarityColumn}"
                    Text="{Binding Source={x:Static local:App.Lang}, Path=[Results.Header.Match]}" />
         <TextBlock DockPanel.Dock="Right" Classes="colheader" Width="80"
@@ -567,7 +567,7 @@
               <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="8,0,0,0">
                 <TextBlock FontSize="13" FontWeight="SemiBold" Text="{Binding Title}" />
                 <TextBlock Classes="meta" VerticalAlignment="Center" Text="{Binding Summary}" />
-                <TextBlock FontSize="11" Opacity="{DynamicResource VdfTextMutedOpacity}" VerticalAlignment="Center" Text="{Binding SimilarityRangeDisplay}" />
+                <TextBlock Classes="ltr" FontSize="11" Opacity="{DynamicResource VdfTextMutedOpacity}" VerticalAlignment="Center" Text="{Binding SimilarityRangeDisplay}" />
                 <!-- Combined-mode badges (#842): which classic algorithm(s) matched in
                      this group. Only ever set by the combined grayscale+pHash scan. -->
                 <Border Classes="simchip" Padding="5,0" CornerRadius="3" VerticalAlignment="Center"
@@ -748,7 +748,7 @@
                   Padding="6,2"
                   VerticalAlignment="Center"
                   IsVisible="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=ShowSimilarityColumn}">
-                <TextBlock
+                <TextBlock Classes="ltr"
                     FontSize="12"
                     FontWeight="Bold"
                     HorizontalAlignment="Center"
@@ -757,7 +757,7 @@
               <!-- Clip offset: position of a partial clip inside the longer source video.
                    The column only exists while partial-clip detection is on or the
                    results contain partial clips (maintainer decision). -->
-              <TextBlock
+              <TextBlock Classes="ltr"
                   DockPanel.Dock="Right"
                   Width="80"
                   VerticalAlignment="Center"
@@ -770,12 +770,12 @@
                   Width="124"
                   VerticalAlignment="Center"
                   IsVisible="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=ShowFormatColumn}">
-                <StackPanel Orientation="Horizontal" Spacing="3" IsVisible="{Binding !Item.ItemInfo.IsImage}">
+                <StackPanel Classes="ltr" Orientation="Horizontal" Spacing="3" IsVisible="{Binding !Item.ItemInfo.IsImage}">
                   <TextBlock FontSize="12" Text="{Binding Item.ItemInfo.Format, TargetNullValue=''}" />
                   <TextBlock FontSize="12" Opacity="0.5" Text="·" />
                   <Border Tag="fps" Background="Transparent"
                           PointerEntered="OnMetricPointerEntered" PointerExited="OnMetricPointerExited">
-                    <TextBlock FontSize="12" Classes="metric-diff"
+                    <TextBlock FontSize="12" Classes="metric-diff ltr"
                                Classes.diffing="{Binding Item.FpsDiff, Converter={x:Static ObjectConverters.IsNotNull}}">
                       <TextBlock.Text>
                         <MultiBinding Converter="{StaticResource MetricDisplayConverter}" ConverterParameter="{}{0} fps">
@@ -788,7 +788,7 @@
                 </StackPanel>
                 <TextBlock FontSize="12" IsVisible="{Binding Item.ItemInfo.IsImage}"
                            Text="{Binding Item.ItemInfo.Format, TargetNullValue=''}" />
-                <StackPanel Orientation="Horizontal" Spacing="3"
+                <StackPanel Classes="ltr" Orientation="Horizontal" Spacing="3"
                             IsVisible="{Binding !Item.ItemInfo.IsImage}">
                   <TextBlock FontSize="11.5" Opacity="{DynamicResource VdfTextDim80Opacity}" Text="{Binding Item.ItemInfo.AudioFormat, TargetNullValue=''}" />
                   <TextBlock FontSize="11.5" Opacity="{DynamicResource VdfTextDim80Opacity}" Text="{Binding Item.ItemInfo.AudioChannel, TargetNullValue=''}" />
@@ -818,7 +818,7 @@
                   PointerEntered="OnMetricPointerEntered" PointerExited="OnMetricPointerExited"
                   IsVisible="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=ShowBitrateColumn}">
                 <StackPanel>
-                <TextBlock FontSize="12" Classes="metric-diff"
+                <TextBlock FontSize="12" Classes="metric-diff ltr"
                            IsVisible="{Binding !Item.ItemInfo.IsImage}"
                            Classes.hi="{Binding BitRateHi}"
                            Classes.lo="{Binding BitRateLo}"
@@ -831,7 +831,7 @@
                     </MultiBinding>
                   </TextBlock.Text>
                 </TextBlock>
-                <TextBlock FontSize="11.5" Classes="metric-diff"
+                <TextBlock FontSize="11.5" Classes="metric-diff ltr"
                            IsVisible="{Binding !Item.ItemInfo.IsImage}"
                            Classes.hi="{Binding AudioBitRateHi}"
                            Classes.lo="{Binding AudioBitRateLo}"
@@ -854,7 +854,7 @@
                   IsVisible="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=ShowSizeDateColumn}">
                 <Border Tag="size" Background="Transparent"
                         PointerEntered="OnMetricPointerEntered" PointerExited="OnMetricPointerExited">
-                  <TextBlock FontSize="12" Classes="metric-diff"
+                  <TextBlock FontSize="12" Classes="metric-diff ltr"
                              Classes.hi="{Binding SizeHi}"
                              Classes.lo="{Binding SizeLo}"
                              Classes.eq="{Binding Item.SizeDiff, Converter={StaticResource EqualDiffConverter}}"
@@ -867,7 +867,7 @@
                     </TextBlock.Text>
                   </TextBlock>
                 </Border>
-                <TextBlock FontSize="11.5" Opacity="{DynamicResource VdfTextDim80Opacity}"
+                <TextBlock Classes="ltr" FontSize="11.5" Opacity="{DynamicResource VdfTextDim80Opacity}"
                            Text="{Binding Item.ShownDate, Converter={StaticResource ExtraShortDateTimeConverter}}" />
               </StackPanel>
               <!-- Duration · Resolution: ONE hover zone for both metrics — two stacked
@@ -881,7 +881,7 @@
                   PointerEntered="OnMetricPointerEntered" PointerExited="OnMetricPointerExited"
                   IsVisible="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=ShowDurationColumn}">
                 <StackPanel>
-                <TextBlock FontSize="12" Classes="metric-diff"
+                <TextBlock FontSize="12" Classes="metric-diff ltr"
                            IsVisible="{Binding !Item.ItemInfo.IsImage}"
                            Classes.hi="{Binding DurationHi}"
                            Classes.lo="{Binding DurationLo}"
@@ -895,7 +895,7 @@
                   </TextBlock.Text>
                 </TextBlock>
                 <StackPanel Orientation="Horizontal" Spacing="5">
-                  <TextBlock FontSize="11.5" Classes="metric-diff"
+                  <TextBlock FontSize="11.5" Classes="metric-diff ltr"
                              Classes.hi="{Binding FrameSizeHi}"
                              Classes.lo="{Binding FrameSizeLo}"
                              Classes.eq="{Binding Item.FrameSizeDiff, Converter={StaticResource EqualDiffConverter}}"
@@ -976,7 +976,7 @@
                        long names down to a few characters (#854). Capped at two lines
                        so pathological names can't blow up the row; full name stays in
                        the tooltip. -->
-                  <TextBlock
+                  <TextBlock Classes="ltr"
                       FontSize="13"
                       FontWeight="SemiBold"
                       HorizontalAlignment="Left"
@@ -1036,12 +1036,12 @@
                     <TextBlock Classes="colheader" IsVisible="{Binding IsImage}"
                                Text="{Binding Source={x:Static local:App.Lang}, Path=[Results.Details.Image]}" />
                   </StackPanel>
-                  <TextBlock FontSize="12" Opacity="{DynamicResource VdfTextDim80Opacity}" TextWrapping="Wrap" Text="{Binding VideoText}" />
+                  <TextBlock Classes="ltr" FontSize="12" Opacity="{DynamicResource VdfTextDim80Opacity}" TextWrapping="Wrap" Text="{Binding VideoText}" />
                 </StackPanel>
                 <StackPanel Margin="0,0,26,2" MinWidth="180" IsVisible="{Binding HasAudio}">
                   <TextBlock Classes="colheader"
                              Text="{Binding Source={x:Static local:App.Lang}, Path=[Results.Details.Audio]}" />
-                  <TextBlock FontSize="12" Opacity="{DynamicResource VdfTextDim80Opacity}" TextWrapping="Wrap" Text="{Binding AudioText}" />
+                  <TextBlock Classes="ltr" FontSize="12" Opacity="{DynamicResource VdfTextDim80Opacity}" TextWrapping="Wrap" Text="{Binding AudioText}" />
                   <TextBlock FontSize="12" Opacity="{DynamicResource VdfTextDim80Opacity}" TextWrapping="Wrap"
                              IsVisible="{Binding HasAudioLanguages}" Text="{Binding AudioLanguagesText}" />
                 </StackPanel>
@@ -1053,7 +1053,7 @@
                 <StackPanel Margin="0,0,26,2" MinWidth="160">
                   <TextBlock Classes="colheader"
                              Text="{Binding Source={x:Static local:App.Lang}, Path=[Results.Details.File]}" />
-                  <TextBlock FontSize="12" Opacity="{DynamicResource VdfTextDim80Opacity}" TextWrapping="Wrap" Text="{Binding FileText}" />
+                  <TextBlock Classes="ltr" FontSize="12" Opacity="{DynamicResource VdfTextDim80Opacity}" TextWrapping="Wrap" Text="{Binding FileText}" />
                 </StackPanel>
               </WrapPanel>
             </DockPanel>

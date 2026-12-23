@@ -157,7 +157,7 @@
                     <Border DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="7"
                             Classes="drivechip"
                             Classes.excluded="{Binding IsExcluded}">
-                      <TextBlock HorizontalAlignment="Center" VerticalAlignment="Center"
+                      <TextBlock Classes="ltr" HorizontalAlignment="Center" VerticalAlignment="Center"
                                  FontWeight="Bold" FontSize="12" Text="{Binding DriveLabel}" />
                     </Border>
                     <Button DockPanel.Dock="Right"
@@ -184,7 +184,7 @@
                             CommandParameter="{Binding}"
                             Content="{Binding Source={x:Static local:App.Lang}, Path=[Setup.CountNow]}" />
                     <StackPanel Margin="10,0,6,0" VerticalAlignment="Center" Spacing="1">
-                      <TextBlock FontSize="13.5" FontWeight="SemiBold"
+                      <TextBlock Classes="ltr" FontSize="13.5" FontWeight="SemiBold"
                                  TextTrimming="CharacterEllipsis"
                                  Text="{Binding Path}" ToolTip.Tip="{Binding Path}" />
                       <StackPanel Orientation="Horizontal" Spacing="6">

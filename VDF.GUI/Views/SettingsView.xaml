@@ -513,7 +513,7 @@
                     <Button FontSize="12.5" Command="{Binding ClearIncludesListCommand}"
                             Content="{Binding Source={x:Static local:App.Lang}, Path=[Dialog.ClearAll]}" />
                   </StackPanel>
-                  <ListBox x:Name="ListboxIncludelist" Height="220" BorderThickness="1"
+                  <ListBox Classes="ltr" x:Name="ListboxIncludelist" Height="220" BorderThickness="1"
                            AutomationProperties.Name="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.SearchDirectories]}"
                            DragDrop.AllowDrop="True"
                            ItemsSource="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=Includes}" />
@@ -534,7 +534,7 @@
                     <Button FontSize="12.5" Command="{Binding ClearBlacklistListCommand}"
                             Content="{Binding Source={x:Static local:App.Lang}, Path=[Dialog.ClearAll]}" />
                   </StackPanel>
-                  <ListBox x:Name="ListboxBlacklist" Height="220" BorderThickness="1"
+                  <ListBox Classes="ltr" x:Name="ListboxBlacklist" Height="220" BorderThickness="1"
                            AutomationProperties.Name="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.ExcludeDirectories]}"
                            DragDrop.AllowDrop="True"
                            ItemsSource="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=Blacklists}" />
@@ -593,7 +593,7 @@
                           CommandParameter="{Binding #ListboxFilePathContainsText}"
                           Content="{Binding Source={x:Static local:App.Lang}, Path=[Dialog.Remove]}" />
                 </StackPanel>
-                <ListBox x:Name="ListboxFilePathContainsText" MinHeight="70" MaxHeight="140" BorderThickness="1"
+                <ListBox Classes="ltr" x:Name="ListboxFilePathContainsText" MinHeight="70" MaxHeight="140" BorderThickness="1"
                          AutomationProperties.Name="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.FilePathContains]}"
                          IsEnabled="{Binding #ToggleFilterByPathContains.IsChecked}"
                          ItemsSource="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=FilePathContainsTexts}" />
@@ -619,7 +619,7 @@
                           CommandParameter="{Binding #ListboxFilePathNotContainsText}"
                           Content="{Binding Source={x:Static local:App.Lang}, Path=[Dialog.Remove]}" />
                 </StackPanel>
-                <ListBox x:Name="ListboxFilePathNotContainsText" MinHeight="70" MaxHeight="140" BorderThickness="1"
+                <ListBox Classes="ltr" x:Name="ListboxFilePathNotContainsText" MinHeight="70" MaxHeight="140" BorderThickness="1"
                          AutomationProperties.Name="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.FilePathNotContains]}"
                          IsEnabled="{Binding #ToggleFilterByPathNotContains.IsChecked}"
                          ItemsSource="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=FilePathNotContainsTexts}" />
@@ -764,7 +764,7 @@
                   Title="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.CustomDatabaseFolder]}"
                   Description="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.CustomDatabaseFolderTooltip]}"
                   SearchTags="database folder location">
-                <TextBox Width="220"
+                <TextBox Classes="ltr" Width="220"
                          Text="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=CustomDatabaseFolder}" />
               </views:SettingRow>
 
@@ -808,7 +808,7 @@
                   Title="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.CustomFFArguments]}"
                   Description="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.CustomFFArgumentsTooltip]}"
                   SearchTags="ffmpeg ffprobe arguments">
-                <TextBox Width="220"
+                <TextBox Classes="ltr" Width="220"
                          Text="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=CustomFFArguments}" />
               </views:SettingRow>
 
@@ -834,7 +834,7 @@
                   <ComboBox Width="220"
                             ItemsSource="{Binding CustomCommandList}"
                             SelectedItem="{Binding SelectedCustomCommand}" />
-                  <TextBox Width="220"
+                  <TextBox Classes="ltr" Width="220"
                            AutomationProperties.Name="{Binding Source={x:Static local:App.Lang}, Path=[A11y.Settings.CustomCommandLine]}"
                            ToolTip.Tip="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.CustomCommandsPlaceholderTooltip]}"
                            Text="{Binding SelectedCustomCommandValue}" />
@@ -1037,7 +1037,7 @@
                 <Grid ColumnDefinitions="60,*,Auto">
                   <TextBlock x:Name="TestFileALabel" Grid.Column="0" VerticalAlignment="Center"
                              Text="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.Test.FileA]}" />
-                  <TextBox Grid.Column="1" Margin="0,0,8,0" Text="{Binding TestFileA}"
+                  <TextBox Classes="ltr" Grid.Column="1" Margin="0,0,8,0" Text="{Binding TestFileA}"
                            AutomationProperties.LabeledBy="{Binding #TestFileALabel}" />
                   <Button Grid.Column="2" Command="{Binding SelectTestFileACommand}"
                           Content="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.Test.Browse]}" />
@@ -1045,7 +1045,7 @@
                 <Grid ColumnDefinitions="60,*,Auto">
                   <TextBlock x:Name="TestFileBLabel" Grid.Column="0" VerticalAlignment="Center"
                              Text="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.Test.FileB]}" />
-                  <TextBox Grid.Column="1" Margin="0,0,8,0" Text="{Binding TestFileB}"
+                  <TextBox Classes="ltr" Grid.Column="1" Margin="0,0,8,0" Text="{Binding TestFileB}"
                            AutomationProperties.LabeledBy="{Binding #TestFileBLabel}" />
                   <Button Grid.Column="2" Command="{Binding SelectTestFileBCommand}"
                           Content="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.Test.Browse]}" />
@@ -1060,7 +1060,7 @@
                                AutomationProperties.Name="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.Test.Run]}"
                                IsVisible="{Binding IsFilePairTestRunning}" />
                 </StackPanel>
-                <TextBox MinHeight="160" AcceptsReturn="True" IsReadOnly="True" TextWrapping="NoWrap"
+                <TextBox Classes="code" MinHeight="160" AcceptsReturn="True" IsReadOnly="True" TextWrapping="NoWrap"
                          AutomationProperties.Name="{Binding Source={x:Static local:App.Lang}, Path=[A11y.Settings.TestResult]}"
                          FontFamily="Cascadia Mono,Consolas,Menlo,monospace" FontSize="12"
                          Text="{Binding FilePairTestResult}" />

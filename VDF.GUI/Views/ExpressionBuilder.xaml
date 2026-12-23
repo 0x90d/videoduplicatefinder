@@ -32,7 +32,7 @@
             BorderThickness="1"
             CornerRadius="8">
             <ScrollViewer Height="280" VerticalScrollBarVisibility="Auto">
-                <SelectableTextBlock
+                <SelectableTextBlock Classes="code"
                     FontFamily="Consolas, Menlo, monospace"
                     FontSize="12"
                     LineHeight="18"
@@ -49,7 +49,7 @@
             <TextBlock
                 VerticalAlignment="Center"
                 Text="{Binding Source={x:Static local:App.Lang}, Path=[ExpressionBuilder.ExpressionLabel]}" />
-            <AutoCompleteBox
+            <AutoCompleteBox Classes="code"
                 AutomationProperties.Name="{Binding Source={x:Static local:App.Lang}, Path=[ExpressionBuilder.ExpressionLabel]}"
                 x:Name="ExpressionHistoryInput"
                 Grid.Column="1"

@@ -182,7 +182,7 @@
             <Button
                 AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[Shell.CloseComparer]}"
                 Grid.Row="0"
-                Margin="0,0,190,0"
+                Classes="titlebarend"
                 HorizontalAlignment="Right"
                 VerticalAlignment="Top"
                 Height="28"
@@ -217,7 +217,7 @@
                         <Border CornerRadius="6" Padding="9,2" VerticalAlignment="Center"
                                 Background="{actipro:ThemeResource ControlBackgroundBrushSoftAccent}"
                                 IsVisible="{Binding HasSimilarity}">
-                            <TextBlock FontSize="12.5" FontWeight="SemiBold" Text="{Binding SimilarityText}" />
+                            <TextBlock Classes="ltr" FontSize="12.5" FontWeight="SemiBold" Text="{Binding SimilarityText}" />
                         </Border>
                     </StackPanel>
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -250,9 +250,12 @@
             <Grid Grid.Row="2">
 
                 <!-- side-by-side culling panes (mockup .cmp-grid) -->
-                <Grid ColumnDefinitions="*,1,*" IsVisible="{Binding IsSideBySide}">
+                <!-- Left and right are the files' names here ("keep left", the A and D keys), so
+                     the panes keep their sides in right to left languages; only what is inside
+                     a pane follows the language. -->
+                <Grid ColumnDefinitions="*,1,*" FlowDirection="LeftToRight" IsVisible="{Binding IsSideBySide}">
                     <!-- left pane: current keeper -->
-                    <Border Grid.Column="0" Padding="20,14"
+                    <Border Grid.Column="0" Classes="natural" Padding="20,14"
                             Background="{Binding IsLeftBest, Converter={StaticResource WinnerPaneBackgroundConverter}}">
                         <Grid RowDefinitions="*,Auto,Auto,Auto,Auto">
                             <Border Grid.Row="0" CornerRadius="8" ClipToBounds="True"
@@ -276,8 +279,9 @@
                                 </Grid>
                             </Border>
 
-                            <!-- aligned frame strip + fine step -->
-                            <DockPanel Grid.Row="1" Margin="0,8,0,0" LastChildFill="True"
+                            <!-- aligned frame strip + fine step; a video's timeline runs from left
+                                 to right in every language, as do the arrow keys that move on it -->
+                            <DockPanel Grid.Row="1" FlowDirection="LeftToRight" Margin="0,8,0,0" LastChildFill="True"
                                        IsVisible="{Binding ShowFrameControls}">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="8,0,0,0">
                                     <Button AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[A11y.Comparer.PrevFrameLeft]}" Classes="offset-btn" Command="{Binding StepAMinusCommand}"
@@ -320,7 +324,7 @@
                                           SelectedItem="{Binding SelectedItemA}">
                                     <ComboBox.ItemTemplate>
                                         <DataTemplate x:DataType="vm:LargeThumbnailDuplicateItem">
-                                            <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Item.ItemInfo.Path}" />
+                                            <TextBlock Classes="ltr" Text="{Binding FileName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Item.ItemInfo.Path}" />
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
@@ -335,7 +339,7 @@
                             </StackPanel>
 
                             <!-- path (mockup .cmp-path) -->
-                            <TextBlock Grid.Row="3" Margin="0,3,0,10" FontSize="12" Opacity="{DynamicResource VdfTextFaintOpacity}"
+                            <TextBlock Classes="ltr" Grid.Row="3" Margin="0,3,0,10" FontSize="12" Opacity="{DynamicResource VdfTextFaintOpacity}"
                                        TextTrimming="CharacterEllipsis"
                                        Text="{Binding SelectedItemA.Item.ItemInfo.Folder, FallbackValue=''}"
                                        ToolTip.Tip="{Binding SelectedItemA.Item.ItemInfo.Path, FallbackValue=''}" />
@@ -352,13 +356,13 @@
                                     <DataTemplate x:DataType="data:MetaChip">
                                         <Panel>
                                             <Border Classes="mchip" IsVisible="{Binding IsNeutral}">
-                                                <TextBlock Text="{Binding Text}" />
+                                                <TextBlock Classes="ltr" Text="{Binding Text}" />
                                             </Border>
                                             <Border Classes="mchip hi" IsVisible="{Binding IsBetter}">
-                                                <TextBlock Text="{Binding Text}" />
+                                                <TextBlock Classes="ltr" Text="{Binding Text}" />
                                             </Border>
                                             <Border Classes="mchip lo" IsVisible="{Binding IsWorse}">
-                                                <TextBlock Text="{Binding Text}" />
+                                                <TextBlock Classes="ltr" Text="{Binding Text}" />
                                             </Border>
                                         </Panel>
                                     </DataTemplate>
@@ -370,7 +374,7 @@
                     <Border Grid.Column="1" Background="{actipro:ThemeResource Container3BorderBrush}" />
 
                     <!-- right pane: challenger -->
-                    <Border Grid.Column="2" Padding="20,14"
+                    <Border Grid.Column="2" Classes="natural" Padding="20,14"
                             Background="{Binding IsRightBest, Converter={StaticResource WinnerPaneBackgroundConverter}}">
                         <Grid RowDefinitions="*,Auto,Auto,Auto,Auto">
                             <Border Grid.Row="0" CornerRadius="8" ClipToBounds="True"
@@ -394,7 +398,7 @@
                                 </Grid>
                             </Border>
 
-                            <DockPanel Grid.Row="1" Margin="0,8,0,0" LastChildFill="True"
+                            <DockPanel Grid.Row="1" FlowDirection="LeftToRight" Margin="0,8,0,0" LastChildFill="True"
                                        IsVisible="{Binding ShowFrameControls}">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="8,0,0,0">
                                     <Button AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[A11y.Comparer.PrevFrameRight]}" Classes="offset-btn" Command="{Binding StepBMinusCommand}"
@@ -436,7 +440,7 @@
                                           SelectedItem="{Binding SelectedItemB}">
                                     <ComboBox.ItemTemplate>
                                         <DataTemplate x:DataType="vm:LargeThumbnailDuplicateItem">
-                                            <TextBlock Text="{Binding FileName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Item.ItemInfo.Path}" />
+                                            <TextBlock Classes="ltr" Text="{Binding FileName}" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Item.ItemInfo.Path}" />
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
@@ -450,7 +454,7 @@
                                 </Border>
                             </StackPanel>
 
-                            <TextBlock Grid.Row="3" Margin="0,3,0,10" FontSize="12" Opacity="{DynamicResource VdfTextFaintOpacity}"
+                            <TextBlock Classes="ltr" Grid.Row="3" Margin="0,3,0,10" FontSize="12" Opacity="{DynamicResource VdfTextFaintOpacity}"
                                        TextTrimming="CharacterEllipsis"
                                        Text="{Binding SelectedItemB.Item.ItemInfo.Folder, FallbackValue=''}"
                                        ToolTip.Tip="{Binding SelectedItemB.Item.ItemInfo.Path, FallbackValue=''}" />
@@ -466,13 +470,13 @@
                                     <DataTemplate x:DataType="data:MetaChip">
                                         <Panel>
                                             <Border Classes="mchip" IsVisible="{Binding IsNeutral}">
-                                                <TextBlock Text="{Binding Text}" />
+                                                <TextBlock Classes="ltr" Text="{Binding Text}" />
                                             </Border>
                                             <Border Classes="mchip hi" IsVisible="{Binding IsBetter}">
-                                                <TextBlock Text="{Binding Text}" />
+                                                <TextBlock Classes="ltr" Text="{Binding Text}" />
                                             </Border>
                                             <Border Classes="mchip lo" IsVisible="{Binding IsWorse}">
-                                                <TextBlock Text="{Binding Text}" />
+                                                <TextBlock Classes="ltr" Text="{Binding Text}" />
                                             </Border>
                                         </Panel>
                                     </DataTemplate>
@@ -494,9 +498,9 @@
                         BorderThickness="1"
                         CornerRadius="6"
                         IsVisible="{Binding ShowFrameControls}">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
+                        <StackPanel Orientation="Horizontal" Spacing="8" FlowDirection="LeftToRight">
                             <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding ShowPositionControls}">
-                                <TextBlock VerticalAlignment="Center" FontWeight="SemiBold" FontSize="12" Text="{Binding Source={x:Static app:App.Lang}, Path=[ThumbnailComparerDialog.BasePosition]}" />
+                                <TextBlock Classes="natural" VerticalAlignment="Center" FontWeight="SemiBold" FontSize="12" Text="{Binding Source={x:Static app:App.Lang}, Path=[ThumbnailComparerDialog.BasePosition]}" />
                                 <Button AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[A11y.Comparer.PrevPosition]}" Classes="offset-btn" Command="{Binding PrevBaseCommand}">
                                     <TextBlock FontSize="10" Text="&#9664;" />
                                 </Button>
@@ -695,21 +699,24 @@
                 BorderBrush="{actipro:ThemeResource Container3BorderBrush}"
                 BorderThickness="0,1,0,0">
                 <DockPanel LastChildFill="False">
+                    <!-- keep left stays left of keep right -->
                     <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Spacing="10">
-                        <Button AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[Comparer.KeepLeft]}" Command="{Binding KeepLeftCommand}">
+                      <StackPanel Orientation="Horizontal" Spacing="10" FlowDirection="LeftToRight">
+                        <Button Classes="natural" AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[Comparer.KeepLeft]}" Command="{Binding KeepLeftCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <TextBlock VerticalAlignment="Center" FontSize="13"
                                            Text="{Binding Source={x:Static app:App.Lang}, Path=[Comparer.KeepLeft]}" />
                                 <Border Classes="kbd"><TextBlock Text="A" /></Border>
                             </StackPanel>
                         </Button>
-                        <Button AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[Comparer.KeepRight]}" Command="{Binding KeepRightCommand}">
+                        <Button Classes="natural" AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[Comparer.KeepRight]}" Command="{Binding KeepRightCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <TextBlock VerticalAlignment="Center" FontSize="13"
                                            Text="{Binding Source={x:Static app:App.Lang}, Path=[Comparer.KeepRight]}" />
                                 <Border Classes="kbd"><TextBlock Text="D" /></Border>
                             </StackPanel>
                         </Button>
+                      </StackPanel>
                         <Button AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[Comparer.NotAMatch]}" Command="{Binding NotAMatchCommand}" IsEnabled="{Binding CanNavigateGroups}">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <TextBlock VerticalAlignment="Center" FontSize="13"
@@ -722,8 +729,10 @@
                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                             <TextBlock FontSize="12.5" Opacity="{DynamicResource VdfTextMutedOpacity}" VerticalAlignment="Center"
                                        Text="{Binding Source={x:Static app:App.Lang}, Path=[Comparer.HintFrame]}" />
-                            <Border Classes="kbd"><TextBlock Text="&#8592;" /></Border>
-                            <Border Classes="kbd"><TextBlock Text="&#8594;" /></Border>
+                            <StackPanel Orientation="Horizontal" Spacing="5" FlowDirection="LeftToRight">
+                                <Border Classes="kbd"><TextBlock Text="&#8592;" /></Border>
+                                <Border Classes="kbd"><TextBlock Text="&#8594;" /></Border>
+                            </StackPanel>
                             <TextBlock FontSize="12.5" Opacity="{DynamicResource VdfTextMutedOpacity}" VerticalAlignment="Center" Text="·" />
                             <TextBlock FontSize="12.5" Opacity="{DynamicResource VdfTextMutedOpacity}" VerticalAlignment="Center"
                                        Text="{Binding Source={x:Static app:App.Lang}, Path=[Comparer.HintZoom]}" />
@@ -741,7 +750,7 @@
                                 IsVisible="{Binding CanNavigateGroups}">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                                 <TextBlock Text="{Binding Source={x:Static app:App.Lang}, Path=[ThumbnailComparerDialog.NextGroup]}" />
-                                <TextBlock Text="&#9654;" FontSize="11" VerticalAlignment="Center" />
+                                <TextBlock Classes="directional" Text="&#9654;" FontSize="11" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                     </StackPanel>

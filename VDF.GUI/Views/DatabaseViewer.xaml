@@ -263,7 +263,7 @@
         <TextBlock DockPanel.Dock="Right" Classes="colheader" Width="80" Margin="8,0,0,0"
                    IsVisible="{Binding ShowCreatedColumn}"
                    Text="{Binding Source={x:Static app:App.Lang}, Path=[DatabaseViewer.DateCreated]}" />
-        <TextBlock DockPanel.Dock="Right" Classes="colheader" Width="78" Margin="8,0,0,0" TextAlignment="Right"
+        <TextBlock DockPanel.Dock="Right" Classes="colheader" Width="78" Margin="8,0,0,0" TextAlignment="End"
                    IsVisible="{Binding ShowSizeColumn}"
                    Text="{Binding Source={x:Static app:App.Lang}, Path=[DatabaseViewer.Size]}" />
         <TextBlock Classes="colheader"
@@ -331,29 +331,29 @@
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <TextBlock DockPanel.Dock="Right" Width="130" Margin="8,0,0,0" FontSize="12" VerticalAlignment="Center"
+            <TextBlock Classes="ltr" DockPanel.Dock="Right" Width="130" Margin="8,0,0,0" FontSize="12" VerticalAlignment="Center"
                        IsVisible="{Binding $parent[Window].((vm:DatabaseViewerVM)DataContext).ShowCodecColumn}"
                        Text="{Binding CodecText}" />
-            <TextBlock DockPanel.Dock="Right" Width="110" Margin="8,0,0,0" FontSize="12" VerticalAlignment="Center"
+            <TextBlock Classes="ltr" DockPanel.Dock="Right" Width="110" Margin="8,0,0,0" FontSize="12" VerticalAlignment="Center"
                        IsVisible="{Binding $parent[Window].((vm:DatabaseViewerVM)DataContext).ShowResolutionColumn}"
                        Text="{Binding ResolutionText}" />
-            <TextBlock DockPanel.Dock="Right" Width="70" Margin="8,0,0,0" FontSize="12" VerticalAlignment="Center"
+            <TextBlock Classes="ltr" DockPanel.Dock="Right" Width="70" Margin="8,0,0,0" FontSize="12" VerticalAlignment="Center"
                        IsVisible="{Binding $parent[Window].((vm:DatabaseViewerVM)DataContext).ShowDurationColumn}"
                        Text="{Binding DurationText}" />
-            <TextBlock DockPanel.Dock="Right" Width="80" Margin="8,0,0,0" FontSize="12" VerticalAlignment="Center"
+            <TextBlock Classes="ltr" DockPanel.Dock="Right" Width="80" Margin="8,0,0,0" FontSize="12" VerticalAlignment="Center"
                        IsVisible="{Binding $parent[Window].((vm:DatabaseViewerVM)DataContext).ShowModifiedColumn}"
                        Text="{Binding DateModifiedText}" />
-            <TextBlock DockPanel.Dock="Right" Width="80" Margin="8,0,0,0" FontSize="12" VerticalAlignment="Center"
+            <TextBlock Classes="ltr" DockPanel.Dock="Right" Width="80" Margin="8,0,0,0" FontSize="12" VerticalAlignment="Center"
                        IsVisible="{Binding $parent[Window].((vm:DatabaseViewerVM)DataContext).ShowCreatedColumn}"
                        Text="{Binding DateCreatedText}" />
-            <TextBlock DockPanel.Dock="Right" Width="78" Margin="8,0,0,0" FontSize="12" VerticalAlignment="Center" TextAlignment="Right"
+            <TextBlock Classes="ltr end" DockPanel.Dock="Right" Width="78" Margin="8,0,0,0" FontSize="12" VerticalAlignment="Center"
                        IsVisible="{Binding $parent[Window].((vm:DatabaseViewerVM)DataContext).ShowSizeColumn}"
                        Text="{Binding SizeText}" />
             <!-- file cell: name + folder; explicit edit mode via ✎ / F2 / double-click -->
             <StackPanel Margin="0,1,8,1" VerticalAlignment="Center">
               <StackPanel Orientation="Horizontal" Spacing="2"
                           IsVisible="{Binding !IsEditingPath}">
-                <TextBlock FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                <TextBlock Classes="ltr" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                            Text="{Binding FileName}" />
                 <Button Classes="pencil" Content="✎"
                         AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[DatabaseViewer.EditPath]}"
@@ -365,7 +365,7 @@
                          IsVisible="{Binding !IsEditingPath}"
                          Text="{Binding FolderText}" />
               <!-- commit on Enter/focus-loss, Escape restores (handled in code-behind) -->
-              <TextBox AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[DatabaseViewer.EditPath]}" FontSize="12" Padding="4,2" MinHeight="0"
+              <TextBox Classes="ltr" AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[DatabaseViewer.EditPath]}" FontSize="12" Padding="4,2" MinHeight="0"
                        IsVisible="{Binding IsEditingPath}"
                        AttachedToVisualTree="OnPathEditorAttached"
                        KeyDown="OnPathEditorKeyDown"
@@ -429,7 +429,7 @@
                   Command="{Binding RemoveShownEntriesCommand}"
                   Content="{Binding Source={x:Static app:App.Lang}, Path=[DatabaseViewer.RemoveShown]}" />
         </StackPanel>
-        <TextBlock DockPanel.Dock="Right" FontSize="12" Opacity="{DynamicResource VdfTextFaintOpacity}" VerticalAlignment="Center"
+        <TextBlock Classes="ltr" DockPanel.Dock="Right" FontSize="12" Opacity="{DynamicResource VdfTextFaintOpacity}" VerticalAlignment="Center"
                    Text="{Binding DatabaseLocationText}" />
       </DockPanel>
     </Border>
