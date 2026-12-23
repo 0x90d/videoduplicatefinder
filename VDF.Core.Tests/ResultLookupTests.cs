@@ -13,7 +13,7 @@
 //     along with VideoDuplicateFinder.  If not, see <http://www.gnu.org/licenses/>.
 // */
 //
-// #899: the results show the language of every audio and subtitle track.
+// #950, #979: results are looked up in the database by path, also when their file is gone.
 using VDF.Core.Utils;
 
 namespace VDF.Core.Tests;
