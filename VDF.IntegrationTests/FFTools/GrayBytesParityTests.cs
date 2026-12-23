@@ -76,6 +76,32 @@ public class GrayBytesParityTests {
 			$"Native vs process graybytes differ by {diff:P2} for 10-bit HEVC, expected < 5%");
 	}
 
+	/// <summary>
+	/// A seek lands on the keyframe before the target; frames are then decoded up to the
+	/// target. A frame without a pts (an AVI keyframe) used to end that walk at once, so
+	/// native returned the keyframe's picture, seconds before the one the process returns.
+	/// </summary>
+	[SkippableFact]
+	public void GrayFrames_NativeVsProcess_KeyframeWithoutPts_DecodeTheSamePicture() {
+		Skip.If(!_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
+		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
+		Skip.If(_fixture.Mpeg4Avi_NoKeyframePts == null, "AVI test video not generated");
+
+		using var guard = new FfmpegStaticStateGuard();
+		var positions = new[] { 1.0, 3.0 };
+		FfmpegEngine.UseNativeBinding = true;
+		var native = FfmpegEngine.GetGrayFrames(_fixture.Mpeg4Avi_NoKeyframePts!, positions, extendedLogging: false);
+		FfmpegEngine.UseNativeBinding = false;
+		var process = FfmpegEngine.GetGrayFrames(_fixture.Mpeg4Avi_NoKeyframePts!, positions, extendedLogging: false);
+
+		for (int i = 0; i < positions.Length; i++) {
+			Assert.NotNull(native[i]);
+			Assert.NotNull(process[i]);
+			float diff = GrayBytesUtils.PercentageDifference(native[i]!, process[i]!);
+			Assert.True(diff < 0.05f, $"At {positions[i]}s native vs process graybytes differ by {diff:P2}, expected < 5%");
+		}
+	}
+
 	[SkippableFact]
 	public void GrayBytes_ProcessMode_SameInput_ProducesIdenticalOutput() {
 		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);

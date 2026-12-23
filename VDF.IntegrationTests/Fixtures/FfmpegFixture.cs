@@ -36,6 +36,8 @@ public class FfmpegFixture : IDisposable {
 	public string? HEVC_10bit { get; }
 	public string? VP9 { get; }
 	public string? H264_Different { get; }
+	/// <summary>AVI whose keyframe decodes without a pts; its picture changes at 2s.</summary>
+	public string? Mpeg4Avi_NoKeyframePts { get; }
 	public string? H264_Corrupted { get; }
 	/// <summary>Every packet byte corrupted — no frame recoverable at any position (#867 fast-fail).</summary>
 	public string? H264_FullyCorrupted { get; }
@@ -111,6 +113,10 @@ public class FfmpegFixture : IDisposable {
 		string diffPath = Path.Combine(TempDir, "h264_different.mp4");
 		if (TestVideoGenerator.GenerateH264_Different(ffmpegPath, diffPath))
 			H264_Different = diffPath;
+
+		string aviPath = Path.Combine(TempDir, "mpeg4_no_keyframe_pts.avi");
+		if (TestVideoGenerator.GenerateMpeg4Avi_NoKeyframePts(ffmpegPath, aviPath))
+			Mpeg4Avi_NoKeyframePts = aviPath;
 
 		// Corrupted H.264 fixture: re-encode the clean H.264 through bsf=noise so the
 		// native decoder will hit AVERROR_INVALIDDATA from av_read_frame /
