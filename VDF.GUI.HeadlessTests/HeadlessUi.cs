@@ -37,6 +37,7 @@ public static class HeadlessEntryPoint {
 	public static AppBuilder BuildAvaloniaApp() =>
 		AppBuilder.Configure<App>()
 			.UseSkia()
+			.With(Program.FontOptions)
 			.UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
 			.UseReactiveUI(_ => { });
 }

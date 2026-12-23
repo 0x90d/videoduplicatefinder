@@ -62,12 +62,13 @@ namespace VDF.GUI {
 			return rootCommand.Parse(args).Invoke();
 		}
 
-		// Avalonia configuration, don't remove; also used by visual designer.
-		public static AppBuilder BuildAvaloniaApp()
-			=> AppBuilder.Configure<App>()
-				.UsePlatformDetect()
-				.With(new X11PlatformOptions { UseDBusFilePicker = false })
-				.With(new FontManagerOptions {
+		/// <summary>Fonts for characters the default font lacks; shared with the headless UI tests.</summary>
+		internal static FontManagerOptions FontOptions {
+			get {
+				// Italic Arabic (placeholders, notes) came out as empty boxes: Segoe UI has Arabic
+				// letters, its italic does not. These fonts have no italic of their own and are slanted.
+				var arabic = UnicodeRange.Parse("U+0600-06FF, U+0750-077F, U+FB50-FDFF, U+FE70-FEFF");
+				return new FontManagerOptions {
 					// Without explicit fallbacks, Avalonia's default font on macOS does not
 					// resolve CJK glyphs through CoreText, producing U+FFFD replacement chars.
 					FontFallbacks = new[] {
@@ -78,8 +79,20 @@ namespace VDF.GUI {
 						new FontFallback { FontFamily = new FontFamily("Yu Gothic") },
 						new FontFallback { FontFamily = new FontFamily("Malgun Gothic") },
 						new FontFallback { FontFamily = new FontFamily("Noto Sans CJK SC") },
+						new FontFallback { FontFamily = new FontFamily("Tahoma"), UnicodeRange = arabic },
+						new FontFallback { FontFamily = new FontFamily("Geeza Pro"), UnicodeRange = arabic },
+						new FontFallback { FontFamily = new FontFamily("Noto Sans Arabic"), UnicodeRange = arabic },
 					},
-				})
+				};
+			}
+		}
+
+		// Avalonia configuration, don't remove; also used by visual designer.
+		public static AppBuilder BuildAvaloniaApp()
+			=> AppBuilder.Configure<App>()
+				.UsePlatformDetect()
+				.With(new X11PlatformOptions { UseDBusFilePicker = false })
+				.With(FontOptions)
 				.UseReactiveUI(_ => { })
 				.RegisterReactiveUIViewsFromEntryAssembly();
 	}
