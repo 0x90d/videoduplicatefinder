@@ -58,9 +58,11 @@ public class ShutdownCleanupTests {
 				Assert.NotNull(stored);
 			Assert.True(Directory.Exists(temporary.Path));
 
-			asking = false;
-			lifetime.Shutdown();
-			HeadlessUi.Pump();
+			// Only the event of the real exit: a full Shutdown() disturbs the session all tests
+			// of this project share, and keyboard tests running after it fail.
+			((Delegate)typeof(ClassicDesktopStyleApplicationLifetime)
+				.GetField(nameof(lifetime.Exit), BindingFlags.Instance | BindingFlags.NonPublic)!
+				.GetValue(lifetime)!).DynamicInvoke(lifetime, new ControlledApplicationLifetimeExitEventArgs(0));
 
 			Assert.Null(ThumbCacheHelpers.Provider);
 			Assert.False(Directory.Exists(temporary.Path));
@@ -68,6 +70,7 @@ public class ShutdownCleanupTests {
 		finally {
 			asking = false;
 			window.Close();
+			lifetime.Dispose();
 			ThumbCacheHelpers.Provider?.Dispose();
 			ThumbCacheHelpers.Provider = before;
 			temporary.Dispose();
