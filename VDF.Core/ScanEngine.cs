@@ -2864,7 +2864,7 @@ namespace VDF.Core {
 			Logger.Instance.Info($"Explicit thumbnail retry: starting for {dupList.Count} item(s).");
 			int loaded = 0, placeholders = 0, skippedMissing = 0;
 			try {
-				await Parallel.ForEachAsync(dupList, new ParallelOptions { MaxDegreeOfParallelism = ParallelDegree }, (entry, cancellationToken) => {
+				await ForEachResultPerDrive(dupList, CancellationToken.None, (entry, cancellationToken) => {
 					List<byte[]>? list = null;
 					bool needsThumbnails = !Settings.IncludeMissingFiles || File.Exists(entry.Path);
 					List<TimeSpan>? timeStamps = null;
@@ -2947,7 +2947,7 @@ namespace VDF.Core {
 			var totalSw = Stopwatch.StartNew();
 			var sw = Stopwatch.StartNew();
 			try {
-				await Parallel.ForEachAsync(dupList, new ParallelOptions { CancellationToken = cancelationTokenSource.Token, MaxDegreeOfParallelism = ParallelDegree }, (entry, cancellationToken) => {
+				await ForEachResultPerDrive(dupList, cancelationTokenSource.Token, (entry, cancellationToken) => {
 					List<byte[]>? list = null;
 					bool needsThumbnails = !Settings.IncludeMissingFiles || File.Exists(entry.Path);
 					List<TimeSpan>? timeStamps = null;
