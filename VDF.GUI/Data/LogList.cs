@@ -74,7 +74,7 @@ namespace VDF.GUI.Data {
 		public string DisplayMessage {
 			get {
 				int nl = Message.IndexOfAny(new[] { '\r', '\n' });
-				return nl < 0 ? Message : Message[..nl] + " …";
+				return Utils.Bidi.CloseSentence(nl < 0 ? Message : Message[..nl] + " …");
 			}
 		}
 		/// <summary>Hover text: the untrimmed message, size-capped (see LogList.TooltipText).</summary>

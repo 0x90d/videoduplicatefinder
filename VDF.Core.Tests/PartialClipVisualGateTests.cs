@@ -37,7 +37,7 @@ public class PartialClipVisualGateTests {
 		// The report's geometry: clip video 1656s, source 1898s, audio matched at 1840s.
 		// Only a clip audio track of at most 58s can match there. Sampling at 25/50/75% of
 		// the clip's VIDEO put all three samples past the end of the source.
-		var times = ScanEngine.PartialClipVisualSampleTimes(sourceSec: 1898, clipSec: 1656, clipFingerprintSeconds: 50, offsetSec: 1840);
+		var times = ScanEngine.PartialClipVisualSampleTimes(sourceSec: 1898, clipSec: 1656, clipFingerprintSeconds: 50, offsetSec: 1840.0);
 
 		Assert.Equal(3, times.Count);
 		Assert.All(times, t => {
@@ -48,13 +48,13 @@ public class PartialClipVisualGateTests {
 
 	[Fact]
 	public void SampleTimes_AreEmpty_WhenNoVideoOverlapsTheMatch() {
-		Assert.Empty(ScanEngine.PartialClipVisualSampleTimes(sourceSec: 100, clipSec: 50, clipFingerprintSeconds: 0, offsetSec: 100));
-		Assert.Empty(ScanEngine.PartialClipVisualSampleTimes(sourceSec: 100, clipSec: 50, clipFingerprintSeconds: 0, offsetSec: 150));
+		Assert.Empty(ScanEngine.PartialClipVisualSampleTimes(sourceSec: 100, clipSec: 50, clipFingerprintSeconds: 0, offsetSec: 100.0));
+		Assert.Empty(ScanEngine.PartialClipVisualSampleTimes(sourceSec: 100, clipSec: 50, clipFingerprintSeconds: 0, offsetSec: 150.0));
 	}
 
 	[Fact]
 	public void SampleTimes_UseTheWholeClip_WhenAudioAndVideoAgree() {
-		var times = ScanEngine.PartialClipVisualSampleTimes(sourceSec: 600, clipSec: 120, clipFingerprintSeconds: 120, offsetSec: 60);
+		var times = ScanEngine.PartialClipVisualSampleTimes(sourceSec: 600, clipSec: 120, clipFingerprintSeconds: 120, offsetSec: 60.0);
 		Assert.Equal(new[] { 30.0, 60.0, 90.0 }, times);
 	}
 
@@ -94,8 +94,8 @@ public class PartialClipVisualGateTests {
 	public void ClipRejectedByItsFirstSource_IsGivenToTheNextCandidate() {
 		var engine = new ScanEngine();
 		var matches = new[] {
-			(sourceIdx: 0, clipIdx: 2, sim: 0.95f, offsetSec: 10),
-			(sourceIdx: 1, clipIdx: 2, sim: 0.92f, offsetSec: 0),
+			(sourceIdx: 0, clipIdx: 2, sim: 0.95f, offsetSec: 10d),
+			(sourceIdx: 1, clipIdx: 2, sim: 0.92f, offsetSec: 0d),
 		};
 
 		var assignments = engine.AssignAndVerifyPartialClips(Videos, matches,
@@ -111,9 +111,9 @@ public class PartialClipVisualGateTests {
 	public void EveryPairIsVerifiedAtMostOnce_AndPassingPairsKeepTheirGroup() {
 		var engine = new ScanEngine();
 		var matches = new[] {
-			(sourceIdx: 0, clipIdx: 2, sim: 0.95f, offsetSec: 10),
-			(sourceIdx: 0, clipIdx: 3, sim: 0.95f, offsetSec: 20),
-			(sourceIdx: 1, clipIdx: 2, sim: 0.92f, offsetSec: 0),
+			(sourceIdx: 0, clipIdx: 2, sim: 0.95f, offsetSec: 10d),
+			(sourceIdx: 0, clipIdx: 3, sim: 0.95f, offsetSec: 20d),
+			(sourceIdx: 1, clipIdx: 2, sim: 0.92f, offsetSec: 0d),
 		};
 		var verified = new List<(FileEntry, FileEntry)>();
 
@@ -134,8 +134,8 @@ public class PartialClipVisualGateTests {
 	public void ClipFailingEveryCandidate_IsDropped() {
 		var engine = new ScanEngine();
 		var matches = new[] {
-			(sourceIdx: 0, clipIdx: 2, sim: 0.95f, offsetSec: 10),
-			(sourceIdx: 1, clipIdx: 2, sim: 0.92f, offsetSec: 0),
+			(sourceIdx: 0, clipIdx: 2, sim: 0.95f, offsetSec: 10d),
+			(sourceIdx: 1, clipIdx: 2, sim: 0.92f, offsetSec: 0d),
 		};
 		int calls = 0;
 
@@ -155,9 +155,9 @@ public class PartialClipVisualGateTests {
 		};
 		var engine = new ScanEngine();
 		var matches = new[] {
-			(sourceIdx: 2, clipIdx: 3, sim: 0.90f, offsetSec: 7),
-			(sourceIdx: 0, clipIdx: 3, sim: 0.95f, offsetSec: 10),
-			(sourceIdx: 1, clipIdx: 3, sim: 0.92f, offsetSec: 0),
+			(sourceIdx: 2, clipIdx: 3, sim: 0.90f, offsetSec: 7.0),
+			(sourceIdx: 0, clipIdx: 3, sim: 0.95f, offsetSec: 10.0),
+			(sourceIdx: 1, clipIdx: 3, sim: 0.92f, offsetSec: 0.0),
 		};
 		var order = new List<int>();
 
@@ -190,9 +190,9 @@ public class PartialClipVisualGateTests {
 		};
 		engine.Settings.UsePHashing = false;
 		var matches = new[] {
-			(sourceIdx: 0, clipIdx: 3, sim: 0.95f, offsetSec: 100),
-			(sourceIdx: 1, clipIdx: 3, sim: 0.92f, offsetSec: 200),
-			(sourceIdx: 2, clipIdx: 3, sim: 0.90f, offsetSec: 300),
+			(sourceIdx: 0, clipIdx: 3, sim: 0.95f, offsetSec: 100.0),
+			(sourceIdx: 1, clipIdx: 3, sim: 0.92f, offsetSec: 200.0),
+			(sourceIdx: 2, clipIdx: 3, sim: 0.90f, offsetSec: 300.0),
 		};
 
 		var assignments = engine.AssignAndVerifyPartialClips(videos, matches, (source, clip, offset, frames) => {
@@ -224,8 +224,8 @@ public class PartialClipVisualGateTests {
 		};
 		engine.Settings.UsePHashing = false;
 		var matches = new[] {
-			(sourceIdx: 0, clipIdx: 2, sim: 0.95f, offsetSec: 100),
-			(sourceIdx: 1, clipIdx: 2, sim: 0.92f, offsetSec: 930),
+			(sourceIdx: 0, clipIdx: 2, sim: 0.95f, offsetSec: 100.0),
+			(sourceIdx: 1, clipIdx: 2, sim: 0.92f, offsetSec: 930.0),
 		};
 
 		var assignments = engine.AssignAndVerifyPartialClips(videos, matches, (source, clip, offset, frames) => {
@@ -238,8 +238,8 @@ public class PartialClipVisualGateTests {
 	}
 
 	/// <summary>The rounds-based algorithm this gate replaced, kept as the reference.</summary>
-	static List<(int sourceIdx, int clipIdx, float sim, int offsetSec)> AssignByRounds(
-		List<(int sourceIdx, int clipIdx, float sim, int offsetSec)> candidates, Func<int, int, bool> passes) {
+	static List<(int sourceIdx, int clipIdx, float sim, double offsetSec)> AssignByRounds(
+		List<(int sourceIdx, int clipIdx, float sim, double offsetSec)> candidates, Func<int, int, bool> passes) {
 		var rejected = new HashSet<(int, int)>();
 		while (true) {
 			var assignments = ScanEngine.AssignPartialClipGroups(candidates.Where(m => !rejected.Contains((m.sourceIdx, m.clipIdx))));
@@ -259,7 +259,7 @@ public class PartialClipVisualGateTests {
 	public void MatchesTheRoundsAlgorithm_OnRandomCandidatesAndVerdicts(int seed) {
 		var rng = new Random(seed);
 		var videos = Enumerable.Range(0, 40).Select(i => Video($"v{i}.mp4", 1000 - i)).ToList();
-		var candidates = new List<(int sourceIdx, int clipIdx, float sim, int offsetSec)>();
+		var candidates = new List<(int sourceIdx, int clipIdx, float sim, double offsetSec)>();
 		for (int s = 0; s < 40; s++)
 			for (int c = s + 1; c < 40; c++)
 				if (rng.NextDouble() < 0.3)

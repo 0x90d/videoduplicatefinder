@@ -33,7 +33,7 @@ In **Settings → Partial Clip Detection**, check **Enable Partial Clip Detectio
 
 > **Note:** Partial clip detection requires audio tracks in both files. Videos without audio are skipped — for those, see the visual variant under **AI Matching** below.
 
-Comparing every pair of a large library is the slowest part of a scan, so the audio comparison results are kept in `PartialClipCache.bin` next to the scan database. A rescan only compares pairs that involve a new or changed video; changing the ratio, the audio similarity or the folder match setting discards the cache once, and scanning a different set of folders starts the comparison over for the files that are not in that scan. The file is safe to delete: the next scan just compares everything again.
+Comparing every pair of a large library is the slowest part of a scan, so the audio comparison results are kept in `PartialClipCache.bin` next to the scan database. A rescan only compares pairs that involve a new or changed video. A clip that just misses the threshold has its audio read once more, and that outcome is kept too, unless the clip could not be read. Changing the ratio, the audio similarity or the folder match setting discards the cache once, and scanning a different set of folders starts the comparison over for the files that are not in that scan. The file is safe to delete: the next scan just compares everything again.
 
 Visual confirmation decodes frames of both videos for every candidate pair, which on a network share can take longer than the audio comparison. Its similarities are kept in `PartialClipVisualCache.bin`, so a rescan only decodes pairs that involve a new or changed video (a changed size or modification date counts). Changing the minimum visual similarity keeps the cache; switching pHash on or off, upgrading FFmpeg or changing the custom FFmpeg arguments discards it once. Results are kept per decoding mode (native library or FFmpeg process), and a pair whose frames could not all be decoded, or needed the per-frame fallback, is checked again next scan. Results of videos outside the current scan (another set of folders, or already grouped) are kept for as long as the videos are in the scan database, and the cache is not used (and not rewritten) when FFmpeg's version cannot be read. This file is safe to delete too.
 
@@ -75,6 +75,8 @@ CLI: `--ai-matching`, `--ai-percent`, `--ai-partial`, `--ai-partial-hit-percent`
 [Versioned releases](https://github.com/0x90d/videoduplicatefinder/releases) (tags like `v4.1.1`) are published now and then, and their files never change afterwards. Package managers and anyone who needs a fixed download should use those.
 
 > **Prefer the classic interface?** 4.1 introduces a redesigned interface. The final classic-UI build stays available on the [4.0.x release](https://github.com/0x90d/videoduplicatefinder/releases/tag/4.0.x) — databases and settings are compatible both ways.
+
+> **Older PCs:** on x64, VDF needs a CPU with SSE4.2 and POPCNT, a requirement of .NET 11. Without them it does not start. Version [4.1.1](https://github.com/0x90d/videoduplicatefinder/releases/tag/v4.1.1) is the last one that runs on such a CPU (Docker: `ghcr.io/0x90d/vdf-web:4.1.1`). It gets no updates.
 
 > **Upgrading from 3.x:** your scan database is migrated automatically on first load. Cached image hashes are recomputed on the next scan (image processing moved from ImageSharp to FFmpeg); video hashes are unaffected. Downgrading back to 3.x after the migration is not recommended. The last 3.x build remains available on the [3.0.x release](https://github.com/0x90d/videoduplicatefinder/releases/tag/3.0.x).
 
@@ -288,6 +290,7 @@ Docker is the easiest way to run the Web UI on a NAS, home server, or any Linux 
 ### Requirements
 
 - [Docker](https://docs.docker.com/get-docker/) installed
+- On x64, a CPU with SSE4.2 and POPCNT. For older ones use the image `ghcr.io/0x90d/vdf-web:4.1.1` instead of `latest`, see [Downloads](#downloads)
 
 ### Quick start
 

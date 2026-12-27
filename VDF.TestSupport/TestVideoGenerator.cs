@@ -106,6 +106,36 @@ public static class TestVideoGenerator {
 			$"-c:v libx264 -preset ultrafast -crf 23 -pix_fmt yuv420p \"{outputPath}\"");
 
 	/// <summary>
+	/// 4s MPEG-4 Part 2 AVI with B-frames: a test pattern for 2s, then color bars, all in one
+	/// GOP. AVI stores no presentation timestamps, so its keyframe decodes without a pts, as in
+	/// many real AVI files; a seek into the bars must still decode forward to them.
+	/// </summary>
+	public static bool GenerateMpeg4Avi_NoKeyframePts(string ffmpegPath, string outputPath) =>
+		RunFfmpeg(ffmpegPath,
+			$"-y -f lavfi -i \"testsrc2=duration=2:size=320x240:rate=25 [a]; smptebars=duration=2:size=320x240:rate=25 [b]; [a][b] concat [out0]\" " +
+			$"-c:v mpeg4 -bf 2 -g 100 -q:v 3 \"{outputPath}\"");
+
+	/// <summary>
+	/// 4s HEVC with five temporal layers, so the decoder holds back up to four frames and hands
+	/// them all out at the next keyframe (every 1.92s). Needs x265 4.0 or newer; older versions
+	/// ignore the option and the file then has a shallower reorder buffer. Write it as MKV: in MP4 two
+	/// frames get swapped timestamps, and FFmpeg then picks frames by another clock.
+	/// </summary>
+	public static bool GenerateHEVC_DeepReorder(string ffmpegPath, string outputPath) =>
+		RunFfmpeg(ffmpegPath,
+			$"-y -f lavfi -i testsrc2=duration=4:size=320x240:rate=25 -c:v libx265 -preset fast -pix_fmt yuv420p " +
+			$"-x265-params temporal-layers=5:bframes=15:rc-lookahead=40:b-adapt=0:keyint=48:min-keyint=48:open-gop=0:scenecut=0 \"{outputPath}\"");
+
+	/// <summary>
+	/// 16s 1080p H.264 with a single keyframe at the start: reaching a late position means
+	/// decoding everything before it, which takes long enough to measure timeouts against.
+	/// </summary>
+	public static bool GenerateH264_SingleKeyframe(string ffmpegPath, string outputPath) =>
+		RunFfmpeg(ffmpegPath,
+			$"-y -f lavfi -i testsrc2=duration=16:size=1920x1080:rate=25 " +
+			$"-c:v libx264 -preset ultrafast -crf 23 -pix_fmt yuv420p -g 9999 -keyint_min 9999 -sc_threshold 0 \"{outputPath}\"");
+
+	/// <summary>
 	/// H.264 with the bitstream deliberately corrupted via the noise BSF, used to
 	/// regression-test the AVERROR_INVALIDDATA tolerance in <c>VideoStreamDecoder.TryDecodeFrame</c>.
 	/// </summary>

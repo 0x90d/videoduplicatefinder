@@ -85,7 +85,7 @@
                   <StackPanel Width="280" Margin="0,0,4,0" ToolTip.Tip="{Binding Path}">
                     <CheckBox IsChecked="{Binding Item.Checked}"
                               AutomationProperties.Name="{Binding CheckName}">
-                      <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Classes="ltr" Text="{Binding FileName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                     </CheckBox>
                     <TextBlock Margin="28,0,0,0" FontSize="11.5" FontStyle="Italic"
                                Opacity="{DynamicResource VdfTextDim80Opacity}"
@@ -116,7 +116,7 @@
                 </DataTemplate>
                 <DataTemplate DataType="vm:MetadataValueRow">
                   <StackPanel Orientation="Horizontal">
-                    <TextBlock Width="240" Margin="0,0,0,0" VerticalAlignment="Center"
+                    <TextBlock Classes="ltr" Width="240" Margin="0,0,0,0" VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Name}"
                                Text="{Binding Name}" />
                     <ItemsControl ItemsSource="{Binding Cells}" AutomationProperties.Name="{Binding Name}">
@@ -128,7 +128,7 @@
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:MetadataCell">
                           <Border Classes="cell" Classes.odd="{Binding IsOdd}" Classes.missing="{Binding IsMissing}">
-                            <TextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+                            <TextBlock Classes="ltr" Text="{Binding Text}" TextWrapping="Wrap" />
                           </Border>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>

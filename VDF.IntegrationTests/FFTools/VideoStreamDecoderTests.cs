@@ -14,8 +14,11 @@
 // */
 //
 
+using System.Diagnostics;
 using FFmpeg.AutoGen;
+using VDF.Core.FFTools;
 using VDF.Core.FFTools.FFmpegNative;
+using VDF.Core.Utils;
 using VDF.IntegrationTests.Fixtures;
 
 namespace VDF.IntegrationTests.FFTools;
@@ -117,5 +120,102 @@ public class VideoStreamDecoderTests {
 
 		Assert.True(vsd.TryDecodeFrame(out _, TimeSpan.FromSeconds(1)),
 			"second position failed after idling past the timeout — the deadline was not re-armed per call");
+	}
+
+	[SkippableFact]
+	public void TryDecodeFrame_Hevc10Bit_MultiplePositionsDecodeWithoutThrowing() {
+		Skip.If(!_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
+		Skip.If(_fixture.HEVC_10bit == null, "HEVC 10-bit test video not generated");
+
+		using var vsd = new VideoStreamDecoder(_fixture.HEVC_10bit!);
+
+		foreach (double pos in new[] { 0.0, 0.5, 1.0, 1.5 }) {
+			bool decoded = vsd.TryDecodeFrame(out _, TimeSpan.FromSeconds(pos));
+			Assert.True(decoded, $"TryDecodeFrame returned false at pos={pos:F2}s on HEVC 10-bit clip");
+		}
+	}
+
+	/// <summary>
+	/// With a deep reorder buffer the decoder hands out four frames at a keyframe and refuses
+	/// the next packet (EAGAIN) until they are taken. That ended the decode with "Resource
+	/// temporarily unavailable" at every position from there on. The pictures are compared with
+	/// the FFmpeg process as well: a packet dropped instead of sent again would damage them.
+	/// </summary>
+	[SkippableFact]
+	public void TryDecodeFrame_DecoderRefusesPacketUntilDrained_EveryPositionDecodes() {
+		Skip.If(!_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
+		Skip.If(_fixture.HEVC_DeepReorder == null, "HEVC test video with a deep reorder buffer not generated");
+		Skip.If(GetReorderDepth(_fixture.HEVC_DeepReorder!) < 4, "this x265 is too old for five temporal layers");
+
+		using (var vsd = new VideoStreamDecoder(_fixture.HEVC_DeepReorder!)) {
+			for (int i = 0; i < 98; i++) {
+				double pos = i * 0.04;
+				Assert.True(vsd.TryDecodeFrame(out _, TimeSpan.FromSeconds(pos)), $"TryDecodeFrame returned false at pos={pos:F2}s");
+			}
+		}
+
+		using var guard = new FfmpegStaticStateGuard();
+		var positions = new[] { 1.0, 1.76, 1.88, 3.0 };
+		FfmpegEngine.UseNativeBinding = true;
+		var native = FfmpegEngine.GetGrayFrames(_fixture.HEVC_DeepReorder!, positions, extendedLogging: false);
+		FfmpegEngine.UseNativeBinding = false;
+		var process = FfmpegEngine.GetGrayFrames(_fixture.HEVC_DeepReorder!, positions, extendedLogging: false);
+		for (int i = 0; i < positions.Length; i++) {
+			Assert.NotNull(native[i]);
+			Assert.NotNull(process[i]);
+			float diff = GrayBytesUtils.PercentageDifference(native[i]!, process[i]!);
+			Assert.True(diff < 0.01f, $"At {positions[i]}s native vs process graybytes differ by {diff:P2}, expected < 1%");
+		}
+	}
+
+	static unsafe int GetReorderDepth(string path) {
+		AVFormatContext* format = null;
+		ffmpeg.avformat_open_input(&format, path, null, null).ThrowExceptionIfError();
+		try {
+			ffmpeg.avformat_find_stream_info(format, null).ThrowExceptionIfError();
+			return format->streams[0]->codecpar->video_delay;
+		}
+		finally {
+			ffmpeg.avformat_close_input(&format);
+		}
+	}
+
+	static readonly TimeSpan LatePosition = TimeSpan.FromSeconds(15.5);
+
+	/// <summary>How long this machine needs to decode up to <see cref="LatePosition"/>, so the limits below fit it.</summary>
+	int MeasureLateDecodeMs() {
+		using var vsd = new VideoStreamDecoder(_fixture.H264_SingleKeyframe!);
+		var sw = Stopwatch.StartNew();
+		Assert.True(vsd.TryDecodeFrame(out _, LatePosition));
+		return (int)sw.ElapsedMilliseconds;
+	}
+
+	/// <summary>
+	/// The stall timeout is about waiting for the next packet. A position that takes several
+	/// times as long in total, with packets arriving all the while, must still decode.
+	/// </summary>
+	[SkippableFact]
+	public void TryDecodeFrame_SteadyProgress_OutlastsTheStallTimeout() {
+		Skip.If(!_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
+		Skip.If(_fixture.H264_SingleKeyframe == null, "single-keyframe test video not generated");
+
+		int decodeMs = MeasureLateDecodeMs();
+		using var vsd = new VideoStreamDecoder(_fixture.H264_SingleKeyframe!, timeoutMs: decodeMs / 3);
+		Assert.True(vsd.TryDecodeFrame(out _, LatePosition));
+	}
+
+	/// <summary>
+	/// Steady packets must not keep one position going without end: it stops at its own limit,
+	/// and the next position gets a fresh one.
+	/// </summary>
+	[SkippableFact]
+	public void TryDecodeFrame_SteadyProgress_StopsAtThePositionLimit() {
+		Skip.If(!_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
+		Skip.If(_fixture.H264_SingleKeyframe == null, "single-keyframe test video not generated");
+
+		int decodeMs = MeasureLateDecodeMs();
+		using var vsd = new VideoStreamDecoder(_fixture.H264_SingleKeyframe!, positionTimeoutMs: decodeMs / 3);
+		Assert.Throws<FFInvalidExitCodeException>(() => vsd.TryDecodeFrame(out _, LatePosition));
+		Assert.True(vsd.TryDecodeFrame(out _, TimeSpan.FromSeconds(0.2)), "the position after the aborted one failed");
 	}
 }

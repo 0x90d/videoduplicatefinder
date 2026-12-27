@@ -17,6 +17,7 @@
 using System.Linq;
 using VDF.Core.Utils;
 using VDF.GUI.Data;
+using VDF.GUI.Utils;
 
 namespace VDF.GUI.ViewModels {
 
@@ -240,10 +241,10 @@ namespace VDF.GUI.ViewModels {
 		internal static string BuildSummary(ResultsGroupHeader header, GroupSummaryFormats formats) {
 			var parts = new List<string> {
 				header.FileCount == 1 ? formats.SingleFile : string.Format(formats.Files, header.FileCount),
-				header.TotalBytes.BytesToString()
+				Bidi.Isolate(header.TotalBytes.BytesToString())
 			};
 			if (header.WastedBytes > 0)
-				parts.Add(string.Format(formats.SaveUpTo, header.WastedBytes.BytesToString()));
+				parts.Add(string.Format(formats.SaveUpTo, Bidi.Isolate(header.WastedBytes.BytesToString())));
 			if (header.OnDiskCount < header.FileCount)
 				parts.Add(string.Format(formats.OnDisk, header.OnDiskCount));
 			if (header.HasTombstone)

@@ -49,7 +49,7 @@ namespace VDF.GUI.Views {
 			Cursor = new Cursor(StandardCursorType.Hand);
 			// The COLORS (border, focus border, text) come from the style next to the box in
 			// SettingsView.xaml so they follow the theme; they used to be hard-coded for dark.
-			_textBlock = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+			_textBlock = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Classes = { "ltr" } };
 			Child = _textBlock;
 
 			GestureTextProperty.Changed.AddClassHandler<HotKeyBox>((box, _) => box.UpdateDisplay());

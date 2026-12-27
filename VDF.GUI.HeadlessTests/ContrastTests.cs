@@ -333,7 +333,7 @@ public class ContrastTests {
 		window.Close();
 	});
 
-	static (Control View, Action Cleanup) Create(string name) {
+	internal static (Control View, Action Cleanup) Create(string name) {
 		switch (name) {
 			case "Setup": {
 				var vm = new MainWindowVM { ShowNoDuplicatesNotice = true };

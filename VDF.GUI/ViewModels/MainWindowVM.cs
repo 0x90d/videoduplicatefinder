@@ -39,6 +39,7 @@ using VDF.Core;
 using VDF.Core.Utils;
 using VDF.Core.ViewModels;
 using VDF.GUI.Data;
+using Bidi = VDF.GUI.Utils.Bidi;
 using VDF.GUI.Views;
 
 namespace VDF.GUI.ViewModels {
@@ -306,7 +307,7 @@ namespace VDF.GUI.ViewModels {
 				this.RaisePropertyChanged(nameof(DuplicatesCheckedSize));
 			}
 		}
-		public string DuplicatesCheckedSize => DuplicatesCheckedSizeInternal.BytesToString();
+		public string DuplicatesCheckedSize => Bidi.Isolate(DuplicatesCheckedSizeInternal.BytesToString());
 		// SizeLong is -1 when the file no longer exists on disk; don't let those
 		// items distort the checked-size total.
 		static long CheckedSizeOf(DuplicateItemVM item) => Math.Max(0, item.ItemInfo.SizeLong);
@@ -387,7 +388,7 @@ namespace VDF.GUI.ViewModels {
 
 		public bool IsWindows => CoreUtils.IsWindows;
 
-		public string TotalSizeRemoved => TotalSizeRemovedInternal.BytesToString();
+		public string TotalSizeRemoved => Bidi.Isolate(TotalSizeRemovedInternal.BytesToString());
 #if DEBUG
 		public static bool IsDebug => true;
 #else
@@ -840,9 +841,9 @@ namespace VDF.GUI.ViewModels {
 				totalSize += groupTotal;
 				savings += groupTotal - largest;
 			}
-			TotalDuplicatesSize = totalSize.BytesToString();
+			TotalDuplicatesSize = Bidi.Isolate(totalSize.BytesToString());
 			TotalDuplicateGroups = groupCount;
-			PotentialSavings = savings.BytesToString();
+			PotentialSavings = Bidi.Isolate(savings.BytesToString());
 		}
 
 		DuplicateItemVM? GetSelectedDuplicateItem() =>
@@ -1426,50 +1427,23 @@ namespace VDF.GUI.ViewModels {
 				}
 			}
 
-			string[]? cmd = null;
 			string command = string.Empty;
 			if (!string.IsNullOrEmpty(cmdSingle) && (string.IsNullOrEmpty(cmdMulti) || items.Count == 1))
 				command = cmdSingle;
 			else if (items.Count > 1)
 				command = cmdMulti;
-			if (!string.IsNullOrEmpty(command)) {
-				if (command[0] == '"' || command[0] == '\'') {
-					cmd = command.Split(command[0] + " ", 2);
-					cmd[0] += command[0];
-				}
-				else
-					cmd = command.Split(' ', 2);
-			}
-			if (string.IsNullOrEmpty(cmd?[0]))
-				return false;
 
-			command = cmd[0];
 			// Started and let go. Its stderr used to be redirected into a pipe nobody read, so a
 			// program that wrote enough to it stalled once the pipe was full; now it goes nowhere.
-			var psi = new ProcessStartInfo {
-				FileName = command,
-				UseShellExecute = false,
-			};
-
-			if (cmd.Length == 2 && cmd[1].Contains("%f")) {
-				// When the user has a %f placeholder, substitute file paths into the argument template.
-				// Each file gets its own copy of the template as a separate argument to avoid injection.
-				foreach (var item in items) {
-					psi.ArgumentList.Add(cmd[1].Replace("%f", item.ItemInfo.Path));
-				}
-			}
-			else {
-				if (cmd.Length == 2)
-					psi.ArgumentList.Add(cmd[1]);
-				foreach (var item in items)
-					psi.ArgumentList.Add(item.ItemInfo.Path);
-			}
+			var psi = Utils.CustomOpenCommand.CreateStartInfo(command, items.Select(i => i.ItemInfo.Path));
+			if (psi == null)
+				return false;
 
 			try {
 				Process.StartAndForget(psi);
 			}
 			catch (Exception e) {
-				Logger.Instance.Error(string.Format(App.Lang["Log.CustomCommandFailed"], command,
+				Logger.Instance.Error(string.Format(App.Lang["Log.CustomCommandFailed"], psi.FileName,
 					string.Join(" ", psi.ArgumentList), e.Message));
 			}
 
@@ -1740,7 +1714,7 @@ Non-Windows setup:
 		/// defaults (e.g. ThumbnailMaxWidth 100 instead of the configured value),
 		/// producing pixelated thumbnails (issue #778).
 		/// </summary>
-		void SyncCoreSettings() {
+		internal void SyncCoreSettings() {
 			Scanner.Settings.IncludeSubDirectories = SettingsFile.Instance.IncludeSubDirectories;
 			Scanner.Settings.IncludeImages = SettingsFile.Instance.IncludeImages;
 			Scanner.Settings.GeneratePreviewThumbnails = SettingsFile.Instance.GeneratePreviewThumbnails;
@@ -1769,8 +1743,8 @@ Non-Windows setup:
 			Scanner.Settings.CompareHorizontallyFlipped = SettingsFile.Instance.CompareHorizontallyFlipped;
 			Scanner.Settings.CustomDatabaseFolder = SettingsFile.Instance.CustomDatabaseFolder;
 			Scanner.Settings.DatabaseCheckpointIntervalMinutes = SettingsFile.Instance.DatabaseCheckpointIntervalMinutes;
-			SettingsFile.Instance.LanguageCode = App.Lang.CurrentLanguage;
-			Scanner.Settings.LanguageCode = SettingsFile.Instance.LanguageCode;
+			// The language on screen, not the one in the settings: a new choice applies after a restart.
+			Scanner.Settings.LanguageCode = App.Lang.CurrentLanguage;
 			Scanner.Settings.IncludeNonExistingFiles = SettingsFile.Instance.IncludeNonExistingFiles;
 			Scanner.Settings.RememberDeletedContent = SettingsFile.Instance.RememberDeletedContent;
 			Scanner.Settings.FilterByFilePathContains = SettingsFile.Instance.FilterByFilePathContains;
@@ -2003,7 +1977,7 @@ Non-Windows setup:
 					? (!permanently ? App.Lang["Message.DeleteToTrashConfirm"] : App.Lang["Message.DeletePermanentlyConfirm"])
 					: (blackList ? App.Lang["Message.DeleteFromListBlacklistConfirm"] : App.Lang["Message.DeleteFromListConfirm"]);
 			confirmMessage += Environment.NewLine + Environment.NewLine +
-				string.Format(App.Lang["Message.DeleteConfirmStats"], toDelete.Count, totalSizeToDelete.BytesToString());
+				string.Format(App.Lang["Message.DeleteConfirmStats"], toDelete.Count, Bidi.Isolate(totalSizeToDelete.BytesToString()));
 
 			MessageBoxButtons? dlgResult = await MessageBoxService.Show(confirmMessage,
 				MessageBoxButtons.Yes | MessageBoxButtons.No);

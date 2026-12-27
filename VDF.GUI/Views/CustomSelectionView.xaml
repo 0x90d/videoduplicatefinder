@@ -236,7 +236,7 @@
                         <ListBox
                             AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[CustomSelection.PathContains]}"
                             Name="ListboxFilePathContainsText"
-                            Classes="pathlist"
+                            Classes="pathlist ltr"
                             ItemsSource="{Binding Data.PathContains}"
                             SelectionMode="Multiple" />
 
@@ -263,7 +263,7 @@
                         <ListBox
                             AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[CustomSelection.PathNotContains]}"
                             Name="ListboxFilePathNotContainsText"
-                            Classes="pathlist"
+                            Classes="pathlist ltr"
                             ItemsSource="{Binding Data.PathNotContains}"
                             SelectionMode="Multiple" />
 

@@ -235,7 +235,7 @@ namespace VDF.GUI.ViewModels {
 				return;
 			}
 			string text = string.Format(App.Lang["Setup.MetaCounted"],
-				result.FileCount.ToString("N0"), result.TotalBytes.BytesToString());
+				result.FileCount.ToString("N0"), Bidi.Isolate(result.TotalBytes.BytesToString()));
 			if (folder.DbKnownCount is int known && result.FileCount - known > 0)
 				text += " · " + string.Format(App.Lang["Setup.MetaNotScanned"], (result.FileCount - known).ToString("N0"));
 			folder.MetaText = text;

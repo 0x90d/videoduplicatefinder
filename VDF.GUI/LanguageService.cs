@@ -16,6 +16,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Reflection;
 using System.Text;
@@ -39,6 +40,16 @@ namespace VDF.GUI {
 			}
 		} = "en";
 
+		/// <summary>True when the loaded language is written from right to left, which the layout of every window follows.</summary>
+		public bool IsRightToLeft { get; private set; }
+
+		// A list instead of CultureInfo.TextInfo: that answer depends on the ICU data of the
+		// system, and without any (minimal Linux installs) every culture claims to be left to right.
+		static readonly string[] rightToLeftLanguages = { "ar", "ckb", "dv", "fa", "he", "ps", "sd", "ug", "ur", "yi" };
+
+		internal static bool IsWrittenRightToLeft(string langCode) =>
+			rightToLeftLanguages.Contains(langCode.Split('-', '_')[0], StringComparer.OrdinalIgnoreCase);
+
 		public void LoadLanguage(string langCode) {
 			try {
 				var uri = new Uri($"avares://VDF.GUI/Assets/Locales/{langCode}.json");
@@ -46,6 +57,11 @@ namespace VDF.GUI {
 				using var reader = new StreamReader(stream);
 				var json = reader.ReadToEnd();
 				_translations = JsonSerializer.Deserialize(json, Data.GuiJsonContext.Default.DictionaryStringString) ?? new();
+				IsRightToLeft = IsWrittenRightToLeft(langCode);
+				if (IsRightToLeft)
+					foreach (string key in _translations.Keys.ToList())
+						_translations[key] = Utils.Bidi.CloseSentence(_translations[key], true);
+				this.RaisePropertyChanged(nameof(IsRightToLeft));
 				this.RaisePropertyChanged("Item[]");
 			}
 			catch (Exception) {
@@ -72,6 +88,61 @@ namespace VDF.GUI {
 				return new List<string> { "en" };
 			}
 		}
+
+		/// <summary>
+		/// Returns the locale file name to use for <paramref name="languageCode"/>: an exact match,
+		/// else the file of a parent culture ("pt-BR" uses "pt"), else a file of the same language
+		/// ("zh" uses "zh-Hans"). Returns the code unchanged when no file fits.
+		/// </summary>
+		public string ToAvailableLanguage(string languageCode) =>
+			ToAvailableLanguage(languageCode, AvailableLanguages, CultureInfo.CurrentUICulture);
+
+		/// <summary>
+		/// The default language is the system's two-letter code, which is "zh" for Simplified and
+		/// Traditional Chinese alike. When that code has no file of its own, the system's full
+		/// culture decides: "zh-CN" gets "zh-Hans", "zh-TW" stays without a file.
+		/// </summary>
+		internal static string ToAvailableLanguage(string languageCode, IReadOnlyList<string> availableLanguages, CultureInfo systemCulture) {
+			bool isSystemLanguage = string.Equals(languageCode, systemCulture.TwoLetterISOLanguageName, StringComparison.OrdinalIgnoreCase);
+			if (!isSystemLanguage || availableLanguages.Contains(languageCode, StringComparer.OrdinalIgnoreCase))
+				return ToAvailableLanguage(languageCode, availableLanguages);
+
+			string match = ToAvailableLanguage(systemCulture.Name, availableLanguages);
+			return availableLanguages.Contains(match) ? match : languageCode;
+		}
+
+		internal static string ToAvailableLanguage(string languageCode, IReadOnlyList<string> availableLanguages) {
+			string? Find(string code) => availableLanguages.FirstOrDefault(available =>
+				string.Equals(available, code, StringComparison.OrdinalIgnoreCase));
+
+			if (Find(languageCode) is { } exact)
+				return exact;
+
+			CultureInfo culture;
+			try {
+				culture = CultureInfo.GetCultureInfo(languageCode);
+			}
+			catch (CultureNotFoundException) {
+				return languageCode;
+			}
+
+			for (var parent = culture.Parent; parent.Name.Length > 0; parent = parent.Parent)
+				if (Find(parent.Name) is { } inherited)
+					return inherited;
+
+			return availableLanguages.FirstOrDefault(available => IsWithin(available, culture)) ?? languageCode;
+		}
+
+		static bool IsWithin(string languageCode, CultureInfo ancestor) {
+			try {
+				for (var culture = CultureInfo.GetCultureInfo(languageCode).Parent; culture.Name.Length > 0; culture = culture.Parent)
+					if (culture.Equals(ancestor))
+						return true;
+			}
+			catch (CultureNotFoundException) { }
+			return false;
+		}
+
 		public string this[string key] => _translations.TryGetValue(key, out var val) ? val : key;
 	}
 }

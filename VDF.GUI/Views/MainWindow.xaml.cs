@@ -51,6 +51,7 @@ namespace VDF.GUI.Views {
 		public MainWindow() {
 			//Settings must be load before XAML is parsed
 			SettingsFile.LoadSettingsAtStartup();
+			SettingsFile.Instance.LanguageCode = App.Lang.ToAvailableLanguage(SettingsFile.Instance.LanguageCode);
 			App.Lang.CurrentLanguage = SettingsFile.Instance.LanguageCode;
 
 			InitializeComponent();

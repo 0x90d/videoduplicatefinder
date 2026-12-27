@@ -72,7 +72,7 @@
                 <ListBox.ItemTemplate>
                     <DataTemplate x:DataType="vm:BlacklistEntryVM">
                         <StackPanel Margin="2">
-                            <TextBlock Text="{Binding PathsDisplay}"
+                            <TextBlock Classes="ltr" Text="{Binding PathsDisplay}"
                                        FontFamily="Consolas, Menlo, monospace"
                                        FontSize="12"
                                        TextWrapping="NoWrap" />

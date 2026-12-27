@@ -56,7 +56,7 @@ namespace VDF.Core.Utils {
 		/// <summary>Everything besides the two files and the offset that the similarity depends on.</summary>
 		internal readonly record struct SettingsKey(bool UsePHashing, string DecoderBuild);
 
-		internal readonly record struct PairKey(Identity Source, Identity Clip, int OffsetSec, FfmpegEngine.GrayFrameSource Decoder);
+		internal readonly record struct PairKey(Identity Source, Identity Clip, double OffsetSec, FfmpegEngine.GrayFrameSource Decoder);
 
 		readonly ConcurrentDictionary<PairKey, float> results;
 		readonly object saveLock = new();
@@ -117,7 +117,8 @@ namespace VDF.Core.Utils {
 					throw new InvalidDataException("bad result count");
 				var results = new ConcurrentDictionary<PairKey, float>();
 				for (int k = 0; k < count; k++) {
-					int si = r.ReadInt32(), ci = r.ReadInt32(), offsetSec = r.ReadInt32();
+					int si = r.ReadInt32(), ci = r.ReadInt32();
+					double offsetSec = r.ReadDouble();
 					byte decoder = r.ReadByte();
 					float sim = r.ReadSingle();
 					if ((uint)si >= (uint)idCount || (uint)ci >= (uint)idCount || decoder > (byte)FfmpegEngine.GrayFrameSource.Process)

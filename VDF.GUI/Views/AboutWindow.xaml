@@ -32,7 +32,7 @@
             Height="1"
             Background="{DynamicResource SystemControlBackgroundChromeMediumBrush}" />
 
-        <TextBlock
+        <TextBlock Classes="ltr"
             x:Name="EnvText"
             FontSize="12"
             Opacity="{DynamicResource VdfTextDim80Opacity}"

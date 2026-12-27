@@ -53,7 +53,7 @@
           <Run Text="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Stats.ElapsedTime]}" />
           <Run Text="{Binding TimeElapsed, Mode=OneWay}" />
         </TextBlock>
-        <TextBlock FontSize="12" Opacity="{DynamicResource VdfTextFaintOpacity}" MaxWidth="520"
+        <TextBlock Classes="ltr" FontSize="12" Opacity="{DynamicResource VdfTextFaintOpacity}" MaxWidth="520"
                    FontFamily="Cascadia Mono,Consolas,monospace"
                    TextTrimming="PrefixCharacterEllipsis"
                    Text="{Binding ScanCurrentFile}" />
@@ -75,7 +75,7 @@
           <DataTemplate x:DataType="data:ScanDriveRow">
             <Grid ColumnDefinitions="200,*,150">
               <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                <TextBlock FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"
+                <TextBlock Classes="ltr" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"
                            Text="{Binding Root}" />
                 <Border CornerRadius="4" Padding="6,1" VerticalAlignment="Center"
                         BorderBrush="{actipro:ThemeResource Container3BorderBrush}"
@@ -91,7 +91,7 @@
                            Maximum="1"
                            Value="{Binding Fraction, Mode=OneWay}" />
               <TextBlock Grid.Column="2" FontSize="12" Opacity="{DynamicResource VdfTextDim80Opacity}"
-                         VerticalAlignment="Center" TextAlignment="Right"
+                         VerticalAlignment="Center" TextAlignment="End"
                          Text="{Binding Stat}" />
             </Grid>
           </DataTemplate>

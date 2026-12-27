@@ -22,6 +22,7 @@
   "Scan.Stage.ComparingDuplicates": "comparing duplicates",
   "Scan.Stage.ValidatingGroups": "validating duplicate groups",
   "Scan.Stage.PartialCompare": "comparing partial clips",
+  "Scan.Stage.PartialNearMiss": "re-checking near-miss clips",
   "Scan.Stage.PartialVisualVerify": "verifying partial clips",
   "Scan.Stage.AiEmbedding": "computing AI embeddings",
   "Scan.Stage.AiPrepare": "AI partial: preparing",

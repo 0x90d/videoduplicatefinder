@@ -28,10 +28,14 @@ namespace VDF.Core.Utils {
 	/// Unlike the visual cache, a save keeps only the files of its own scan: "covered" means
 	/// every pair among the covered files was compared, so carrying over a file that was
 	/// absent from a scan would make its pairs with files added since look compared.
+	/// A near miss is settled by reading the clip's audio again (<see cref="ScanEngine.PartialClipNearMissSimilarity"/>):
+	/// one that then matched is stored as a match, one that did not is stored as nothing, and one
+	/// whose clip could not be read is stored as a near miss, so the next scan tries it again.
 	/// </summary>
 	internal sealed class PartialClipCache {
 		/// <summary>
-		/// Bump whenever <see cref="ScanEngine.SlidingWindowCompare"/>, the pair prefilters in
+		/// Bump whenever <see cref="ScanEngine.SlidingWindowCompare"/>, the near-miss check
+		/// (<see cref="ScanEngine.CompareShiftedFingerprints"/>), the pair prefilters in
 		/// <see cref="ScanEngine.ScanForPartialDuplicates"/> or the shared candidate loop change
 		/// behaviour: cached results from the old behaviour would otherwise be reused.
 		/// </summary>
@@ -46,20 +50,24 @@ namespace VDF.Core.Utils {
 		internal readonly record struct SettingsKey(float Threshold, double MinRatio, int FolderMatchMode, int SameFolderDepth);
 
 		readonly bool[] covered;
-		readonly Dictionary<long, (float sim, int offsetSec)> matches;
+		readonly Dictionary<long, (float sim, double offsetSec)> matches;
+		readonly HashSet<long> nearMisses;
 
-		PartialClipCache(bool[] covered, Dictionary<long, (float sim, int offsetSec)> matches) {
+		PartialClipCache(bool[] covered, Dictionary<long, (float sim, double offsetSec)> matches, HashSet<long> nearMisses) {
 			this.covered = covered;
 			this.matches = matches;
+			this.nearMisses = nearMisses;
 		}
 
 		/// <summary>Never covers anything: every pair is computed.</summary>
-		internal static PartialClipCache Empty(int count) => new(new bool[count], new());
+		internal static PartialClipCache Empty(int count) => new(new bool[count], new(), new());
 
 		internal bool IsCovered(int index) => covered[index];
 
-		internal bool TryGetMatch(int sourceIdx, int clipIdx, out (float sim, int offsetSec) match) =>
+		internal bool TryGetMatch(int sourceIdx, int clipIdx, out (float sim, double offsetSec) match) =>
 			matches.TryGetValue(PairKey(sourceIdx, clipIdx), out match);
+
+		internal bool IsNearMiss(int sourceIdx, int clipIdx) => nearMisses.Contains(PairKey(sourceIdx, clipIdx));
 
 		static long PairKey(int sourceIdx, int clipIdx) => ((long)sourceIdx << 32) | (uint)clipIdx;
 
@@ -144,18 +152,30 @@ namespace VDF.Core.Utils {
 				int matchCount = r.ReadInt32();
 				if (matchCount < 0 || matchCount > stream.Length)
 					throw new InvalidDataException("bad match count");
-				var matches = new Dictionary<long, (float sim, int offsetSec)>();
+				var matches = new Dictionary<long, (float sim, double offsetSec)>();
 				for (int m = 0; m < matchCount; m++) {
 					int si = r.ReadInt32(), ci = r.ReadInt32();
 					float sim = r.ReadSingle();
-					int offsetSec = r.ReadInt32();
+					double offsetSec = r.ReadDouble();
 					if ((uint)si >= (uint)count || (uint)ci >= (uint)count)
 						throw new InvalidDataException("bad match index");
 					if (mapped[si] >= 0 && mapped[ci] >= 0)
 						matches[PairKey(mapped[si], mapped[ci])] = (sim, offsetSec);
 				}
+
+				int nearMissCount = r.ReadInt32();
+				if (nearMissCount < 0 || nearMissCount > stream.Length)
+					throw new InvalidDataException("bad near miss count");
+				var nearMisses = new HashSet<long>();
+				for (int m = 0; m < nearMissCount; m++) {
+					int si = r.ReadInt32(), ci = r.ReadInt32();
+					if ((uint)si >= (uint)count || (uint)ci >= (uint)count)
+						throw new InvalidDataException("bad near miss index");
+					if (mapped[si] >= 0 && mapped[ci] >= 0)
+						nearMisses.Add(PairKey(mapped[si], mapped[ci]));
+				}
 				status = "loaded";
-				return new PartialClipCache(covered, matches);
+				return new PartialClipCache(covered, matches, nearMisses);
 			}
 			catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or OutOfMemoryException or FormatException) {
 				status = "cache file is unreadable";
@@ -166,10 +186,12 @@ namespace VDF.Core.Utils {
 		/// <summary>
 		/// Writes the cache atomically (temp file, then move over the old one). The covered set
 		/// is <paramref name="current"/>, the matches are this run's candidate matches before
-		/// the visual gate, as indices into <paramref name="current"/>.
+		/// the visual gate and <paramref name="nearMisses"/> the pairs still to be re-checked, both
+		/// as indices into <paramref name="current"/>.
 		/// </summary>
 		internal static void Save(string file, SettingsKey key, Identity[] current,
-			IEnumerable<(int sourceIdx, int clipIdx, float sim, int offsetSec)> matches) {
+			IEnumerable<(int sourceIdx, int clipIdx, float sim, double offsetSec)> matches,
+			IEnumerable<(int sourceIdx, int clipIdx)> nearMisses) {
 			var unique = UniqueIdentityIndex(current);
 			var savedIndex = new int[current.Length]; // current index -> position in the file, -1 when not saved
 			var saved = new List<Identity>(unique.Count);
@@ -206,6 +228,12 @@ namespace VDF.Core.Utils {
 						w.Write(savedIndex[m.clipIdx]);
 						w.Write(m.sim);
 						w.Write(m.offsetSec);
+					}
+					var open = nearMisses.Where(m => savedIndex[m.sourceIdx] >= 0 && savedIndex[m.clipIdx] >= 0).ToList();
+					w.Write(open.Count);
+					foreach (var m in open) {
+						w.Write(savedIndex[m.sourceIdx]);
+						w.Write(savedIndex[m.clipIdx]);
 					}
 				}
 				File.Move(temp, file, overwrite: true);

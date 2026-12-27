@@ -63,6 +63,9 @@ namespace VDF.GUI.Controls {
 			set => SetValue(FontFamilyProperty, value);
 		}
 
+		// Text is never mirrored, only placed on the other side (as TextBlock does it).
+		protected override bool BypassFlowDirectionPolicies => true;
+
 		// Custom-drawn, so without a peer this text exists for the eye only.
 		protected override AutomationPeer OnCreateAutomationPeer() => new MiddleEllipsisTextBlockAutomationPeer(this);
 
@@ -86,7 +89,8 @@ namespace VDF.GUI.Controls {
 			}, Bounds.Width);
 
 			using var layout = CreateLayout(display);
-			layout.Draw(context, new Point(0, (Bounds.Height - layout.Height) / 2));
+			double x = FlowDirection == FlowDirection.RightToLeft ? Bounds.Width - layout.WidthIncludingTrailingWhitespace : 0;
+			layout.Draw(context, new Point(x, (Bounds.Height - layout.Height) / 2));
 		}
 	}
 

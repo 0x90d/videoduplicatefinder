@@ -53,14 +53,30 @@ namespace VDF.GUI.ViewModels {
 			get => _SelectedPreset;
 			set {
 				this.RaiseAndSetIfChanged(ref _SelectedPreset, value);
-				if (value != null)
-					Data = JsonSerializer.Deserialize(JsonSerializer.Serialize(value.Data, GuiJsonContext.Default.CustomSelectionData), GuiJsonContext.Default.CustomSelectionData)!;
+				if (value == null) return;
+				loadedFileName = null;
+				Data = JsonSerializer.Deserialize(JsonSerializer.Serialize(value.Data, GuiJsonContext.Default.CustomSelectionData), GuiJsonContext.Default.CustomSelectionData)!;
 			}
+		}
+
+		string? loadedFileName;
+		/// <summary>The name the save prompt starts with: the shown template's, or that of the loaded file.</summary>
+		internal string SuggestedPresetName => _SelectedPreset?.Name ?? loadedFileName ?? string.Empty;
+
+		/// <summary>
+		/// Fills the dialog from a saved selection file. No template is selected afterwards: the
+		/// values are no longer that template's, and saving would have offered to overwrite it.
+		/// </summary>
+		internal void LoadFromFile(string path) {
+			Data = JsonSerializer.Deserialize(File.ReadAllText(path), GuiJsonContext.Default.CustomSelectionData)
+				?? throw new JsonException("The file contains no selection.");
+			SelectedPreset = null;
+			loadedFileName = Path.GetFileNameWithoutExtension(path);
 		}
 
 		[JsonIgnore]
 		public ReactiveCommand<Unit, Unit> SavePresetCommand => ReactiveCommand.CreateFromTask(async () => {
-			var name = await InputBoxService.Show(App.Lang["Preset.NamePrompt"], _SelectedPreset?.Name ?? string.Empty, title: App.Lang["Preset.SaveTitle"]);
+			var name = await InputBoxService.Show(App.Lang["Preset.NamePrompt"], SuggestedPresetName, title: App.Lang["Preset.SaveTitle"]);
 			if (string.IsNullOrWhiteSpace(name)) return;
 			var dataCopy = JsonSerializer.Deserialize(JsonSerializer.Serialize(Data, GuiJsonContext.Default.CustomSelectionData), GuiJsonContext.Default.CustomSelectionData)!;
 			var existing = CustomSelectionPresets.FirstOrDefault(p => p.Name == name);
@@ -141,8 +157,7 @@ namespace VDF.GUI.ViewModels {
 			if (string.IsNullOrEmpty(result)) return;
 
 			try {
-				Data = JsonSerializer.Deserialize(File.ReadAllText(result), GuiJsonContext.Default.CustomSelectionData)!;
-
+				LoadFromFile(result);
 			}
 			catch (Exception ex) {
 				await MessageBoxService.Show($"Loading from file has failed: {ex.Message}");

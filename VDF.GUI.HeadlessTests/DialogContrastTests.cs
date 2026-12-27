@@ -26,7 +26,7 @@ namespace VDF.GUI.HeadlessTests;
 /// <summary>The readability guard of <see cref="ContrastTests"/>, for every dialog and the comparer.</summary>
 public class DialogContrastTests {
 
-	static readonly Dictionary<string, Func<Window>> Dialogs = new() {
+	internal static readonly Dictionary<string, Func<Window>> Dialogs = new() {
 		["MessageBox"] = () => new MessageBoxView("Delete 3 files?",
 			MessageBoxButtons.Yes | MessageBoxButtons.No | MessageBoxButtons.Cancel, "Confirm", MessageBoxButtons.No),
 		["InputBox"] = () => new InputBoxView("New name:", "clip.mp4", "file name"),

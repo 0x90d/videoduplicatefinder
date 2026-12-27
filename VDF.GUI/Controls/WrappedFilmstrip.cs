@@ -64,6 +64,10 @@ namespace VDF.GUI.Controls {
 			set => SetValue(CompactProperty, value);
 		}
 
+		// Pictures are never mirrored, and the frames stay in the order of a video's timeline,
+		// which runs from left to right in right to left languages too.
+		protected override bool BypassFlowDirectionPolicies => true;
+
 		(int frames, int columns, Size cell) StorageGrid(Bitmap source) {
 			int frames = FrameCount, columns = GridColumns;
 			if (frames <= 1 || columns < 1) {

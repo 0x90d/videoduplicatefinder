@@ -35,7 +35,7 @@
             RowDefinitions="Auto,Auto">
             <Grid Margin="0,0,0,8" ColumnDefinitions="Auto,*,Auto">
                 <TextBlock VerticalAlignment="Center" Text="{Binding Source={x:Static app:App.Lang}, Path=[RelocateFilesDialog.From]}" />
-                <TextBox
+                <TextBox Classes="ltr"
                     AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[RelocateFilesDialog.From]}"
                     Name="TxtOldPrefix"
                     Grid.Column="1"
@@ -49,7 +49,7 @@
             </Grid>
             <Grid Grid.Row="1" ColumnDefinitions="Auto,*,Auto">
                 <TextBlock VerticalAlignment="Center" Text="{Binding Source={x:Static app:App.Lang}, Path=[RelocateFilesDialog.To]}" />
-                <TextBox
+                <TextBox Classes="ltr"
                     AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[RelocateFilesDialog.To]}"
                     Name="TxtNewPrefix"
                     Grid.Column="1"
@@ -74,7 +74,7 @@
                 Grid.Row="1"
                 Margin="0,6,0,12"
                 RowDefinitions="*,Auto,Auto">
-                <ListBox AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[RelocateFilesDialog.ScanFolders]}" Name="ListScanRoots" Height="100" DragDrop.AllowDrop="True" ItemsSource="{Binding ScanRoots}" />
+                <ListBox Classes="ltr" AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[RelocateFilesDialog.ScanFolders]}" Name="ListScanRoots" Height="100" DragDrop.AllowDrop="True" ItemsSource="{Binding ScanRoots}" />
                 <StackPanel Grid.Row="1" Orientation="Horizontal">
                     <Button
                         Margin="8,0"
@@ -129,8 +129,8 @@
                     <DataTemplate x:DataType="vm:RelocateCandidate">
                         <Grid ColumnDefinitions="56,2*,2*,*,*">
                             <CheckBox IsChecked="{Binding Selected}" />
-                            <TextBlock Grid.Column="1" Margin="0,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding OldPath}" ToolTip.Tip="{Binding OldPath}" />
-                            <TextBlock Grid.Column="2" Margin="0,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding NewPath}" ToolTip.Tip="{Binding NewPath}" />
+                            <TextBlock Classes="ltr" Grid.Column="1" Margin="0,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding OldPath}" ToolTip.Tip="{Binding OldPath}" />
+                            <TextBlock Classes="ltr" Grid.Column="2" Margin="0,0,8,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding NewPath}" ToolTip.Tip="{Binding NewPath}" />
                             <TextBlock Grid.Column="3" Margin="0,0,8,0" VerticalAlignment="Center" Text="{Binding ConfidenceString}" />
                             <TextBlock Grid.Column="4" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Text="{Binding Note}" ToolTip.Tip="{Binding Note}" />
                         </Grid>

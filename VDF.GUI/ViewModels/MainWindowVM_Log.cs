@@ -51,7 +51,7 @@ namespace VDF.GUI.ViewModels {
 
 		public string LogWarningsChipText => $"{App.Lang["Log.Filter.Warnings"]} · {logWarningCount}";
 		public string LogErrorsChipText => $"{App.Lang["Log.Filter.Errors"]} · {logErrorCount}";
-		public string LogFileStatusText => $"{App.Lang["Log.FilePrefix"]} {Logger.LogFilePath}";
+		public string LogFileStatusText => $"{App.Lang["Log.FilePrefix"]} {Bidi.Isolate(Logger.LogFilePath)}";
 
 		string _LogSearchText = string.Empty;
 		public string LogSearchText {

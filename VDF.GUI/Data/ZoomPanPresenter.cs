@@ -71,6 +71,9 @@ namespace VDF.GUI.Data {
 
 		public ZoomPanPresenter() {
 			ClipToBounds = true;
+			// A picture viewer: offsets, the divider and what is left and right of it are those
+			// of the pictures, in every language.
+			FlowDirection = FlowDirection.LeftToRight;
 			Background = Brushes.Transparent;
 
 			AddHandler(PointerWheelChangedEvent, OnWheel, handledEventsToo: true);

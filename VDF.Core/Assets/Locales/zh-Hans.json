@@ -22,6 +22,7 @@
   "Scan.Stage.ComparingDuplicates": "比较重复项",
   "Scan.Stage.ValidatingGroups": "验证重复组",
   "Scan.Stage.PartialCompare": "比较部分片段",
+  "Scan.Stage.PartialNearMiss": "重新检查接近匹配的片段",
   "Scan.Stage.PartialVisualVerify": "验证部分片段",
   "Scan.Stage.AiEmbedding": "正在计算 AI 嵌入",
   "Scan.Stage.AiPrepare": "AI 部分检测：准备中",

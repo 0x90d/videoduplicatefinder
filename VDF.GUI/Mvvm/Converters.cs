@@ -110,6 +110,16 @@ namespace VDF.GUI.Mvvm {
 		}
 	}
 
+	/// <summary>Flow direction for text in a language of its own, see <see cref="Utils.Bidi.DirectionOf(string?)"/>.</summary>
+	public sealed class TextDirectionConverter : IValueConverter {
+		public static readonly TextDirectionConverter Instance = new();
+
+		public object Convert(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+			Utils.Bidi.DirectionOf(value as string);
+
+		public object ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) => throw new NotImplementedException();
+	}
+
 	/// <summary>
 	/// True while the hover-diff shows "=" (both values equal). Drives the metric
 	/// TextBlocks' Classes.eq binding, which mutes the best/worst coloring.

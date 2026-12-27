@@ -91,6 +91,18 @@ static class Appearance {
 		window.Opened += (_, _) => FitToScreen(window);
 		ScaleWindow(window, 1.0, appliedScale);
 		window.Classes.Set("reduce-motion", ReduceMotionNow);
+		ApplyDirection(window);
+	}
+
+	/// <summary>
+	/// Arabic is read from right to left, and so is its interface: everything in the window is
+	/// mirrored, and mixed text (Arabic with numbers and file names) is ordered for it. Text,
+	/// images and the drawn controls that show them are exempt from the mirroring. The class is
+	/// for what a mirror image does not get right by itself, see Styles/_RightToLeft.xaml.
+	/// </summary>
+	static void ApplyDirection(Window window) {
+		window.FlowDirection = App.Lang.IsRightToLeft ? FlowDirection.RightToLeft : FlowDirection.LeftToRight;
+		window.Classes.Set("rtl", App.Lang.IsRightToLeft);
 	}
 
 	static void Start() {
@@ -105,6 +117,12 @@ static class Appearance {
 			if (e.PropertyName is nameof(SettingsFile.ThemeMode) or nameof(SettingsFile.AlwaysHighContrast)) Apply();
 			if (e.PropertyName == nameof(SettingsFile.UiScalePercent)) Rescale();
 			if (e.PropertyName == nameof(SettingsFile.AlwaysReduceMotion)) ApplyMotion();
+		};
+		RightToLeftKeys.Register();
+		App.Lang.PropertyChanged += (_, e) => {
+			if (e.PropertyName == nameof(LanguageService.IsRightToLeft))
+				foreach (var window in windows)
+					ApplyDirection(window);
 		};
 		Apply();
 	}
