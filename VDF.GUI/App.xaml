@@ -47,7 +47,7 @@
                          tone, which is fine there. -->
                     <SolidColorBrush x:Key="VdfSelectedHoverTextBrush" Color="#255B55" />
                     <SolidColorBrush x:Key="VdfTombBrush" Color="#A93B31" />
-                    <SolidColorBrush x:Key="VdfMutedBrush" Color="#8A9793" />
+                    <SolidColorBrush x:Key="VdfMutedBrush" Color="#62706B" />
                     <SolidColorBrush x:Key="VdfMutedSoftBrush" Color="#F7FAF9" />
                     <SolidColorBrush x:Key="VdfMutedBorderBrush" Color="#DBE3E0" />
                     <!-- Accent-colored text on a soft accent surface (selected settings section,
@@ -107,7 +107,7 @@
                          4.25:1 on its hover fill #2B7F74, white is 4.9:1. -->
                     <SolidColorBrush x:Key="VdfSelectedHoverTextBrush" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="VdfTombBrush" Color="#C05248" />
-                    <SolidColorBrush x:Key="VdfMutedBrush" Color="#6D7B76" />
+                    <SolidColorBrush x:Key="VdfMutedBrush" Color="#84928D" />
                     <SolidColorBrush x:Key="VdfMutedSoftBrush" Color="#1C2422" />
                     <SolidColorBrush x:Key="VdfMutedBorderBrush" Color="#2A3330" />
                     <SolidColorBrush x:Key="VdfAccentTextBrush" Color="#8ADBC9" />
