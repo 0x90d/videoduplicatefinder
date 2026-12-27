@@ -16,6 +16,7 @@
 
 using VDF.Core.ViewModels;
 using VDF.GUI.ViewModels;
+using VDF.TestSupport;
 
 namespace VDF.GUI.HeadlessTests;
 
@@ -25,10 +26,10 @@ static class ResultsFixture {
 		var vm = new MainWindowVM();
 		var first = Guid.NewGuid();
 		var second = Guid.NewGuid();
-		Add(vm, @"D:\Videos\Holiday\beach_2019_final.mp4", first, 100f, 1_900_000_000, 1920, best: true);
-		Add(vm, @"D:\Videos\Holiday\copy\beach_2019_final (1).mp4", first, 98.4f, 700_000_000, 1280, best: false);
-		Add(vm, @"E:\Archive\Old\wedding.mkv", second, 100f, 3_100_000_000, 3840, best: true);
-		Add(vm, @"E:\Archive\Old\wedding_small.mp4", second, 91.2f, 400_000_000, 854, best: false);
+		Add(vm, TestPaths.Local(@"D:\Videos\Holiday\beach_2019_final.mp4"), first, 100f, 1_900_000_000, 1920, best: true);
+		Add(vm, TestPaths.Local(@"D:\Videos\Holiday\copy\beach_2019_final (1).mp4"), first, 98.4f, 700_000_000, 1280, best: false);
+		Add(vm, TestPaths.Local(@"E:\Archive\Old\wedding.mkv"), second, 100f, 3_100_000_000, 3840, best: true);
+		Add(vm, TestPaths.Local(@"E:\Archive\Old\wedding_small.mp4"), second, 91.2f, 400_000_000, 854, best: false);
 		vm.RebuildResultsList();
 		return vm;
 	}

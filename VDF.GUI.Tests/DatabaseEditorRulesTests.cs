@@ -17,6 +17,7 @@
 using VDF.Core;
 using VDF.Core.Utils;
 using VDF.GUI.Data;
+using VDF.TestSupport;
 
 namespace VDF.GUI.Tests {
 	public class DatabaseEditorRulesTests {
@@ -69,36 +70,36 @@ namespace VDF.GUI.Tests {
 		[Fact]
 		public void Sort_SizeLargestFirst_PathTiebreak() {
 			var entries = new List<FileEntry> {
-				Entry(@"D:\b.mp4", size: 100),
-				Entry(@"D:\a.mp4", size: 100),
-				Entry(@"D:\c.mp4", size: 900),
+				Entry(TestPaths.Local(@"D:\b.mp4"), size: 100),
+				Entry(TestPaths.Local(@"D:\a.mp4"), size: 100),
+				Entry(TestPaths.Local(@"D:\c.mp4"), size: 900),
 			};
 			entries.Sort(DatabaseEditorRules.BuildComparison(DbSortMode.Size, null));
-			Assert.Equal(new[] { @"D:\c.mp4", @"D:\a.mp4", @"D:\b.mp4" }, entries.Select(e => e.Path));
+			Assert.Equal(new[] { TestPaths.Local(@"D:\c.mp4"), TestPaths.Local(@"D:\a.mp4"), TestPaths.Local(@"D:\b.mp4") }, entries.Select(e => e.Path));
 		}
 
 		[Fact]
 		public void Sort_FlagFirstPutsFlaggedEntriesOnTop_ThenBaseMode() {
 			var entries = new List<FileEntry> {
-				Entry(@"D:\big.mp4", size: 900),
-				Entry(@"D:\flagged_small.mp4", EntryFlags.TooDark, size: 10),
-				Entry(@"D:\flagged_big.mp4", EntryFlags.TooDark, size: 500),
+				Entry(TestPaths.Local(@"D:\big.mp4"), size: 900),
+				Entry(TestPaths.Local(@"D:\flagged_small.mp4"), EntryFlags.TooDark, size: 10),
+				Entry(TestPaths.Local(@"D:\flagged_big.mp4"), EntryFlags.TooDark, size: 500),
 			};
 			entries.Sort(DatabaseEditorRules.BuildComparison(DbSortMode.Size, EntryFlags.TooDark));
-			Assert.Equal(new[] { @"D:\flagged_big.mp4", @"D:\flagged_small.mp4", @"D:\big.mp4" },
+			Assert.Equal(new[] { TestPaths.Local(@"D:\flagged_big.mp4"), TestPaths.Local(@"D:\flagged_small.mp4"), TestPaths.Local(@"D:\big.mp4") },
 				entries.Select(e => e.Path));
 		}
 
 		[Fact]
 		public void Sort_BitrateReadsTheVideoStream() {
 			var entries = new List<FileEntry> {
-				Entry(@"D:\low.mp4", videoBitRate: 1_000_000),
-				Entry(@"D:\high.mp4", videoBitRate: 9_000_000),
-				Entry(@"D:\unknown.mp4"),
+				Entry(TestPaths.Local(@"D:\low.mp4"), videoBitRate: 1_000_000),
+				Entry(TestPaths.Local(@"D:\high.mp4"), videoBitRate: 9_000_000),
+				Entry(TestPaths.Local(@"D:\unknown.mp4")),
 			};
 			entries.Sort(DatabaseEditorRules.BuildComparison(DbSortMode.Bitrate, null));
-			Assert.Equal(@"D:\high.mp4", entries[0].Path);
-			Assert.Equal(@"D:\unknown.mp4", entries[2].Path);
+			Assert.Equal(TestPaths.Local(@"D:\high.mp4"), entries[0].Path);
+			Assert.Equal(TestPaths.Local(@"D:\unknown.mp4"), entries[2].Path);
 			Assert.Equal(9000m, DatabaseEditorRules.GetBitRate(entries[0]));
 		}
 

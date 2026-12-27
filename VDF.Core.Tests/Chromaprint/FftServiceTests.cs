@@ -76,10 +76,11 @@ public class FftServiceTests {
 
 		FftService.Forward(re, im);
 
-		// Find the bin with maximum magnitude (excluding DC)
+		// Find the bin with maximum magnitude (excluding DC). Only the lower half: N-k mirrors k,
+		// and which of the two equal peaks comes out larger is a matter of rounding.
 		double maxMag = 0;
 		int maxBin = 0;
-		for (int k = 1; k < n; k++) {
+		for (int k = 1; k <= n / 2; k++) {
 			double mag = Math.Sqrt(re[k] * re[k] + im[k] * im[k]);
 			if (mag > maxMag) {
 				maxMag = mag;

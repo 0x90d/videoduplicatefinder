@@ -16,6 +16,7 @@
 
 using System.Text.Json;
 using VDF.Core.Utils;
+using VDF.TestSupport;
 
 namespace VDF.Core.Tests;
 
@@ -128,16 +129,16 @@ public class DriveScanPlannerTests {
 	[Fact]
 	public void PartitionByDrive_GroupsCaseInsensitivelyAndKeepsStableOrder() {
 		var entries = new[] {
-			Entry(@"D:\videos\a.mp4", @"D:\videos"),
-			Entry(@"C:\clips\b.mp4", @"C:\clips"),
-			Entry(@"d:\videos\c.mp4", @"d:\videos"),
-			Entry(@"C:\other\d.mp4", @"C:\other"),
+			Entry(TestPaths.Local(@"D:\videos\a.mp4"), TestPaths.Local(@"D:\videos")),
+			Entry(TestPaths.Local(@"C:\clips\b.mp4"), TestPaths.Local(@"C:\clips")),
+			Entry(TestPaths.Local(@"d:\videos\c.mp4"), TestPaths.Local(@"d:\videos")),
+			Entry(TestPaths.Local(@"C:\other\d.mp4"), TestPaths.Local(@"C:\other")),
 		};
-		var groups = DriveScanPlanner.PartitionByDrive(entries, new[] { @"C:\", @"D:\" });
+		var groups = DriveScanPlanner.PartitionByDrive(entries, new[] { TestPaths.Local(@"C:\"), TestPaths.Local(@"D:\") });
 		Assert.Equal(2, groups.Count);
-		Assert.Equal(@"C:\", groups[0].Root);
+		Assert.Equal(TestPaths.Local(@"C:\"), groups[0].Root);
 		Assert.Equal(2, groups[0].Entries.Count);
-		Assert.Equal(@"D:\", groups[1].Root);
+		Assert.Equal(TestPaths.Local(@"D:\"), groups[1].Root);
 		Assert.Equal(2, groups[1].Entries.Count);
 	}
 
@@ -195,10 +196,10 @@ public class DriveScanPlannerTests {
 
 	[Fact]
 	public void Override_WinsAndSkipsTheProbe_KeyAndValueCaseInsensitive() {
-		var groups = new List<DriveScanGroup> { Group(@"D:\", DriveSpeedClass.Slow) };
+		var groups = new List<DriveScanGroup> { Group(TestPaths.Local(@"D:\"), DriveSpeedClass.Slow) };
 		bool probed = false;
 		DriveScanPlanner.ClassifyGroups(groups,
-			new Dictionary<string, string> { ["d:"] = "ssd" },
+			new Dictionary<string, string> { [TestPaths.Local("d:")] = "ssd" },
 			NoNetwork,
 			_ => { probed = true; return 20.0; });
 		Assert.Equal(DriveSpeedClass.Fast, groups[0].SpeedClass);
