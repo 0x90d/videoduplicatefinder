@@ -173,7 +173,7 @@ namespace VDF.Core.Utils {
 						// Hidden AND System only (see HiddenSystemFolder); System alone is scanned.
 						// Linux has no such attributes; a drive's trash is known by its name there.
 						if ((attributes & HiddenSystemFolder) == HiddenSystemFolder ||
-							(OperatingSystem.IsLinux() && IsTopDirTrashName(subFolder.Name))) {
+							IsDriveTrashFolder(subFolder.Name)) {
 							Interlocked.Increment(ref skippedHiddenSystem);
 							continue;
 						}
@@ -383,8 +383,19 @@ namespace VDF.Core.Utils {
 			return false;
 		}
 
-		static bool IsTopDirTrashName(string name) =>
-			name == ".Trash" || (name.StartsWith(".Trash-", StringComparison.Ordinal) && uint.TryParse(name.AsSpan(7), NumberStyles.None, null, out _));
+		/// <summary>True for the folders Linux keeps a drive's trashed files in: .Trash and .Trash-$uid.</summary>
+		internal static bool IsDriveTrashFolder(ReadOnlySpan<char> name) => OperatingSystem.IsLinux() &&
+			(name is ".Trash" || (name.StartsWith(".Trash-") && uint.TryParse(name[7..], NumberStyles.None, null, out _)));
+
+		/// <summary>
+		/// Directory.EnumerateFiles without the files in a drive's trash: deleted files must not be
+		/// counted, or offered as the new place of a missing one.
+		/// </summary>
+		internal static IEnumerable<string> EnumerateFilesOutsideTrash(string root, EnumerationOptions options) =>
+			new FileSystemEnumerable<string>(root, (ref FileSystemEntry e) => e.ToSpecifiedFullPath(), options) {
+				ShouldIncludePredicate = (ref FileSystemEntry e) => !e.IsDirectory,
+				ShouldRecursePredicate = (ref FileSystemEntry e) => !IsDriveTrashFolder(e.FileName)
+			};
 
 		// Freedesktop.org Trash specification: https://specifications.freedesktop.org/trash/latest/
 		[SupportedOSPlatform("linux")]

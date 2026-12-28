@@ -63,6 +63,22 @@ namespace VDF.GUI.Tests {
 		}
 
 		[Fact]
+		public void FilesInTheTrashOfALinuxDrive_AreNeitherCountedNorOfferedForRelocation() {
+			WriteFile("a.mp4", 100);
+			WriteFile(Path.Combine(".Trash-1000", "files", "deleted.mp4"), 70);
+			WriteFile(Path.Combine("sub", ".Trash", "1000", "files", "deleted2.mp4"), 71);
+			WriteFile(Path.Combine(".Trash-videos", "b.mp4"), 72); // only looks similar
+
+			var result = WaitForCompletion(new FolderCountingService(), root);
+			var bySize = VDF.GUI.ViewModels.RelocateFilesDialogVM.IndexBySize([root]);
+
+			// Elsewhere these are folders like any other.
+			Assert.Equal(OperatingSystem.IsLinux() ? 2 : 4, result.FileCount);
+			Assert.Equal(OperatingSystem.IsLinux() ? [72L, 100L] : [70L, 71L, 72L, 100L], bySize.Keys.Order());
+			Assert.Equal(Path.Combine(root, "a.mp4"), Assert.Single(bySize[100]));
+		}
+
+		[Fact]
 		public void EmptyFolder_CompletesWithZero() {
 			var result = WaitForCompletion(new FolderCountingService(), root);
 			Assert.Equal(0, result.FileCount);

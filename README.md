@@ -310,6 +310,8 @@ Then open **http://localhost:8080** in your browser.
 Check the password with `docker logs vdf-web` and enter it to log in.
 Inside the Web UI, add `/media` (or whatever path you mounted) as a scan directory.
 
+To delete files from the Web UI, mount the folder without `:ro`. *Delete (trash)* then moves them to a hidden `.Trash-0` folder at the top of the mounted folder. The space is only freed once you delete that folder's content. *Delete permanently* frees it right away.
+
 To set your own password:
 ```bash
 docker run -d \

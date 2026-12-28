@@ -79,7 +79,7 @@ namespace VDF.GUI.Utils {
 						RecurseSubdirectories = true,
 						AttributesToSkip = FileAttributes.System,
 					};
-					foreach (var file in Directory.EnumerateFiles(folderPath, "*", options)) {
+					foreach (var file in VDF.Core.Utils.FileUtils.EnumerateFilesOutsideTrash(folderPath, options)) {
 						cts.Token.ThrowIfCancellationRequested();
 						if (!VDF.Core.Utils.FileUtils.IsMediaExtension(Path.GetExtension(file)))
 							continue;

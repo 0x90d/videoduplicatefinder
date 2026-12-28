@@ -221,16 +221,14 @@ namespace VDF.GUI.ViewModels {
 			Preview.AddRange(candidates);
 		}
 
-		void BuildPreviewRescan() {
-			if (!ScanRoots.Any()) return;
-			// 1) Build list of missing entries (files that no longer exist at their recorded path)
-			var missing = _entries.Where(x => !File.Exists(x.Path)).ToList();
-
-			// 2) Build an index of all files in scan roots by size
+		/// <summary>All files in the scan roots by size, leaving out a drive's trash: a deleted file is not the new place of a missing one.</summary>
+		internal static Dictionary<long, List<string>> IndexBySize(IEnumerable<string> scanRoots) {
+			// What SearchOption.AllDirectories means.
+			var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = 0, IgnoreInaccessible = false };
 			var bySize = new Dictionary<long, List<string>>();
-			foreach (var root in ScanRoots) {
+			foreach (var root in scanRoots) {
 				if (!Directory.Exists(root)) continue;
-				foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)) {
+				foreach (var path in FileUtils.EnumerateFilesOutsideTrash(root, options)) {
 					try {
 						var fi = new FileInfo(path);
 						if (!bySize.TryGetValue(fi.Length, out var list)) {
@@ -242,6 +240,17 @@ namespace VDF.GUI.ViewModels {
 					catch { /* ignore IO issues */ }
 				}
 			}
+
+			return bySize;
+		}
+
+		void BuildPreviewRescan() {
+			if (!ScanRoots.Any()) return;
+			// 1) Build list of missing entries (files that no longer exist at their recorded path)
+			var missing = _entries.Where(x => !File.Exists(x.Path)).ToList();
+
+			// 2) Build an index of all files in scan roots by size
+			var bySize = IndexBySize(ScanRoots);
 
 			List<RelocateCandidate> candidatesNew = new();
 
