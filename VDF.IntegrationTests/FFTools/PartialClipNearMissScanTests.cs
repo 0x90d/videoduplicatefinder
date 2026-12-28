@@ -231,14 +231,57 @@ public sealed class PartialClipNearMissScanTests : IDisposable {
 		Assert.DoesNotContain("Partial clip detection (audio", await engine.TestFilePairAsync(original, copy));
 	}
 
-	/// <summary>Skipping samples inside the one read gives what cutting the file there would.</summary>
+	/// <summary>
+	/// Two whole scans: the one that fingerprints the clip keeps what the near-miss check needs, so a
+	/// source added later is compared without reading the clip again. Not stored when the pass is off.
+	/// </summary>
+	[SkippableTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task SourceAddedLater_IsFoundWithoutReadingTheClipAgain(bool native) {
+		UseMode(native);
+		string films = Directory.CreateDirectory(Path.Combine(dir, "films")).FullName;
+		short[] melody = Melody(935);
+		string clip = Path.Combine(films, "clip.mkv"), source = Path.Combine(films, "source.mkv");
+		File.Move(MakeVideo("clip.mkv", melody, CutAt, ClipSeconds, "-c:a", "pcm_s16le"), clip);
+
+		async Task<ScanEngine> Scan(bool partialClips) {
+			var engine = NewEngine(native);
+			engine.Settings.EnablePartialClipDetection = partialClips;
+			engine.Settings.CustomDatabaseFolder = dir;
+			engine.Settings.IncludeList.Add(films);
+			engine.Settings.HardwareAccelerationMode = FFHardwareAccelerationMode.none;
+			engine.extractFrameFingerprints = (_, _) => throw new InvalidOperationException("audio read again");
+			var finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+			engine.ScanDone += (_, _) => finished.TrySetResult(true);
+			engine.ScanAborted += (_, _) => finished.TrySetResult(false);
+			engine.StartSearch(searchAndCompare: true);
+			Assert.True(await finished.Task.WaitAsync(TimeSpan.FromSeconds(60)), "The scan aborted.");
+			return engine;
+		}
+		try {
+			await Scan(partialClips: false);
+			Assert.False(File.Exists(AudioFrameStore.FilePath));
+			await Scan(partialClips: true);
+			File.Move(MakeVideo("source.mkv", melody, 0, SourceSeconds, "-c:a", "pcm_s16le"), source);
+			var engine = await Scan(partialClips: true);
+
+			DuplicateItem found = Assert.Single(engine.Duplicates, d => d.Path == clip);
+			Assert.InRange(found.PartialClipOffset.TotalSeconds, CutAt - 0.15, CutAt + 0.15);
+		}
+		finally {
+			DatabaseUtils.Database.Clear();
+		}
+	}
+
+	/// <summary>Leaving out the first frames of the one read gives what cutting the file there would.</summary>
 	[SkippableTheory]
 	[InlineData(false)]
 	[InlineData(true)]
 	public void ShiftedFingerprints_EqualThoseOfAFileCutAtThatPoint(bool native) {
 		UseMode(native);
 		string whole = WriteWav("whole.wav", Melody(935).AsSpan(0, 20 * SampleRate));
-		uint[][] shifted = ChromaprintEngine.ExtractShiftedFingerprints(whole, false)!;
+		uint[][] shifted = ChromaprintEngine.ShiftedFingerprints(ChromaprintEngine.ExtractFrameFingerprints(whole, false)!);
 		Assert.Equal(ChromaprintEngine.SubSecondSteps - 1, shifted.Length);
 
 		for (int k = 1; k < ChromaprintEngine.SubSecondSteps; k++) {
