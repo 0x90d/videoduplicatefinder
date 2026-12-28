@@ -1154,6 +1154,10 @@ namespace VDF.Core {
 			return DatabaseUtils.LoadDatabase();
 		});
 		public static void SaveDatabase() => DatabaseUtils.SaveDatabase();
+		/// <inheritdoc cref="DatabaseUtils.SaveDatabaseInBackground"/>
+		public static Task SaveDatabaseInBackground() => DatabaseUtils.SaveDatabaseInBackground();
+		/// <inheritdoc cref="DatabaseUtils.FinishPendingSave"/>
+		public static void FinishPendingSave() => DatabaseUtils.FinishPendingSave();
 		public static void RemoveFromDatabase(FileEntry dbEntry) => DatabaseUtils.Database.Remove(dbEntry);
 
 		// A DB entry can outlive its file. We tell an intentional deletion from a temporarily

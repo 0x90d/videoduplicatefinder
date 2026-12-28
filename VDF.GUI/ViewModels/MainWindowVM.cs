@@ -1542,18 +1542,64 @@ namespace VDF.GUI.ViewModels {
 					return;
 				newName = FileUtils.SafePathCombine(fi.DirectoryName!, newName + fi.Extension);
 			}
+			await RenameItem(currentItem, newName);
+		});
+
+		/// <summary>
+		/// Renames a result's file, replacing a file that has the new name. The database is saved in
+		/// the background: rewriting all of it took seconds per rename on a large library (#952).
+		/// </summary>
+		internal async Task RenameItem(DuplicateItemVM item, string newPath) {
+			string oldPath = item.ItemInfo.Path;
+			if (newPath == oldPath) return;
 			try {
-				ScanEngine.GetFromDatabase(currentItem.ItemInfo.Path, out var dbEntry);
-				fi.MoveTo(newName, true);
-				ScanEngine.UpdateFilePathInDatabase(newName, dbEntry!);
-				currentItem.ItemInfo.Path = newName;
+				await Task.Run(() => File.Move(oldPath, newPath, true));
+				if (ScanEngine.FindDatabaseEntry(oldPath) is { } dbEntry)
+					ScanEngine.UpdateFilePathInDatabase(newPath, dbEntry);
+				else // still, what is stored under the new name describes the replaced file
+					ScanEngine.RemoveFromDatabase(new FileEntry { Path = newPath });
+				item.ItemInfo.Path = newPath;
+				RemoveRowsReplacedBy(item);
 				reviewAutosave.MarkChanged();
-				ScanEngine.SaveDatabase();
 			}
 			catch (Exception e) {
 				await MessageBoxService.Show(e.Message);
+				return;
 			}
-		});
+			ReportFailedSave(ScanEngine.SaveDatabaseInBackground());
+		}
+
+		/// <summary>
+		/// Removes the row of a file whose name <paramref name="item"/> has taken. Left in the list it
+		/// points at the renamed file, and being the one to discard it is often checked: deleting the
+		/// checked files would delete the one that was kept.
+		/// </summary>
+		void RemoveRowsReplacedBy(DuplicateItemVM item) {
+			var comparison = CoreUtils.IsWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+			bool removed = false;
+			for (int i = Duplicates.Count - 1; i >= 0; i--)
+				if (!ReferenceEquals(Duplicates[i], item) && string.Equals(Duplicates[i].ItemInfo.Path, item.ItemInfo.Path, comparison)) {
+					Duplicates.RemoveAt(i);
+					removed = true;
+				}
+			if (!removed) return;
+			DropSingletonGroups();
+			RefreshGroupStats();
+			RefreshResultsView();
+		}
+
+		Task? reportedSave;
+		async void ReportFailedSave(Task save) {
+			if (ReferenceEquals(save, reportedSave)) return; // several renames can share one save
+			reportedSave = save;
+			try {
+				await save;
+			}
+			catch (Exception e) {
+				Logger.Instance.Error($"Saving the database failed: {e}");
+				await MessageBoxService.Show(e.Message);
+			}
+		}
 
 		public ReactiveCommand<Unit, Unit> ToggleCheckboxCommand => ReactiveCommand.Create(() => {
 			using var _ = BeginSelectionUndoBatch();

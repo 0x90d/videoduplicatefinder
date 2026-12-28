@@ -355,6 +355,7 @@ namespace VDF.GUI.Views {
 			if (hasExited) return;
 			hasExited = true;
 			SettingsFile.SaveSettings();
+			Core.ScanEngine.FinishPendingSave();
 		}
 
 		void MainWindow_Startup(object? sender, ControlledApplicationLifetimeStartupEventArgs e) {

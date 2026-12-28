@@ -53,10 +53,18 @@ namespace VDF.Core.Utils {
 		/// <summary>Resolved folder the database (and its sidecar files) live in.</summary>
 		internal static string GetDatabaseFolderPath() => DatabaseFolder;
 
-		static string CurrentDatabasePath => FileUtils.SafePathCombine(DatabaseFolder, "ScannedFiles.db");
-		static string TempDatabasePath => FileUtils.SafePathCombine(DatabaseFolder, "ScannedFiles_new.db");
+		const string DatabaseName = "ScannedFiles.db";
+		const string TempDatabaseName = "ScannedFiles_new.db";
+		static string CurrentDatabasePath => FileUtils.SafePathCombine(DatabaseFolder, DatabaseName);
+		static string TempDatabasePath => FileUtils.SafePathCombine(DatabaseFolder, TempDatabaseName);
 
 		internal static bool LoadDatabase() {
+			// A change still on its way to the disk would otherwise be undone by reading the old file.
+			FinishPendingSave();
+			lock (saveLock)
+				return ReadDatabase();
+		}
+		static bool ReadDatabase() {
 			FileInfo databaseFile = new(TempDatabasePath);
 			if (!databaseFile.Exists)
 				databaseFile = new(CurrentDatabasePath);
@@ -105,7 +113,7 @@ namespace VDF.Core.Utils {
 				if (databaseFile.FullName == new FileInfo(TempDatabasePath).FullName) {
 					Logger.Instance.Warn($"Importing previously scanned files from '{databaseFile.FullName}' has failed; retrying with the main database file.");
 					try { databaseFile.Delete(); } catch (Exception) { }
-					return LoadDatabase();
+					return ReadDatabase();
 				}
 				Logger.Instance.Error($"Importing previously scanned files has failed because of: {ex}");
 				try {
@@ -220,13 +228,91 @@ namespace VDF.Core.Utils {
 				$"Database cleanup has finished in: {st.Elapsed}, {oldCount - Database.Count} entries have been removed");
 			SaveDatabase();
 		}
-		internal static void SaveDatabase() {
-			Logger.Instance.Info($"Save scanned files to disk ({Database.Count:N0} files).");
+		/// <summary>The database as it was when a save was asked for: the set may change while it is written.</summary>
+		sealed record Snapshot(long Number, string Folder, int Version, int ImageHashPipeline, FileEntry[] Entries);
 
-			using (FileStream stream = new(TempDatabasePath, FileMode.Create))
-				SerializeDatabaseStreaming(stream, DbWrapper);
+		/// <summary>Held while the database file is read or written: all saves share one temp file.</summary>
+		internal static readonly object saveLock = new();
+		static long snapshotCount;
+		static (string? Folder, long Number) lastWritten; // guarded by saveLock
+
+		static readonly object pendingLock = new();
+		static Snapshot? pendingSave;       // guarded by pendingLock, as are the next two
+		static bool pendingSaveRunning;
+		static Task backgroundSave = Task.CompletedTask;
+
+		static Snapshot TakeSnapshot() =>
+			new(Interlocked.Increment(ref snapshotCount), DatabaseFolder, DbWrapper.Version, DbWrapper.ImageHashPipeline, Database.ToArray());
+
+		internal static void SaveDatabase() => WriteSnapshot(TakeSnapshot());
+
+		/// <summary>
+		/// Saves the database as it is now without waiting for it. Call it from the thread that
+		/// changes the database. Requests made while a save is running are answered by one more
+		/// save of the newest state. The task fails when that state could not be written.
+		/// </summary>
+		internal static Task SaveDatabaseInBackground() {
+			lock (pendingLock) {
+				pendingSave = TakeSnapshot();
+				if (!pendingSaveRunning) {
+					pendingSaveRunning = true;
+					backgroundSave = Task.Run(WritePendingSaves);
+				}
+				return backgroundSave;
+			}
+		}
+
+		static void WritePendingSaves() {
+			Exception? error = null;
+			while (true) {
+				Snapshot snapshot;
+				lock (pendingLock) {
+					if (pendingSave == null) {
+						pendingSaveRunning = false;
+						break;
+					}
+					snapshot = pendingSave;
+					pendingSave = null;
+				}
+				try {
+					WriteSnapshot(snapshot);
+					error = null;
+				}
+				catch (Exception ex) {
+					error = ex; // a newer state may still get through
+				}
+			}
+			if (error != null)
+				System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+		}
+
+		/// <summary>Waits for a background save. Its failure is the business of whoever asked for it.</summary>
+		internal static void FinishPendingSave() {
+			Task save;
+			lock (pendingLock)
+				save = backgroundSave;
+			try { save.Wait(); }
+			catch (AggregateException ex) { Logger.Instance.Warn($"Saving the database failed: {ex.InnerException?.Message}"); }
+		}
+
+		static void WriteSnapshot(Snapshot snapshot) {
+			lock (saveLock) {
+				// A newer state got here first: writing this one would undo it.
+				if (lastWritten.Folder == snapshot.Folder && lastWritten.Number > snapshot.Number)
+					return;
+				WriteDatabase(snapshot);
+				lastWritten = (snapshot.Folder, snapshot.Number);
+			}
+		}
+
+		static void WriteDatabase(Snapshot snapshot) {
+			Logger.Instance.Info($"Save scanned files to disk ({snapshot.Entries.Length:N0} files).");
+
+			string tempPath = FileUtils.SafePathCombine(snapshot.Folder, TempDatabaseName);
+			using (FileStream stream = new(tempPath, FileMode.Create))
+				SerializeDatabaseStreaming(stream, snapshot);
 			//Reason: https://github.com/0x90d/videoduplicatefinder/issues/247
-			File.Move(TempDatabasePath, CurrentDatabasePath, true);
+			File.Move(tempPath, FileUtils.SafePathCombine(snapshot.Folder, DatabaseName), true);
 
 			if (pendingFingerprintHealMarker) {
 				try {
@@ -248,20 +334,19 @@ namespace VDF.Core.Utils {
 		///         repeated [ entryLength (int32 LE >= 0) | MemoryPack(FileEntry) ] |
 		///         terminator (int32 LE == -1).
 		/// </summary>
-		static void SerializeDatabaseStreaming(Stream stream, DatabaseWrapper wrapper) {
+		static void SerializeDatabaseStreaming(Stream stream, Snapshot snapshot) {
 			stream.Write(FormatMagicStreaming);
 			Span<byte> intBuf = stackalloc byte[sizeof(int)];
-			BinaryPrimitives.WriteInt32LittleEndian(intBuf, wrapper.Version);
+			BinaryPrimitives.WriteInt32LittleEndian(intBuf, snapshot.Version);
 			stream.Write(intBuf);
-			BinaryPrimitives.WriteInt32LittleEndian(intBuf, wrapper.ImageHashPipeline);
+			BinaryPrimitives.WriteInt32LittleEndian(intBuf, snapshot.ImageHashPipeline);
 			stream.Write(intBuf);
 
-			// Snapshot the set: a checkpoint save runs while scan threads are still
-			// populating per-entry hash dictionaries. The set itself is not structurally
-			// modified during a scan, so ToArray is safe.
+			// A checkpoint save runs while scan threads are still populating per-entry hash
+			// dictionaries. The set itself is not structurally modified during a scan.
 			var buffer = new ArrayBufferWriter<byte>(1 << 16);
 			int skipped = 0;
-			foreach (FileEntry entry in wrapper.Entries.ToArray()) {
+			foreach (FileEntry entry in snapshot.Entries) {
 				buffer.ResetWrittenCount();
 				try {
 					MemoryPackSerializer.Serialize(buffer, entry);
@@ -330,6 +415,9 @@ namespace VDF.Core.Utils {
 		internal static void UpdateFilePath(string newPath, FileEntry dbEntry) {
 			Database.Remove(dbEntry);
 			dbEntry.Path = newPath;
+			// Whatever was stored under the new path describes a file that is gone (renamed over, or
+			// deleted before). Add alone would keep it and drop the moved file's analysis (#952).
+			Database.Remove(dbEntry);
 			Database.Add(dbEntry);
 		}
 		// Typed JsonTypeInfo overloads only: the generic overloads carry
