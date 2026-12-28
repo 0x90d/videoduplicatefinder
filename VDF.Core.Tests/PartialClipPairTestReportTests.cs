@@ -15,6 +15,7 @@
 //
 using System.Globalization;
 using System.Text;
+using VDF.Core.FFTools;
 
 namespace VDF.Core.Tests;
 
@@ -61,6 +62,44 @@ public class PartialClipPairTestReportTests {
 		Assert.Contains("75.0%", Assert.Single(failures));
 		Assert.Contains("below 75.0%", Assert.Single(hints));
 		Assert.Contains("could not be read again", report);
+	}
+
+	[Fact]
+	public void VisuallyDifferentPair_ReportsTheFullSimilarity() {
+		// A scan stops at the first of these frames, knowing only "at most 83.3%".
+		var random = new Random(935);
+		uint[] source = Enumerable.Range(0, 60).Select(_ => (uint)random.NextInt64(1L << 32)).ToArray();
+		int sourceFrames = 0;
+		var engine = new ScanEngine {
+			DecodeGrayFrames = (string path, IReadOnlyList<double> times, bool _, out FfmpegEngine.GrayFrameSource decodedBy, Func<int, byte[], bool>? keepDecoding) => {
+				decodedBy = FfmpegEngine.GrayFrameSource.Native;
+				bool isSource = path.EndsWith("source.mp4");
+				var frames = new byte[]?[times.Count];
+				for (int i = 0; i < frames.Length; i++) {
+					byte[] frame = new byte[1024];
+					Array.Fill(frame, isSource ? (byte)128 : (byte)0);
+					frames[i] = frame;
+					if (isSource) sourceFrames++;
+					if (keepDecoding?.Invoke(i, frame) == false) break;
+				}
+				return frames;
+			},
+		};
+		engine.Settings.UsePHashing = false;
+		engine.Settings.PartialClipRequireVisualMatch = true;
+		engine.Settings.PartialClipVisualThreshold = 0.85;
+		var report = new StringBuilder();
+		List<string> failures = new();
+
+		bool detected = engine.TestPartialClipPair(report, Video("source.mp4", source),
+			Video("clip.mp4", source.Skip(ClipOffset).Take(ClipSeconds).ToArray()), failures, new(),
+			similarity => (similarity * 100f).ToString("0.0#", CultureInfo.InvariantCulture) + "%",
+			seconds => seconds.ToString("0.0##", CultureInfo.InvariantCulture) + "s");
+
+		Assert.False(detected);
+		Assert.Equal(3, sourceFrames);
+		Assert.Contains("Visual confirmation at the matched offset: 50.0% ", report.ToString());
+		Assert.Contains("similarity is 50.0% ", Assert.Single(failures));
 	}
 
 	[Fact]

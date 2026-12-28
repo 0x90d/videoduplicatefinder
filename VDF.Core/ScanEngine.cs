@@ -2717,7 +2717,7 @@ namespace VDF.Core {
 				// overwrite a good cache with one for "unavailable".
 				Logger.Instance.Info("Partial clip detection: visual check cache not used (FFmpeg's version could not be read), and the cache file is left as it is.");
 				return AssignAndVerifyPartialClips(videos, matches, (source, clip, offsetSec, clipFrames) => {
-					bool pass = VerifyPartialClipVisually(source, clip, offsetSec, out float visualSim, clipFrames);
+					bool pass = VerifyPartialClipVisually(source, clip, offsetSec, out float visualSim, out _, clipFrames, stopWhenHopeless: true);
 					return (pass, visualSim);
 				});
 			}
@@ -2735,11 +2735,11 @@ namespace VDF.Core {
 			var assignments = AssignAndVerifyPartialClips(videos, matches, (source, clip, offsetSec, clipFrames) => {
 				Interlocked.Increment(ref asked);
 				var pair = new PartialClipVisualCache.PairKey(identities[indexOf[source]], identities[indexOf[clip]], offsetSec, CurrentGrayFrameSource());
-				if (cache.TryGet(pair, out float cachedSim)) {
+				if (cache.TryGet(pair, Settings.PartialClipVisualThreshold, out float cachedSim)) {
 					Interlocked.Increment(ref reused);
 					return (cachedSim >= Settings.PartialClipVisualThreshold, cachedSim);
 				}
-				bool pass = VerifyPartialClipVisually(source, clip, offsetSec, out float visualSim, out var decodedBy, clipFrames);
+				bool pass = VerifyPartialClipVisually(source, clip, offsetSec, out float visualSim, out var decodedBy, clipFrames, stopWhenHopeless: true);
 				if (decodedBy is { } path) {
 					cache.Put(pair with { Decoder = path }, visualSim);
 					checkpoint.TryRun(() => cache.Save(file, key, keepOnly: null));
@@ -2858,7 +2858,8 @@ namespace VDF.Core {
 		/// </summary>
 		internal GrayFrameDecoder DecodeGrayFrames { get; set; } = FfmpegEngine.GetGrayFrames;
 
-		internal delegate byte[]?[] GrayFrameDecoder(string path, IReadOnlyList<double> positionsSeconds, bool extendedLogging, out FfmpegEngine.GrayFrameSource decodedBy);
+		internal delegate byte[]?[] GrayFrameDecoder(string path, IReadOnlyList<double> positionsSeconds, bool extendedLogging, out FfmpegEngine.GrayFrameSource decodedBy,
+			Func<int, byte[], bool>? keepDecoding = null);
 
 		/// <summary>
 		/// The decoding path a decode would take now, and the FFmpeg build (null when it cannot be
@@ -2927,7 +2928,7 @@ namespace VDF.Core {
 						}
 						Interlocked.Increment(ref dropped);
 						if (Settings.ExtendedFFToolsLogging && !aiPass)
-							Logger.Instance.Info($"[Partial] Visual gate dropped {System.IO.Path.GetFileName(clip.Path)} in {System.IO.Path.GetFileName(source.Path)}: visualSim={visualSim:P1} (threshold {Settings.PartialClipVisualThreshold:P0})");
+							Logger.Instance.Info($"[Partial] Visual gate dropped {System.IO.Path.GetFileName(clip.Path)} in {System.IO.Path.GetFileName(source.Path)}: visualSim={(visualSim < 0f ? "at most " : "")}{Math.Abs(visualSim):P1} (threshold {Settings.PartialClipVisualThreshold:P0})");
 					}
 					IncrementProgress(System.IO.Path.GetFileName(clip.Path));
 				});
@@ -2979,9 +2980,13 @@ namespace VDF.Core {
 
 		/// <param name="decodedBy">Set when <paramref name="visualSim"/> depends on nothing but the
 		/// two files, the offset and the decoding path: every sampled frame was decoded on both
-		/// sides, all on that one path. Null otherwise, and then the result must not be reused.</param>
+		/// sides, all on that one path. An upper bound allows for any frame that was not compared, so
+		/// it only needs the one path. Null otherwise, and then the result must not be reused.</param>
+		/// <param name="stopWhenHopeless">Stop decoding the source once the average can no longer
+		/// reach the threshold. The verdict is the same, but <paramref name="visualSim"/> is then
+		/// the most the similarity can be, as a negative number (-0.62: at most 62%).</param>
 		internal bool VerifyPartialClipVisually(FileEntry source, FileEntry clip, double offsetSec, out float visualSim,
-			out FfmpegEngine.GrayFrameSource? decodedBy, PartialClipFrameCache? clipFrames = null) {
+			out FfmpegEngine.GrayFrameSource? decodedBy, PartialClipFrameCache? clipFrames = null, bool stopWhenHopeless = false) {
 			visualSim = 0f;
 			decodedBy = null;
 			double sourceSec = (source.mediaInfo?.Duration ?? TimeSpan.Zero).TotalSeconds;
@@ -3007,9 +3012,7 @@ namespace VDF.Core {
 			// Breadcrumbs around each decode: if the decoder takes the process down (#863),
 			// the next scan quarantines the file that was in flight instead of dying on it
 			// again. Same mechanism as the sampling phase (#861).
-			ScanCrashJournal.Begin(ScanCrashJournal.PhasePartialVerify, source.Path);
-			byte[]?[] srcFrames = DecodeGrayFrames(source.Path, srcSampleTimes, Settings.ExtendedFFToolsLogging, out var srcDecodedBy);
-			ScanCrashJournal.End();
+			// The clip comes first, so that the source's frames can be judged as they are decoded.
 			byte[]?[] clipDecoded;
 			FfmpegEngine.GrayFrameSource clipDecodedBy;
 			if (clipFrames?.Frames != null && clipFrames.Times!.SequenceEqual(clipSampleTimes)) {
@@ -3027,11 +3030,7 @@ namespace VDF.Core {
 				}
 			}
 
-			for (int i = 0; i < srcSampleTimes.Count; i++) {
-				byte[]? srcFrame = srcFrames[i];
-				byte[]? clipFrame = clipDecoded[i];
-				if (srcFrame == null || clipFrame == null) continue;
-
+			float FrameSimilarity(byte[] srcFrame, byte[] clipFrame) {
 				float pairSim;
 				if (useP) {
 					ulong hSrc = pHash.PerceptualHash.ComputePHashFromGray32x32(srcFrame);
@@ -3042,13 +3041,51 @@ namespace VDF.Core {
 					float diff = GrayBytesUtils.PercentageDifference(srcFrame, clipFrame);
 					pairSim = 1f - diff;
 				}
-				simSum += pairSim;
+				return pairSim;
+			}
+
+			int judged = 0;
+			float judgedSum = 0f;
+			float? hopelessBound = null;
+			bool KeepDecoding(int i, byte[] srcFrame) {
+				if (clipDecoded[i] is not { } clipFrame) return true;
+				judgedSum += FrameSimilarity(srcFrame, clipFrame);
+				judged++;
+				int open = srcSampleTimes.Count - judged;
+				if (open == 0) return true;
+				// Counting every open frame as identical is the highest the average can get: one that
+				// fails to decode leaves the average, which a 100% frame would only have raised. The
+				// margin is far above the rounding error of the float average below.
+				float bound = (float)(((double)judgedSum + open) / srcSampleTimes.Count + 1e-6);
+				if (bound >= threshold) return true;
+				hopelessBound = bound;
+				return false;
+			}
+
+			ScanCrashJournal.Begin(ScanCrashJournal.PhasePartialVerify, source.Path);
+			byte[]?[] srcFrames = DecodeGrayFrames(source.Path, srcSampleTimes, Settings.ExtendedFFToolsLogging, out var srcDecodedBy,
+				stopWhenHopeless ? KeepDecoding : null);
+			ScanCrashJournal.End();
+			bool onePath = srcDecodedBy == clipDecodedBy && srcDecodedBy != FfmpegEngine.GrayFrameSource.Mixed;
+			if (hopelessBound is { } atMost) {
+				visualSim = -atMost;
+				if (onePath)
+					decodedBy = srcDecodedBy;
+				return false;
+			}
+
+			for (int i = 0; i < srcSampleTimes.Count; i++) {
+				byte[]? srcFrame = srcFrames[i];
+				byte[]? clipFrame = clipDecoded[i];
+				if (srcFrame == null || clipFrame == null) continue;
+
+				simSum += FrameSimilarity(srcFrame, clipFrame);
 				comparisons++;
 			}
 
 			if (comparisons == 0) return true;
 			visualSim = simSum / comparisons;
-			if (comparisons == srcSampleTimes.Count && srcDecodedBy == clipDecodedBy && srcDecodedBy != FfmpegEngine.GrayFrameSource.Mixed)
+			if (comparisons == srcSampleTimes.Count && onePath)
 				decodedBy = srcDecodedBy;
 			return visualSim >= threshold;
 		}
