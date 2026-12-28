@@ -58,6 +58,26 @@ public class LocaleParityTests {
 		}
 	}
 
+	/// <summary>Nobody should have to approve deleting files in a language they did not pick.</summary>
+	[Theory]
+	[InlineData("Message.DeleteFromDiskPrompt")]
+	[InlineData("Message.DeleteToTrashConfirm")]
+	[InlineData("Message.DeletePermanentlyConfirm")]
+	[InlineData("Message.DeleteFromListConfirm")]
+	[InlineData("Message.DeleteFromListBlacklistConfirm")]
+	public void DeleteConfirmations_AreTranslatedInEveryLanguage(string key) {
+		string folder = LocalesFolder();
+		string Value(string file) {
+			using var doc = JsonDocument.Parse(File.ReadAllText(file));
+			return doc.RootElement.GetProperty(key).GetString()!;
+		}
+		string english = Value(Path.Combine(folder, "en.json"));
+		var untranslated = Directory.GetFiles(folder, "*.json")
+			.Where(f => Path.GetFileName(f) != "en.json" && Value(f) == english)
+			.Select(Path.GetFileName);
+		Assert.Empty(untranslated);
+	}
+
 	[Fact]
 	public void AllLocales_HaveNoEmptyValues() {
 		string folder = LocalesFolder();
