@@ -199,6 +199,31 @@ public class PartialClipNearMissTests : IDisposable {
 	}
 
 	[Fact]
+	public void Recheck_EstimatesTheTimeLeftByFileSize_NotByClipCount() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		// The longer clip is read first.
+		Add("small.mp4", Excerpt(source, 10, NearMissBits, 21)).FileSize = 1L << 20;
+		Add("large.mp4", Excerpt(source, 30, NearMissBits, 20)).FileSize = 1000L << 20;
+		var remaining = TimeSpan.Zero;
+		ScanEngine engine = null!;
+		engine = NewEngine(clip => {
+			if (Path.GetFileName(clip.Path) == "small.mp4")
+				Thread.Sleep(20);
+			else
+				remaining = engine.EstimateRemaining(1, 2);
+			return null;
+		});
+		engine.Settings.MaxDegreeOfParallelism = 1;
+
+		engine.ScanForPartialDuplicates();
+
+		// 1000 times what the small one took. By the number of clips nothing would be left.
+		Assert.True(remaining > TimeSpan.FromSeconds(10), $"remaining {remaining}");
+		Assert.Equal(new[] { "small.mp4", "large.mp4" }, reads);
+	}
+
+	[Fact]
 	public async Task Recheck_HonorsPause() {
 		uint[] source = RandomBlocks(60);
 		Add("source.mp4", source);
