@@ -1,0 +1,145 @@
+@* One group of the results page. Draws itself again only when something about this group changed:
+   with hundreds of groups loaded, a single tick would otherwise go through all of them. *@
+
+<section class="group @(Focused ? "focused" : "")" data-number="@Group.Number">
+    <div class="group-head">
+        <label>
+            <input type="checkbox" checked="@(_files.Count > 0 && _files.All(Selected.Contains))" disabled="@(_files.Count == 0)"
+                   @onchange="@(e => Send(GroupVerb.SelectAll, arg: e.Value is true ? "all" : null))" aria-label="@($"Select all files of group {Group.Number}")" />
+            Group @Group.Number
+        </label>
+        <span class="info">@Group.Files.Count files · @ResultText.Size(Group.TotalSize) · free up to @ResultText.Size(Group.Savings)</span>
+        <span class="info">@ResultText.SimilarityRange(Group)</span>
+        <span class="group-actions">
+            <button class="mini" @onclick="() => Send(GroupVerb.Compare)">Compare</button>
+            <button class="mini" @onclick="() => Send(GroupVerb.KeepBest)" title="Select all files but the best one">Keep best</button>
+            <button class="mini" @onclick="() => Send(GroupVerb.NotAMatch)" title="Take this group off the list, now and in later scans">Not a match</button>
+            <details class="menu">
+                <summary class="dots" aria-label="@($"More for group {Group.Number}")">⋯</summary>
+                <div class="menu-pop end">
+                    <button @onclick="() => Send(GroupVerb.Metadata)">Compare metadata</button>
+                    <hr />
+                    <small>Sort files of this group by</small>
+                    @foreach (var (key, name) in ResultOrder.FileSorts) {
+                        <button @onclick="() => Send(GroupVerb.SortFiles, arg: key)">@((Sort ?? "") == key ? "✓ " : "")@name</button>
+                    }
+                </div>
+            </details>
+            <button class="fold" @onclick="() => Send(GroupVerb.Fold)" aria-expanded="@(Collapsed ? "false" : "true")"
+                    aria-label="@($"{(Collapsed ? "Expand" : "Collapse")} group {Group.Number}")">@(Collapsed ? "▸" : "▾")</button>
+        </span>
+    </div>
+    @if (!Collapsed) {
+        <div class="group-files">
+            @foreach (var file in _files) {
+                string name = Path.GetFileName(file.Path);
+                bool selected = Selected.Contains(file);
+                <div class="file-row @(selected ? "on" : "")" @key="file" @onclick="() => Send(GroupVerb.Toggle, file)">
+                    <input type="checkbox" checked="@selected" aria-label="@($"Select {name}")" />
+                    <div class="file-pic">
+                        @if (ThumbnailUrl != null) {
+                            <img data-src="@ThumbnailUrl(file)" alt="" onerror="this.style.display='none'" />
+                        }
+                        else {
+                            <span>No preview</span>
+                        }
+                    </div>
+                    <div class="file-title">
+                        <div class="file-name" title="@name">@name</div>
+                        <div class="file-folder" title="@file.Path">@Path.GetDirectoryName(file.Path)</div>
+                        <div class="tags">
+                            @if (file == _best) { <span class="tag best">Best</span> }
+                            @if (file.Flags.HasFlag(VDF.Core.DuplicateFlags.PartialClip)) { <span class="tag clip">Partial clip at @ResultText.Time(file.PartialClipOffset)</span> }
+                            @if (file.Flags.HasFlag(VDF.Core.DuplicateFlags.AiMatched)) { <span class="tag ai">AI match</span> }
+                            @if (file.Flags.HasFlag(VDF.Core.DuplicateFlags.GrayscaleMatched)) { <span class="tag">Grayscale</span> }
+                            @if (file.Flags.HasFlag(VDF.Core.DuplicateFlags.PHashMatched)) { <span class="tag">pHash</span> }
+                            @if (file.AudioLanguages.Length > 0) { <span class="tag">Audio @file.AudioLanguages</span> }
+                            @if (file.SubtitleLanguages.Length > 0) { <span class="tag">Subtitles @file.SubtitleLanguages</span> }
+                        </div>
+                    </div>
+                    <div class="values">
+                        @if (!file.IsImage) { @Value("duration", _metrics.Duration(file)) }
+                        @Value("resolution", _metrics.Resolution(file))
+                    </div>
+                    <div class="values">
+                        @Value("size", _metrics.Size(file))
+                        <span title="Created">@ResultText.Day(file.DateCreated)</span>
+                    </div>
+                    <div class="values format">
+                        @if (file.IsImage) {
+                            <span>@ResultText.Codec(file.Format)</span>
+                        }
+                        else {
+                            <span>@ResultText.Codec(file.Format) · @Value("fps", _metrics.Fps(file))</span>
+                            @Value("bitrate", _metrics.BitRate(file))
+                        }
+                    </div>
+                    <span class="similarity @(file.Similarity < 98f ? "mid" : "")">@ResultText.Similarity(file.Similarity)%</span>
+                    <details class="menu row-menu" @onclick:stopPropagation>
+                        <summary class="dots" aria-label="@($"More for {name}")">⋯</summary>
+                        <div class="menu-pop end">
+                            @if (LocalFiles) {
+                                <button @onclick="() => Send(GroupVerb.OpenFile, file)">Open file</button>
+                                <button @onclick="() => Send(GroupVerb.OpenFolder, file)">Open folder</button>
+                            }
+                            <button @onclick="() => Send(GroupVerb.CopyPath, file)">Copy path</button>
+                            <button @onclick="() => Send(GroupVerb.Compare, file)">Compare with best</button>
+                            <hr />
+                            <button @onclick="() => Send(GroupVerb.Hide, file)">Hide file</button>
+                            <button @onclick="() => Send(GroupVerb.Remove, file)">Remove from list</button>
+                        </div>
+                    </details>
+                </div>
+            }
+        </div>
+        @if (_files.Count < Group.Files.Count) {
+            <div class="hidden-files">@ResultText.Count(Group.Files.Count - _files.Count, "file") hidden. <button class="link" @onclick="() => Send(GroupVerb.Unhide)">Show</button></div>
+        }
+    }
+</section>
+
+@code {
+    public enum GroupVerb { SelectAll, Toggle, Compare, KeepBest, NotAMatch, Metadata, SortFiles, Fold, OpenFile, OpenFolder, CopyPath, Hide, Remove, Unhide }
+    public sealed record Command(GroupVerb Verb, ResultGroup Group, DuplicateItem? File, string? Arg);
+
+    [Parameter, EditorRequired] public ResultGroup Group { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlySet<DuplicateItem> Selected { get; set; } = default!;
+    [Parameter, EditorRequired] public IReadOnlySet<DuplicateItem> Hidden { get; set; } = default!;
+    [Parameter] public string? Sort { get; set; }
+    [Parameter] public bool Collapsed { get; set; }
+    [Parameter] public bool Focused { get; set; }
+    /// <summary>The browser runs on the same computer: files can be opened there.</summary>
+    [Parameter] public bool LocalFiles { get; set; }
+    /// <summary>Null when previews are switched off.</summary>
+    [Parameter] public Func<DuplicateItem, string>? ThumbnailUrl { get; set; }
+    [Parameter] public EventCallback<Command> OnCommand { get; set; }
+
+    List<DuplicateItem> _files = [];
+    DuplicateItem? _best;
+    GroupMetrics _metrics = default!;
+    (ResultGroup?, string, string?, bool, bool, bool, bool) _drawn;
+    bool _changed;
+
+    protected override void OnParametersSet() {
+        string files = string.Concat(Group.Files.Select(f => Hidden.Contains(f) ? 'h' : Selected.Contains(f) ? 's' : '-'));
+        var now = (Group, files, Sort, Collapsed, Focused, LocalFiles, ThumbnailUrl != null);
+        if (now == _drawn) return;
+        _drawn = now;
+        _changed = true;
+        _files = ResultOrder.Files(Group.Files.Where(f => !Hidden.Contains(f)), Sort);
+        _best = _files.Count > 0 ? AutoSelection.PickBest(_files) : null;
+        _metrics = new GroupMetrics(Group.Files);
+    }
+
+    protected override bool ShouldRender() {
+        bool changed = _changed;
+        _changed = false;
+        return changed;
+    }
+
+    Task Send(GroupVerb verb, DuplicateItem? file = null, string? arg = null) => OnCommand.InvokeAsync(new Command(verb, Group, file, arg));
+
+    // Pointing at a value shows the differences in the others: styles only, no trip to the server.
+    static RenderFragment Value(string key, MetricValue value) =>
+        @<span class="value @value.Class" data-k="@key" data-d="@(value.Delta != null)"><u>@value.Text</u>@if (value.Delta != null) {<em>@value.Delta</em>}</span>;
+}

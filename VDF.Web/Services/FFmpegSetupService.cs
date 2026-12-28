@@ -129,7 +129,7 @@ public sealed class FFmpegSetupService {
 		CheckNativeBinding();
 	}
 
-	static bool IsRunningInDocker() {
+	internal static bool IsRunningInDocker() {
 		if (Environment.GetEnvironmentVariable("DOTNET_RUNNING_IN_CONTAINER") == "true")
 			return true;
 		try {

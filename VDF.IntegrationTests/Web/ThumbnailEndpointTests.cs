@@ -33,6 +33,7 @@ public sealed class ThumbnailEndpointTests : IDisposable {
 	readonly FfmpegFixture _fixture;
 	readonly FfmpegStaticStateGuard _guard = new();
 	readonly string _settingsPath;
+	readonly string _databaseFolder = Directory.CreateTempSubdirectory("vdf-endpoints-").FullName;
 	readonly ScanService _scan;
 	readonly WebSettingsService _webSettings;
 
@@ -46,6 +47,7 @@ public sealed class ThumbnailEndpointTests : IDisposable {
 		WebSettingsService.TestOverrideSettingsPath = _settingsPath;
 		_webSettings = new WebSettingsService();
 		_scan = new ScanService(_webSettings);
+		_scan.Settings.CustomDatabaseFolder = _databaseFolder; // where the results are saved
 		_scan.Settings.ThumbnailCount = 1;
 		_scan.Settings.MaxSamplingDurationSeconds = 0;
 	}
@@ -54,12 +56,13 @@ public sealed class ThumbnailEndpointTests : IDisposable {
 		_scan.Dispose();
 		WebSettingsService.TestOverrideSettingsPath = null;
 		try { File.Delete(_settingsPath); } catch { }
+		try { Directory.Delete(_databaseFolder, true); } catch { }
 		_guard.Dispose();
 	}
 
 	string SeedVideo() {
 		string path = Path.GetFullPath(_fixture.H264_8bit!);
-		_scan.Engine.Duplicates.Add(new DuplicateItem { Path = path, Duration = TimeSpan.FromSeconds(2) });
+		_scan.Results.Set([new DuplicateItem { Path = path, Duration = TimeSpan.FromSeconds(2) }], DateTimeOffset.Now);
 		return path;
 	}
 

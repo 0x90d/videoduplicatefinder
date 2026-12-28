@@ -54,11 +54,18 @@ namespace VDF.Web.Services {
 		public ScanState State { get; private set; } = ScanState.Idle;
 		public string? ErrorMessage { get; private set; }
 		public ScanProgressArgs? LastProgress { get; private set; }
-		/// <summary>Total files hashed (captured when BuildingHashesDone fires).</summary>
-		public int FilesHashed { get; private set; }
-		public IReadOnlyCollection<DuplicateItem> Duplicates => _engine.Duplicates;
+		/// <summary>What the results page shows. A scan replaces it when it ends, not when it starts.</summary>
+		public ResultList Results { get; } = new();
+		public IReadOnlyCollection<DuplicateItem> Duplicates => Results.Files;
+		public NotAMatchList NotAMatch { get; }
+		public bool IsBusy => State is ScanState.Scanning or ScanState.Comparing;
+		public bool IsPaused { get; private set; }
+		/// <summary>The steps of the running scan; null when none is running.</summary>
+		public ScanSteps? Steps { get; private set; }
+		/// <summary>Running time of the scan without pauses.</summary>
+		public TimeSpan Elapsed => _engine.ElapsedTimer.Elapsed;
 		public Settings Settings => _engine.Settings;
-		/// <summary>Test seam: lets tests seed results without driving a real scan.</summary>
+		/// <summary>Test seam: lets tests raise what a scan reports.</summary>
 		internal ScanEngine Engine => _engine;
 
 		/// <summary>Caches for the thumbnail endpoints — cleared whenever the results change wholesale.</summary>
@@ -75,12 +82,15 @@ namespace VDF.Web.Services {
 		public ScanService(WebSettingsService settingsService) {
 			_settingsService = settingsService;
 			settingsService.Load(_engine.Settings);
+			NotAMatch = new NotAMatchList(() => ResultsFolder);
+			_saveTimer = new Timer(_ => SaveResults());
+			Results.Changed += OnResultsChanged;
 
 			_engine.FilesEnumerated += (_, _) => Notify();
 			_engine.BuildingHashesDone += (_, _) => {
-				FilesHashed = LastProgress?.Max ?? 0;
 				LastProgress = null;
 				State = ScanState.Comparing;
+				Steps?.ComparisonStarted(Elapsed);
 				Notify();
 			};
 			_engine.Progress += (_, e) => {
@@ -94,32 +104,57 @@ namespace VDF.Web.Services {
 					StageCurrent = e.StageCurrent,
 					StageMax = e.StageMax,
 				};
+				if (State == ScanState.Comparing)
+					Steps?.Report(e.CurrentStage ?? string.Empty, e.Elapsed);
 				Notify();
 			};
 			_engine.ScanDone += (_, _) => {
 				// Skip low-res thumbnail retrieval — WebUI loads HQ thumbnails on demand
 				// via the /thumbnail/hq endpoint. This makes results available immediately.
-				State = ScanState.Done;
-				LastProgress = null;
-				Notify();
+				TakeResultsOfEngine();
+				ScanEnded(ScanState.Done);
 			};
 			_engine.ScanAborted += (_, _) => {
-				State = ScanState.Aborted;
-				LastProgress = null;
-				Notify();
+				// Stop reports the end at once, and once more when the last thread is done. Only then
+				// is the list the engine has so far complete. Without one the previous results stay.
+				if (!_engine.IsScanRunning && _engine.Duplicates.Count > 0)
+					TakeResultsOfEngine();
+				ScanEnded(ScanState.Aborted);
 			};
 		}
 
-		public async Task StartScanAndCompare() {
-			if (State == ScanState.Scanning || State == ScanState.Comparing) return;
-			_cts = new CancellationTokenSource();
+		void ScanEnded(ScanState state) {
+			State = state;
+			LastProgress = null;
+			Steps = null;
+			IsPaused = false;
+			Notify();
+		}
+
+		void TakeResultsOfEngine() {
+			var found = _engine.Duplicates.ToList();
+			var marked = NotAMatch.Covered(found);
+			if (marked.Count > 0)
+				Logger.Instance.Info($"Left out {marked.Count} group(s) marked as not a match");
+			Restored = null;
+			lock (_justMarked) _justMarked.Clear();
+			ClearThumbnailCaches();
+			Results.Set(found.Where(d => !marked.Contains(d.GroupId)), DateTimeOffset.Now);
+		}
+
+		internal void ScanBegins() {
 			State = ScanState.Scanning;
+			Steps = new ScanSteps(_engine.Settings);
+			_engine.ElapsedTimer.Reset();
 			ErrorMessage = null;
 			LastProgress = null;
-			FilesHashed = 0;
-			_engine.Duplicates.Clear();
-			ClearThumbnailCaches();
 			Notify();
+		}
+
+		public async Task StartScanAndCompare() {
+			if (IsBusy) return;
+			_cts = new CancellationTokenSource();
+			ScanBegins();
 			try {
 				// Headless first-use AI component download, like the CLI — PrepareSearch
 				// fails fast on missing components otherwise. Must be awaited, never
@@ -142,14 +177,22 @@ namespace VDF.Web.Services {
 
 		/// <summary>Called from global exception handlers to surface post-await async void exceptions.</summary>
 		public void SetError(Exception ex) {
-			State = ScanState.Error;
 			ErrorMessage = ex.Message;
-			LastProgress = null;
+			ScanEnded(ScanState.Error);
+		}
+
+		public void Pause() {
+			if (!IsBusy) return;
+			_engine.Pause();
+			IsPaused = true;
 			Notify();
 		}
 
-		public void Pause() => _engine.Pause();
-		public void Resume() => _engine.Resume();
+		public void Resume() {
+			_engine.Resume();
+			IsPaused = false;
+			Notify();
+		}
 
 		public void Stop() {
 			_engine.Stop();
@@ -158,38 +201,141 @@ namespace VDF.Web.Services {
 
 		public bool SaveSettings() => _settingsService.Save(_engine.Settings);
 
+		/// <summary>Back to the start. After a finished scan its results go too; an error or a stopped scan leaves the list alone.</summary>
 		public void Reset() {
-			if (State == ScanState.Scanning || State == ScanState.Comparing) return;
+			if (IsBusy) return;
+			if (State == ScanState.Done) {
+				Restored = null;
+				Results.Clear();
+				ClearThumbnailCaches();
+			}
 			State = ScanState.Idle;
 			ErrorMessage = null;
 			LastProgress = null;
-			FilesHashed = 0;
-			_engine.Duplicates.Clear();
-			ClearThumbnailCaches();
-			// Keep IncludeList/BlackList — resetting scan results should not
+			// Keep IncludeList/BlackList: resetting scan results should not
 			// throw away the paths the user configured.
 			Notify();
 		}
 
-		/// <summary>Removes items from the results list without touching the files on disk.</summary>
-		public void RemoveFromResults(IEnumerable<DuplicateItem> items) {
-			foreach (var item in items.ToList())
-				_engine.Duplicates.Remove(item);
-			DropSingletonGroups();
+		// === "Not a match" ===
+
+		/// <summary>Marks made since the last scan and what they took off the list, so that taking one back brings its group back at once.</summary>
+		readonly List<(HashSet<string> Paths, RemovedResults Removed)> _justMarked = [];
+
+		/// <summary>Records the groups as "not a match" and takes them off the list. Throws when the marks cannot be saved; then nothing changed.</summary>
+		public void MarkAsNotAMatch(IReadOnlyCollection<ResultGroup> groups) {
+			var marks = groups.Select(g => (Paths: NotAMatchList.PathsOf(g), Group: g)).ToList();
+			NotAMatch.Add(marks.Select(m => m.Paths));
+			var removed = Results.Remove(groups.SelectMany(g => g.Files));
+			lock (_justMarked)
+				_justMarked.AddRange(marks.Select(m => (m.Paths, removed.Of(m.Group))));
+		}
+
+		/// <summary>Takes marks back. True when their groups are on the list again, false when only the next scan can find them.</summary>
+		public bool TakeBackMarks(IReadOnlyCollection<HashSet<string>> marks) {
+			NotAMatch.Remove(marks);
+			var removed = new List<RemovedResults>();
+			lock (_justMarked)
+				foreach (var mark in marks) {
+					int i = _justMarked.FindLastIndex(m => m.Paths.SetEquals(mark));
+					if (i < 0) continue;
+					removed.Add(_justMarked[i].Removed);
+					_justMarked.RemoveAt(i);
+				}
+			bool back = removed.Count > 0 && Results.Undo(removed) && removed.Count == marks.Count;
+			Notify(); // other tabs show the number of marks
+			return back;
+		}
+
+		// === Results on disk ===
+
+		string ResultsFolder => CoreUtils.ResolveDatabaseFolder(_engine.Settings.CustomDatabaseFolder);
+
+		readonly Timer _saveTimer;
+		readonly object _saveSync = new(), _writeSync = new();
+		bool _saveQueued, _filesChanged, _reviewChanged; // guarded by _saveSync
+
+		public bool IsRestoring { get; private set; }
+		/// <summary>Set when the results on the page come from before a restart, until the user has read the notice.</summary>
+		public RestoredResults? Restored { get; private set; }
+
+		public void DismissRestored() {
+			Restored = null;
 			Notify();
 		}
 
-		/// <summary>Drops groups that have shrunk to a single item — a group of one is not a duplicate.</summary>
-		void DropSingletonGroups() {
-			var keep = _engine.Duplicates
-				.GroupBy(d => d.GroupId)
-				.Where(g => g.Count() > 1)
-				.Select(g => g.Key)
-				.ToHashSet();
-			foreach (var d in _engine.Duplicates.ToList())
-				if (!keep.Contains(d.GroupId))
-					_engine.Duplicates.Remove(d);
+		void OnResultsChanged(bool files) {
+			lock (_saveSync) {
+				_filesChanged |= files;
+				_reviewChanged = true;
+				// A moment later: ticking ten files is one save.
+				if (!_saveQueued) {
+					_saveQueued = true;
+					_saveTimer.Change(1000, Timeout.Infinite);
+				}
+			}
+			Notify();
 		}
+
+		internal void SaveResults() {
+			lock (_writeSync) {
+				bool files, review;
+				lock (_saveSync) {
+					(files, review) = (_filesChanged, _reviewChanged);
+					_filesChanged = _reviewChanged = _saveQueued = false;
+				}
+				try {
+					if (files) ResultStore.SaveResults(ResultsFolder, Results);
+					if (review) ResultStore.SaveReview(ResultsFolder, Results);
+				}
+				catch (Exception e) {
+					Logger.Instance.Warn($"The results could not be saved and would be lost at a restart: {e.Message}");
+					lock (_saveSync) { // the next change tries again
+						_filesChanged |= files;
+						_reviewChanged |= review;
+					}
+				}
+			}
+		}
+
+		/// <summary>Brings back the results of the last run. Files that are gone by now and groups marked in the desktop app meanwhile are left out.</summary>
+		public async Task RestoreResultsAsync() {
+			IsRestoring = true;
+			Notify();
+			try {
+				await Task.Run(() => {
+					if (ResultStore.Load(ResultsFolder) is not var (saved, review)) return;
+					var files = saved.Groups.SelectMany(g => g.Files).ToList();
+					// With this setting the results may list deleted files on purpose.
+					var (missing, unreachable) = Settings.IncludeNonExistingFiles ? ([], 0)
+						: ResultStore.FindMissing(files, Settings.IncludeList, File.Exists);
+					var marked = NotAMatch.Covered(files);
+					var groups = saved.Groups.Where(g => g.Files.Count > 0 && !marked.Contains(g.Files[0].GroupId))
+						.Select(g => new ResultGroup(g.Files[0].GroupId, g.Number, g.Files.Where(f => !missing.Contains(f))))
+						.Where(g => g.Files.Count > 1).ToList();
+					// A scan started in the meantime will bring its own.
+					if (State != ScanState.Idle || Results.Groups.Count > 0) return;
+					if (groups.Count > 0)
+						Restored = new RestoredResults(saved.Finished, missing.Count, unreachable);
+					Results.Set(groups, saved.Finished, review.Selected, review.Hidden);
+				});
+			}
+			catch (Exception e) {
+				Logger.Instance.Warn($"The results of the last run could not be restored: {e.Message}");
+			}
+			finally {
+				IsRestoring = false;
+				Notify();
+			}
+		}
+
+		/// <summary>
+		/// The file operations keep the scan database up to date. With results from before a restart
+		/// no scan has loaded it yet, and saving the empty one in memory would erase the user's.
+		/// False when it cannot be read; then it must not be written either.
+		/// </summary>
+		bool LoadDatabaseIfNeeded() =>
+			DatabaseEntryCount > 0 || ScanEngine.LoadDatabase(Settings.CustomDatabaseFolder).GetAwaiter().GetResult();
 
 		// === Batch file operations (delete / move / link) ===
 
@@ -215,6 +361,12 @@ namespace VDF.Web.Services {
 			Notify();
 		}
 
+		/// <summary>A file whose folder is missing too is not known to be gone: its drive may not be connected right now.</summary>
+		static void RequireFolder(string path) {
+			if (Path.GetDirectoryName(path) is { } folder && !Directory.Exists(folder))
+				throw new IOException("its folder cannot be reached right now");
+		}
+
 		// Test seams: what the operating system does with trashed files.
 		internal bool RecycleInBatches = OperatingSystem.IsWindows();
 		internal Func<string, bool> MoveToTrash = FileUtils.MoveToTrash;
@@ -231,8 +383,10 @@ namespace VDF.Web.Services {
 			var result = new FileOpResult();
 			if (!TryBeginFileOp(permanent ? "Deleting" : "Moving to trash", list.Count))
 				return result;
+			var handled = new List<DuplicateItem>();
 			try {
 				await Task.Run(() => {
+					bool database = LoadDatabaseIfNeeded();
 					// Windows: recycle the whole batch in one shell call — one
 					// SHFileOperation per file pays the full shell round-trip each time.
 					var batchRecycled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -260,6 +414,7 @@ namespace VDF.Web.Services {
 						try {
 							bool exists = File.Exists(item.Path);
 							if (!exists) {
+								RequireFolder(item.Path);
 								if (batchRecycled.Contains(item.Path))
 									result.FreedBytes += Math.Max(0, item.SizeLong);
 								// Already gone — still remove the entry and database record.
@@ -278,7 +433,7 @@ namespace VDF.Web.Services {
 							}
 							else
 								result.FreedBytes += Math.Max(0, item.SizeLong);
-							_engine.Duplicates.Remove(item);
+							handled.Add(item);
 							// Path-only entry — FileEntry(string) stats the file and throws once it's gone.
 							ScanEngine.RemoveFromDatabase(new FileEntry { Path = item.Path });
 							result.Done++;
@@ -292,12 +447,14 @@ namespace VDF.Web.Services {
 							if (sw.ElapsedMilliseconds >= 100) { sw.Restart(); Notify(); }
 						}
 					}
-					if (result.Done > 0)
+					if (result.Done > 0 && database)
 						ScanEngine.SaveDatabase();
-					DropSingletonGroups();
 				});
 			}
-			finally { EndFileOp(); }
+			finally {
+				Results.Remove(handled);
+				EndFileOp();
+			}
 			return result;
 		}
 
@@ -312,8 +469,10 @@ namespace VDF.Web.Services {
 			}
 			if (!TryBeginFileOp("Moving", list.Count))
 				return result;
+			var handled = new List<DuplicateItem>();
 			try {
 				await Task.Run(() => {
+					bool database = LoadDatabaseIfNeeded();
 					var sw = System.Diagnostics.Stopwatch.StartNew();
 					foreach (var item in list) {
 						try {
@@ -324,10 +483,12 @@ namespace VDF.Web.Services {
 							string nameNoExt = Path.GetFileNameWithoutExtension(dest);
 							while (File.Exists(dest))
 								dest = Path.Combine(destinationFolder, $"{nameNoExt}_{n++}{ext}");
+							// Looked up first: it only finds files that are there.
+							ScanEngine.GetFromDatabase(item.Path, out var dbEntry);
 							File.Move(item.Path, dest);
-							if (ScanEngine.GetFromDatabase(item.Path, out var dbEntry) && dbEntry != null)
+							if (dbEntry != null)
 								ScanEngine.UpdateFilePathInDatabase(dest, dbEntry);
-							_engine.Duplicates.Remove(item);
+							handled.Add(item);
 							result.Done++;
 						}
 						catch (Exception ex) {
@@ -339,12 +500,14 @@ namespace VDF.Web.Services {
 							if (sw.ElapsedMilliseconds >= 100) { sw.Restart(); Notify(); }
 						}
 					}
-					if (result.Done > 0)
+					if (result.Done > 0 && database)
 						ScanEngine.SaveDatabase();
-					DropSingletonGroups();
 				});
 			}
-			finally { EndFileOp(); }
+			finally {
+				Results.Remove(handled);
+				EndFileOp();
+			}
 			return result;
 		}
 
@@ -357,10 +520,12 @@ namespace VDF.Web.Services {
 			var result = new FileOpResult();
 			if (!TryBeginFileOp(hardLinks ? "Creating hardlinks" : "Creating symlinks", list.Count))
 				return result;
+			var handled = new List<DuplicateItem>();
 			try {
 				await Task.Run(() => {
+					bool database = LoadDatabaseIfNeeded();
 					var selected = list.ToHashSet();
-					var keeperByGroup = _engine.Duplicates
+					var keeperByGroup = Results.Files
 						.Where(d => !selected.Contains(d))
 						.GroupBy(d => d.GroupId)
 						.ToDictionary(g => g.Key, g => g.OrderByDescending(d => d.Similarity).FirstOrDefault(d => File.Exists(d.Path)));
@@ -369,6 +534,7 @@ namespace VDF.Web.Services {
 					foreach (var item in list) {
 						try {
 							if (!File.Exists(item.Path)) {
+								RequireFolder(item.Path);
 								// Already gone — still remove the entry and database record.
 							}
 							else {
@@ -378,7 +544,7 @@ namespace VDF.Web.Services {
 								if (LinkReplacement.ReplaceWithLink(item.Path, keeper.Path, hardLinks))
 									result.FreedBytes += Math.Max(0, item.SizeLong);
 							}
-							_engine.Duplicates.Remove(item);
+							handled.Add(item);
 							ScanEngine.RemoveFromDatabase(new FileEntry { Path = item.Path });
 							result.Done++;
 						}
@@ -391,18 +557,20 @@ namespace VDF.Web.Services {
 							if (sw.ElapsedMilliseconds >= 100) { sw.Restart(); Notify(); }
 						}
 					}
-					if (result.Done > 0)
+					if (result.Done > 0 && database)
 						ScanEngine.SaveDatabase();
-					DropSingletonGroups();
 				});
 			}
-			finally { EndFileOp(); }
+			finally {
+				Results.Remove(handled);
+				EndFileOp();
+			}
 			return result;
 		}
 
 		/// <summary>Removes database entries for files that no longer exist or have errors.</summary>
 		public async Task<int> CleanDatabaseAsync() {
-			await ScanEngine.LoadDatabase();
+			await ScanEngine.LoadDatabase(Settings.CustomDatabaseFolder);
 			int before = DatabaseEntryCount;
 			await Task.Run(() => _engine.CleanupDatabase());
 			return before - DatabaseEntryCount;
@@ -410,10 +578,10 @@ namespace VDF.Web.Services {
 
 		/// <summary>Wipes all entries from the scan database.</summary>
 		public async Task ClearDatabaseAsync() {
-			await ScanEngine.LoadDatabase();
+			await ScanEngine.LoadDatabase(Settings.CustomDatabaseFolder);
 			ScanEngine.ClearDatabase();
-			_engine.Duplicates.Clear();
-			Notify();
+			Restored = null;
+			Results.Clear();
 		}
 
 		/// <summary>Number of file entries currently stored in the scan database.</summary>
@@ -424,13 +592,17 @@ namespace VDF.Web.Services {
 		/// returns the step-by-step report. See <see cref="ScanEngine.TestFilePairAsync"/>.
 		/// </summary>
 		public Task<string> TestFilePairAsync(string fileA, string fileB) {
-			if (State == ScanState.Scanning || State == ScanState.Comparing)
+			if (IsBusy)
 				return Task.FromResult("A scan is currently running. Wait for it to finish before running the file pair test.");
 			return _engine.TestFilePairAsync(fileA, fileB);
 		}
 
 		void Notify() => StateChanged?.Invoke();
 
-		public void Dispose() => _cts.Dispose();
+		public void Dispose() {
+			_saveTimer.Dispose();
+			SaveResults();
+			_cts.Dispose();
+		}
 	}
 }

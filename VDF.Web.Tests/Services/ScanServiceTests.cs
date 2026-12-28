@@ -23,19 +23,11 @@ namespace VDF.Web.Tests.Services;
 
 [Collection("WebSettingsOverride")]
 public sealed class ScanServiceTests : IDisposable {
+	readonly WebTestFolder folder = new();
 	readonly ScanService scan;
 
-	public ScanServiceTests() {
-		// Never read/write the developer's real web-settings.json.
-		WebSettingsService.TestOverrideSettingsPath =
-			Path.Combine(Path.GetTempPath(), $"VDF.WebTests.{Guid.NewGuid():N}.json");
-		scan = new ScanService(new WebSettingsService());
-	}
-
-	public void Dispose() {
-		scan.Dispose();
-		WebSettingsService.TestOverrideSettingsPath = null;
-	}
+	public ScanServiceTests() => (scan, _) = folder.NewScan();
+	public void Dispose() => folder.Dispose();
 
 	internal static FileEntry MakeEntry(string name) => new() {
 		_Path = TestPaths.Local(@"C:\vdf-webtests\" + name),
@@ -47,12 +39,11 @@ public sealed class ScanServiceTests : IDisposable {
 
 	DuplicateItem Seed(string name, Guid group, DuplicateFlags flags = DuplicateFlags.None, float difference = 0.02f) {
 		var item = new DuplicateItem(MakeEntry(name), difference, group, flags);
-		scan.Engine.Duplicates.Add(item);
-		return item;
+		return scan.Seed(item);
 	}
 
 	[Fact]
-	public void RemoveFromResults_DropsRemovedItemsAndResultingSingletonGroups() {
+	public void Remove_DropsRemovedItemsAndResultingSingletonGroups() {
 		Guid groupA = Guid.NewGuid();
 		Guid groupB = Guid.NewGuid();
 		var a1 = Seed("a1.mp4", groupA);
@@ -61,7 +52,7 @@ public sealed class ScanServiceTests : IDisposable {
 		var b2 = Seed("b2.mp4", groupB);
 		var b3 = Seed("b3.mp4", groupB);
 
-		scan.RemoveFromResults(new[] { a1, b3 });
+		scan.Results.Remove(new[] { a1, b3 });
 
 		// Group A shrank to one item — a group of one is not a duplicate, so it
 		// vanishes entirely; group B keeps its two survivors.
@@ -74,7 +65,9 @@ public sealed class ScanServiceTests : IDisposable {
 	public void Reset_ClearsResultsButKeepsConfiguredPaths() {
 		scan.Settings.IncludeList.Add(@"C:\videos");
 		scan.Settings.BlackList.Add(@"C:\videos\skip");
-		Seed("x1.mp4", Guid.NewGuid());
+		scan.Engine.Duplicates.Add(new DuplicateItem(MakeEntry("x1.mp4"), 0, Guid.NewGuid(), DuplicateFlags.None));
+		scan.Engine.Raise("ScanDone");
+		Assert.Single(scan.Duplicates);
 
 		scan.Reset();
 

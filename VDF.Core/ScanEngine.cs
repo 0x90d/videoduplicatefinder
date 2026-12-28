@@ -99,6 +99,8 @@ namespace VDF.Core {
 				catch { /* priority is a nicety; never let it break a scan */ }
 			}
 		}
+		/// <summary>False once a scan has really ended: <see cref="Stop"/> raises ScanAborted while its threads are still finishing.</summary>
+		internal bool IsScanRunning => isScanning;
 		int scanProgressMaxValue;
 		readonly Stopwatch SearchTimer = new();
 		public Stopwatch ElapsedTimer = new();

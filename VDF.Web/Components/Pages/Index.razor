@@ -4,9 +4,9 @@
 @inject FFmpegSetupService FFmpegSetup
 @implements IDisposable
 
-<PageTitle>Scan — Video Duplicate Finder</PageTitle>
+<PageTitle>Scan - Video Duplicate Finder</PageTitle>
 
-<h1>Scan</h1>
+@if (!Scan.IsBusy) { <h1>Scan</h1> }
 
 @* FFmpeg setup banner *@
 @if (FFmpegSetup.State == FFmpegSetupState.Checking) {
@@ -59,35 +59,35 @@
     </div>
 }
 
-@if (Scan.State == ScanState.Scanning || Scan.State == ScanState.Comparing) {
-    <div class="progress-section">
-        @if (Scan.State == ScanState.Scanning) {
-            <p class="state-label">Hashing files...</p>
-            @if (Scan.LastProgress is { } p && p.Max > 0) {
-                int pct = (int)(100L * p.Current / p.Max);
-                <div class="progress-bar-track">
-                    <div class="progress-bar-fill" style="width:@pct%"></div>
-                </div>
-                <p>@p.Current / @p.Max &nbsp;|&nbsp; ETA @FormatEta(p.Remaining)</p>
-                <p class="file-path">@TruncatePath(p.CurrentFile, 80)</p>
-                @if (!string.IsNullOrEmpty(p.CurrentStage)) {
-                    <p class="stage-label">
-                        @p.CurrentStage@(p.StageMax > 0 ? $" ({p.StageCurrent}/{p.StageMax})" : "")
-                    </p>
-                }
+@if (Scan.IsBusy && Scan.Steps is { } steps) {
+    var progress = Scan.LastProgress is { Max: > 0 } last ? last : null;
+    int percent = progress == null ? 0 : (int)Math.Min(100, 100L * progress.Current / progress.Max);
+    <div class="scan-progress">
+        <h2>@(Scan.IsPaused ? "Paused" : Scan.State == ScanState.Scanning ? "Analyzing" : "Comparing")</h2>
+        <p>@RunningFor(Scan.Elapsed)</p>
+        <div class="progress-bar-track" role="progressbar" aria-label="@(Scan.State == ScanState.Scanning ? "Analyzing" : "Comparing")" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@percent">
+            <div class="progress-bar-fill" style="width:@percent%"></div>
+        </div>
+        <div class="numbers">
+            @* A step of one part has nothing to count. *@
+            <span>@(progress is { Max: > 1 } ? $"{ResultText.Number(Math.Min(progress.Current, progress.Max))} of {ResultText.Count(progress.Max, steps.Unit)}" : "")</span>
+            <span>@(Scan.IsPaused ? "Nothing is lost while paused" : ResultText.Remaining(progress?.Remaining ?? TimeSpan.Zero))</span>
+        </div>
+        <p class="file-folder" title="@progress?.CurrentFile">@progress?.CurrentFile@(Scan.State == ScanState.Scanning && !string.IsNullOrEmpty(progress?.CurrentStage) ? $" ({progress.CurrentStage})" : "")</p>
+        <ol class="steps">
+            @{ bool next = false; }
+            @foreach (var step in steps.All) {
+                <li class="@step.State.ToString().ToLowerInvariant()" aria-current="@(step.State == StepState.Running ? "step" : null)">
+                    <span>@(step.State switch { StepState.Done => "✓", StepState.Running => "▸", _ => "·" })</span>
+                    <span>@step.Name</span>
+                    <span>@(step.State switch { StepState.Done => step.Took is { } took ? ResultText.Time(took) : "not needed", StepState.Running => percent + "%", _ => next ? "later" : "next" })</span>
+                </li>
+                next |= step.State == StepState.Waiting;
             }
-        }
-        else {
-            <p class="state-label">
-                <span class="spinner"></span>
-                Comparing @(Scan.FilesHashed > 0 ? $"{Scan.FilesHashed:N0} hashed files" : "files") for duplicates...
-            </p>
-            <p class="comparing-note">This may take a while depending on library size.</p>
-        }
-        <div class="actions">
-            <button @onclick="Scan.Pause">Pause</button>
-            <button @onclick="Scan.Resume">Resume</button>
-            <button class="danger" @onclick="Scan.Stop">Stop</button>
+        </ol>
+        <div class="buttons">
+            <button class="quiet" @onclick="() => { if (Scan.IsPaused) Scan.Resume(); else Scan.Pause(); }">@(Scan.IsPaused ? "Resume" : "Pause")</button>
+            <button class="quiet" @onclick="Scan.Stop">Stop</button>
         </div>
     </div>
 }
@@ -147,7 +147,7 @@ else {
             <p class="@(_saveFailed ? "aborted-msg" : "done-msg")">@_saveMsg</p>
         }
         @if (Scan.State == ScanState.Done) {
-            <p class="done-msg">Scan complete — <a href="/results">view @Scan.Duplicates.Count result(s)</a></p>
+            <p class="done-msg">Scan complete. <a href="/results">@(Scan.Duplicates.Count == 0 ? "No duplicates found" : $"View {ResultText.Count(Scan.Results.Groups.Count, "group")} with {ResultText.Count(Scan.Duplicates.Count, "file")}")</a></p>
         }
         @if (Scan.State == ScanState.Aborted) {
             <p class="aborted-msg">Scan was stopped.</p>
@@ -232,11 +232,10 @@ else {
         }));
     }
 
-    static string FormatEta(TimeSpan eta) =>
-        eta == TimeSpan.Zero ? "..." : eta.ToString(@"m\mss\s");
-
-    static string TruncatePath(string path, int max) =>
-        path.Length <= max ? path : "..." + path[^(max - 3)..];
+    static string RunningFor(TimeSpan t) =>
+        t.TotalMinutes < 1 ? "Started just now."
+        : t.TotalHours < 1 ? $"Running for {ResultText.Count((int)t.TotalMinutes, "minute")}."
+        : $"Running for {ResultText.Count((int)t.TotalHours, "hour")} and {ResultText.Count(t.Minutes, "minute")}.";
 
     public void Dispose() {
         Scan.StateChanged -= OnStateChanged;

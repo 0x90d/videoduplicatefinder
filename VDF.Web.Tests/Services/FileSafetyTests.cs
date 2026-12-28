@@ -30,16 +30,11 @@ namespace VDF.Web.Tests.Services;
 /// </summary>
 [Collection("WebSettingsOverride")]
 public sealed class FileSafetyTests : BunitContext {
-	readonly string folder = Directory.CreateTempSubdirectory("vdf-web-safety-").FullName;
+	readonly WebTestFolder folder = new();
 	readonly ScanService scan;
 
 	public FileSafetyTests() {
-		WebSettingsService.TestOverrideSettingsPath = Path.Combine(folder, "settings.json");
-		// These write the scan database: never the developer's own.
-		DatabaseUtils.CustomDatabaseFolder = Directory.CreateDirectory(Path.Combine(folder, "db")).FullName;
-		DatabaseUtils.InvalidateDatabaseFolder();
-		var settings = new WebSettingsService();
-		scan = new ScanService(settings);
+		(scan, var settings) = folder.NewScan();
 		Services.AddSingleton(settings);
 		Services.AddSingleton(scan);
 		JSInterop.Mode = JSRuntimeMode.Loose;
@@ -47,21 +42,15 @@ public sealed class FileSafetyTests : BunitContext {
 
 	protected override void Dispose(bool disposing) {
 		base.Dispose(disposing);
-		scan.Dispose();
-		DatabaseUtils.FinishPendingSave();
-		DatabaseUtils.CustomDatabaseFolder = null;
-		DatabaseUtils.InvalidateDatabaseFolder();
-		WebSettingsService.TestOverrideSettingsPath = null;
-		try { Directory.Delete(folder, true); } catch (IOException) { }
+		folder.Dispose();
 	}
 
 	DuplicateItem Add(string path, Guid group, long size = 100, bool write = true) {
 		if (write) File.WriteAllText(path, Path.GetFileName(path));
 		var item = new DuplicateItem(ScanServiceTests.MakeEntry("x.mp4"), 0.01f, group, DuplicateFlags.None) { Path = path, SizeLong = size };
-		scan.Engine.Duplicates.Add(item);
-		return item;
+		return scan.Seed(item);
 	}
-	string In(string name) => Path.Combine(folder, name);
+	string In(string name) => folder.In(name);
 
 	/// <summary>Both ways a system can be without a trash: Linux/macOS say so afterwards, Windows has to be asked before.</summary>
 	void NoTrashFor(string name, bool windows) {
@@ -76,7 +65,7 @@ public sealed class FileSafetyTests : BunitContext {
 
 	[Fact]
 	public async Task LinkThatCannotBeMade_KeepsTheFileAndItsResult() {
-		if (UnlinkableFile.Create(folder, "keep") is not var (keep, cleanup)) return;
+		if (UnlinkableFile.Create(folder.Root, "keep") is not var (keep, cleanup)) return;
 		using var _ = cleanup;
 		Guid group = Guid.NewGuid();
 		Add(keep, group, write: false);
@@ -127,20 +116,19 @@ public sealed class FileSafetyTests : BunitContext {
 		foreach (var (name, size) in new[] { ("keep.mp4", 300), ("local.mp4", 200), ("share.mp4", 100) })
 			Add(In(name), group, size);
 		var page = Render<VDF.Web.Components.Pages.Results>();
-		void Click(string text) => page.FindAll("button").First(b => b.TextContent.Trim() == text).Click();
-		page.FindAll(".dropdown-wrap > button").First().Click();
-		Click("Smallest files (keep largest)");
-		Click("Delete (trash)");
-		Assert.Contains("Files on a drive without a trash", page.Find(".confirm-panel").TextContent);
-		Click("Confirm");
+		void Click(string text, string within) => page.FindAll(within + " button").First(b => b.TextContent.Trim() == text).Click();
+		Click("Smallest files (keep largest)", "#select-menu");
+		Click("Move to trash", "#delete-menu");
+		Assert.Contains("Files on a drive without a trash", page.Find(".dialog").TextContent);
+		Click("Move to trash", ".dialog");
 
-		page.WaitForAssertion(() => Assert.Contains("1 file(s) moved to trash", page.Find(".error-box").TextContent), TimeSpan.FromSeconds(20));
+		page.WaitForAssertion(() => Assert.Contains("1 file moved to trash", page.Find(".toast.failed").TextContent), TimeSpan.FromSeconds(20));
 
-		Assert.Contains("1 file(s) could not be moved to the trash and were kept", page.Find(".error-box").TextContent);
+		Assert.Contains("1 file could not be moved to the trash and was kept", page.Find(".toast").TextContent);
 		Assert.False(File.Exists(In("local.mp4")));
 		Assert.True(File.Exists(In("share.mp4")));
-		page.WaitForAssertion(() => Assert.Equal("share.mp4", Assert.Single(page.FindAll(".dup-card.selected")).QuerySelector(".card-filename")!.TextContent), TimeSpan.FromSeconds(20));
-		Click("Dismiss");
-		Assert.Empty(page.FindAll(".error-box"));
+		page.WaitForAssertion(() => Assert.Equal("share.mp4", Assert.Single(page.FindAll(".file-row.on")).QuerySelector(".file-name")!.TextContent), TimeSpan.FromSeconds(20));
+		Click("Dismiss", ".toast");
+		Assert.Empty(page.FindAll(".toast"));
 	}
 }

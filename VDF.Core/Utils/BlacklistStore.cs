@@ -15,6 +15,7 @@
 //
 
 using System.Globalization;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -32,6 +33,9 @@ namespace VDF.Core.Utils {
 			public int Version { get; set; } = CurrentVersion;
 			[JsonPropertyName("groups")]
 			public List<HashSet<string>> Groups { get; set; } = new();
+			/// <summary>When each of <see cref="Groups"/> was marked (UTC). Null for marks made before this was recorded.</summary>
+			[JsonPropertyName("marked")]
+			public List<DateTime?>? Marked { get; set; }
 		}
 
 		/// <summary>
@@ -39,13 +43,19 @@ namespace VDF.Core.Utils {
 		/// empty, or unreadable. A corrupt file is renamed aside (with a timestamp
 		/// suffix) so the app can keep starting and the user can inspect it later.
 		/// </summary>
-		public static List<HashSet<string>> Load(string path, Action<string>? logWarning = null) {
+		public static List<HashSet<string>> Load(string path, Action<string>? logWarning = null) =>
+			LoadDated(path, logWarning).Select(m => m.Paths).ToList();
+
+		/// <summary>Like <see cref="Load"/>, with the time each group was marked where it is known.</summary>
+		public static List<(HashSet<string> Paths, DateTime? MarkedUtc)> LoadDated(string path, Action<string>? logWarning = null) {
 			if (!File.Exists(path)) return new();
 			try {
 				if (new FileInfo(path).Length == 0) return new();
 				using var stream = File.OpenRead(path);
 				using var doc = JsonDocument.Parse(stream);
-				return Parse(doc.RootElement);
+				var groups = Parse(doc.RootElement);
+				var marked = ParseMarked(doc.RootElement);
+				return groups.Select((g, i) => (g, marked.Count == groups.Count ? marked[i] : null)).ToList();
 			}
 			catch (Exception ex) {
 				QuarantineCorrupt(path, ex, logWarning);
@@ -53,8 +63,15 @@ namespace VDF.Core.Utils {
 			}
 		}
 
+		/// <summary>Groups that are not in the file yet are recorded as marked now, the others keep their date.</summary>
 		public static Task SaveAsync(string path, List<HashSet<string>> groups, CancellationToken ct = default) {
-			var envelope = new Envelope { Version = CurrentVersion, Groups = groups };
+			var known = ReadDates(path);
+			DateTime now = DateTime.UtcNow;
+			var envelope = new Envelope {
+				Version = CurrentVersion,
+				Groups = groups,
+				Marked = groups.Select(g => known.TryGetValue(Key(g), out var date) ? date : now).ToList()
+			};
 			return AtomicJsonWriter.WriteAsync(path, envelope, CoreJsonContext.Default.Envelope, ct);
 		}
 
@@ -74,6 +91,32 @@ namespace VDF.Core.Utils {
 				return false;
 			});
 			return before - groups.Count;
+		}
+
+		static string Key(HashSet<string> group) => string.Join('\n', group.Order(StringComparer.Ordinal));
+
+		// Dates are a nicety: a file that cannot be read must not keep a mark from being saved.
+		static Dictionary<string, DateTime?> ReadDates(string path) {
+			var dates = new Dictionary<string, DateTime?>();
+			try {
+				if (!File.Exists(path) || new FileInfo(path).Length == 0) return dates;
+				using var stream = File.OpenRead(path);
+				using var doc = JsonDocument.Parse(stream);
+				var groups = Parse(doc.RootElement);
+				var marked = ParseMarked(doc.RootElement);
+				for (int i = 0; i < groups.Count; i++)
+					dates[Key(groups[i])] = marked.Count == groups.Count ? marked[i] : null;
+			}
+			catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
+			return dates;
+		}
+
+		static List<DateTime?> ParseMarked(JsonElement root) {
+			var marked = new List<DateTime?>();
+			if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("marked", out var el) && el.ValueKind == JsonValueKind.Array)
+				foreach (var date in el.EnumerateArray())
+					marked.Add(date.ValueKind == JsonValueKind.String && date.TryGetDateTime(out var at) ? at : null);
+			return marked;
 		}
 
 		internal static List<HashSet<string>> Parse(JsonElement root) {

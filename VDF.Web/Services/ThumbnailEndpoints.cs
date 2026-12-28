@@ -78,9 +78,7 @@ namespace VDF.Web.Services {
 			if (string.IsNullOrEmpty(path)) { ctx.Response.StatusCode = 400; return false; }
 
 			path = Path.GetFullPath(path);
-			var found = scan.Duplicates.FirstOrDefault(d => d.Path == path);
-			if (found == null) { ctx.Response.StatusCode = 404; return false; }
-			item = found;
+			if (!scan.Results.TryGetFile(path, out item)) { ctx.Response.StatusCode = 404; return false; }
 			return true;
 		}
 

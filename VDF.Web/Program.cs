@@ -140,6 +140,9 @@ app.MapGet("/thumbnail/full", (HttpContext ctx, ScanService scan) =>
 app.MapRazorComponents<VDF.Web.Components.App>()
 	.AddInteractiveServerRenderMode();
 
+// The results of the last run, in the background: looking for the files can take a while on a network share.
+_ = scanService.RestoreResultsAsync();
+
 // Kick off FFmpeg availability check / auto-download in background
 var ffmpegSetup = app.Services.GetRequiredService<FFmpegSetupService>();
 _ = ffmpegSetup.CheckAndSetupAsync();

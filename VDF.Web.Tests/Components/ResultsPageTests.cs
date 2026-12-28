@@ -26,24 +26,19 @@ namespace VDF.Web.Tests.Components;
 /// <summary>Renders the real Results page over seeded duplicates.</summary>
 [Collection("WebSettingsOverride")]
 public sealed class ResultsPageTests : BunitContext {
+	readonly WebTestFolder folder = new();
 	readonly ScanService scan;
-	readonly string folder = Directory.CreateTempSubdirectory("vdf-web-results-").FullName;
 
 	public ResultsPageTests() {
-		WebSettingsService.TestOverrideSettingsPath =
-			Path.Combine(Path.GetTempPath(), $"VDF.WebTests.{Guid.NewGuid():N}.json");
-		var webSettings = new WebSettingsService();
-		scan = new ScanService(webSettings);
-		Services.AddSingleton(webSettings);
+		(scan, var settings) = folder.NewScan();
+		Services.AddSingleton(settings);
 		Services.AddSingleton(scan);
 		JSInterop.Mode = JSRuntimeMode.Loose;
 	}
 
 	protected override void Dispose(bool disposing) {
 		base.Dispose(disposing);
-		scan.Dispose();
-		try { Directory.Delete(folder, true); } catch (IOException) { }
-		WebSettingsService.TestOverrideSettingsPath = null;
+		folder.Dispose();
 	}
 
 	DuplicateItem Seed(string name, Guid group, DuplicateFlags flags = DuplicateFlags.None, float difference = 0.02f) {
@@ -51,57 +46,64 @@ public sealed class ResultsPageTests : BunitContext {
 			PartialClipOffset = flags.HasFlag(DuplicateFlags.PartialClip) ? TimeSpan.FromSeconds(42) : TimeSpan.Zero,
 			Duration = TimeSpan.FromSeconds(60), // the stream-less test entry leaves it at zero
 		};
-		scan.Engine.Duplicates.Add(item);
-		return item;
+		return scan.Seed(item);
 	}
 
 	IRenderedComponent<VDF.Web.Components.Pages.Results> RenderPage() =>
 		Render<VDF.Web.Components.Pages.Results>();
+
+	static string[] Names(IRenderedComponent<VDF.Web.Components.Pages.Results> page, string selector) =>
+		page.FindAll(selector).Select(r => r.QuerySelector(".file-name")!.TextContent).Order(StringComparer.Ordinal).ToArray();
+	static AngleSharp.Dom.IElement Row(IRenderedComponent<VDF.Web.Components.Pages.Results> page, string name) =>
+		page.FindAll(".file-row").Single(r => r.QuerySelector(".file-name")!.TextContent == name);
+	static void Click(IRenderedComponent<VDF.Web.Components.Pages.Results> page, string text, string within = "") =>
+		page.FindAll(within + " button").First(b => b.TextContent.Trim() == text).Click();
+	static string Text(IRenderedComponent<VDF.Web.Components.Pages.Results> page, string selector) => string.Join(' ', page.Find(selector).TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+	static Task Key(IRenderedComponent<VDF.Web.Components.Pages.Results> page, string key) => page.InvokeAsync(() => page.Instance.OnKey(key));
 
 	[Fact]
 	public void NoDuplicates_ShowsTheEmptyStateInsteadOfTheToolbar() {
 		var page = RenderPage();
 
 		Assert.Contains("No duplicates found", page.Markup);
-		Assert.Empty(page.FindAll(".results-toolbar"));
+		Assert.Empty(page.FindAll(".tools"));
 	}
 
 	[Fact]
-	public void Duplicates_RenderGroupedWithCountsAndCards() {
-		Guid groupA = Guid.NewGuid();
-		Guid groupB = Guid.NewGuid();
-		Seed("a1.mp4", groupA);
-		Seed("a2.mp4", groupA);
-		Seed("b1.mp4", groupB);
-		Seed("b2.mp4", groupB);
-		Seed("b3.mp4", groupB);
+	public void Duplicates_RenderGroupedWithCountsAndRows() {
+		Guid groupA = Guid.NewGuid(), groupB = Guid.NewGuid();
+		foreach (string name in new[] { "a1.mp4", "a2.mp4" }) Seed(name, groupA);
+		foreach (string name in new[] { "b1.mp4", "b2.mp4", "b3.mp4" }) Seed(name, groupB);
 
 		var page = RenderPage();
 
-		Assert.Equal(2, page.FindAll(".dup-group").Count);
-		Assert.Equal(5, page.FindAll(".dup-card").Count);
-		Assert.Contains("2 group(s), 5 file(s)", page.Markup);
+		Assert.Equal(2, page.FindAll(".group").Count);
+		Assert.Equal(5, page.FindAll(".file-row").Count);
+		Assert.StartsWith("2 groups · 5 files", Text(page, ".tools .count"));
+		Assert.Contains("That is all: 2 groups.", page.Markup);
 	}
 
 	[Fact]
-	public void AiAndPartialClipMatches_ShowTheirBadges() {
+	public void Badges_SayHowAFileWasFound() {
 		Guid group = Guid.NewGuid();
 		Seed("source.mp4", group);
 		Seed("union-ai.mp4", group, DuplicateFlags.AiMatched);
 		Seed("clip.mp4", group, DuplicateFlags.PartialClip | DuplicateFlags.AiMatched);
+		Seed("both.mp4", group, DuplicateFlags.GrayscaleMatched | DuplicateFlags.PHashMatched);
 
 		var page = RenderPage();
 
-		// Two AI-matched items, one of them additionally a partial clip with its offset.
-		Assert.Equal(2, page.FindAll(".badge-ai-matched").Count);
-		var partialBadge = Assert.Single(page.FindAll(".badge-partial-clip"));
-		Assert.Contains("partial clip", partialBadge.TextContent);
-		Assert.Contains("@ 00:00:42", partialBadge.TextContent);
+		string[] Tags(string name) => Row(page, name).QuerySelectorAll(".tag").Select(t => t.TextContent).Where(t => t != "Best").ToArray();
+		Assert.Empty(Tags("source.mp4"));
+		Assert.Equal(["AI match"], Tags("union-ai.mp4"));
+		Assert.Equal(["Partial clip at 0:42", "AI match"], Tags("clip.mp4"));
+		Assert.Equal(["Grayscale", "pHash"], Tags("both.mp4"));
+		Assert.Single(page.FindAll(".tag.best"));
 	}
 
-	// #899: a card lists the audio and subtitle languages, and only when there are any.
+	// #899: a file lists the audio and subtitle languages, and only when there are any.
 	[Fact]
-	public void VideoCards_ShowTrackLanguages_WhenTheFileHasThem() {
+	public void Videos_ShowTrackLanguages_WhenTheFileHasThem() {
 		Guid group = Guid.NewGuid();
 		var tagged = Seed("tagged.mkv", group);
 		tagged.AudioLanguages = "GER, ENG";
@@ -110,23 +112,17 @@ public sealed class ResultsPageTests : BunitContext {
 
 		var page = RenderPage();
 
-		string LabelsOf(string name) => string.Join("|", page.FindAll(".dup-card")
-			.Single(c => c.TextContent.Contains(name)).QuerySelectorAll(".meta-row")
-			.Select(r => r.TextContent.Trim().Replace("\n", " ")));
-		var taggedCard = page.FindAll(".dup-card").Single(c => c.TextContent.Contains("tagged.mkv"));
-		var rows = taggedCard.QuerySelectorAll(".meta-row")
-			.ToDictionary(r => r.QuerySelector(".meta-label")!.TextContent, r => r.QuerySelector(".meta-value")!.TextContent.Trim());
-		Assert.Equal("GER, ENG", rows["Audio"]);
-		Assert.Equal("GER", rows["Subs"]);
-		Assert.DoesNotContain("Audio", LabelsOf("plain.mp4"));
-		Assert.DoesNotContain("Subs", LabelsOf("plain.mp4"));
+		Assert.Contains("Audio GER, ENG", Row(page, "tagged.mkv").TextContent);
+		Assert.Contains("Subtitles GER", Row(page, "tagged.mkv").TextContent);
+		Assert.DoesNotContain("Audio", Row(page, "plain.mp4").TextContent);
+		Assert.DoesNotContain("Subtitles", Row(page, "plain.mp4").TextContent);
 	}
 
 	// === #973: the Select menu ===
 
 	DuplicateItem SeedSized(string name, Guid group, long size, int height = 1080, DuplicateFlags flags = DuplicateFlags.None, bool deleted = false) {
 		var item = Seed(name, group, flags);
-		item.Path = Path.Combine(folder, name);
+		item.Path = folder.In(name);
 		if (!deleted) File.WriteAllText(item.Path, name);
 		item.SizeLong = size;
 		item.FrameSizeInt = height;
@@ -136,11 +132,8 @@ public sealed class ResultsPageTests : BunitContext {
 
 	/// <summary>Picks entries of the Select menu one after the other; returns the names of the selected files.</summary>
 	static string[] Select(IRenderedComponent<VDF.Web.Components.Pages.Results> page, params string[] entries) {
-		foreach (string entry in entries) {
-			page.FindAll(".dropdown-wrap > button").Single(b => b.TextContent.StartsWith("Select")).Click();
-			page.FindAll(".dropdown-menu button").Single(b => b.TextContent == entry).Click();
-		}
-		return page.FindAll(".dup-card.selected").Select(c => c.QuerySelector(".card-filename")!.TextContent.Trim()).Order(StringComparer.Ordinal).ToArray();
+		foreach (string entry in entries) Click(page, entry, "#select-menu");
+		return Names(page, ".file-row.on");
 	}
 
 	const string KeepLargest = "Smallest files (keep largest)", KeepSmallest = "Largest files (keep smallest)",
@@ -221,16 +214,8 @@ public sealed class ResultsPageTests : BunitContext {
 		return (shown, hidden);
 	}
 
-	static void UseDatabaseFolder(string? path) {
-		VDF.Core.Utils.DatabaseUtils.CustomDatabaseFolder = path;
-		VDF.Core.Utils.DatabaseUtils.InvalidateDatabaseFolder(); // it is remembered after the first use
-	}
-
 	static void Filter(IRenderedComponent<VDF.Web.Components.Pages.Results> page, string text) =>
-		page.Find(".search-box").Input(text);
-
-	static void ClickButton(IRenderedComponent<VDF.Web.Components.Pages.Results> page, string text) =>
-		page.FindAll("button").First(b => b.TextContent.Trim() == text).Click();
+		page.Find("#filter").Input(text);
 
 	[Theory]
 	[InlineData("Lowest quality", 1)]
@@ -277,13 +262,13 @@ public sealed class ResultsPageTests : BunitContext {
 
 		Filter(page, "holiday");
 		Assert.Empty(Select(page, "Deselect all"));
-		Assert.Contains("0 selected (0 B)", page.Find(".result-count").TextContent);
-		Assert.Contains("+ 1 hidden by the filter", page.Find(".result-count").TextContent);
-		Assert.Empty(page.FindAll(".action-group")); // nothing on the page to act on
+		Assert.StartsWith("0 files selected", Text(page, ".action-bar"));
+		Assert.Contains("1 more hidden by the filter", Text(page, ".action-bar"));
+		Assert.Empty(page.FindAll("#delete-menu")); // nothing on the page to act on
 		Filter(page, "");
 
 		Assert.Equal(["work-small.mp4"], Select(page));
-		Assert.Empty(page.FindAll(".hidden-selection"));
+		Assert.DoesNotContain("hidden by the filter", page.Markup);
 	}
 
 	[Fact]
@@ -293,7 +278,7 @@ public sealed class ResultsPageTests : BunitContext {
 		Select(page, KeepLargest);
 
 		Filter(page, "holiday");
-		ClickButton(page, "Remove from list");
+		Click(page, "Remove from list", "#selection-menu");
 		Filter(page, "");
 
 		Assert.DoesNotContain(scan.Duplicates, d => d.GroupId == shown);
@@ -306,55 +291,48 @@ public sealed class ResultsPageTests : BunitContext {
 	[InlineData("move")]
 	[InlineData("link")]
 	public void FileOperations_LeaveSelectedFilesHiddenByTheFilterAlone(string operation) {
-		// These write the scan database: never the developer's own.
-		UseDatabaseFolder(Directory.CreateDirectory(Path.Combine(folder, "db")).FullName);
-		try {
-			SeedShownAndHiddenGroup();
-			string shownFile = Path.Combine(folder, "holiday-small.mp4"), hiddenFile = Path.Combine(folder, "work-small.mp4");
-			string target = Path.Combine(folder, "moved");
-			var page = RenderPage();
-			Select(page, KeepLargest);
-			Filter(page, "holiday");
+		SeedShownAndHiddenGroup();
+		string shownFile = folder.In("holiday-small.mp4"), hiddenFile = folder.In("work-small.mp4");
+		string target = folder.In("moved");
+		var page = RenderPage();
+		Select(page, KeepLargest);
+		Filter(page, "holiday");
 
-			switch (operation) {
-				case "delete":
-					ClickButton(page, "Delete permanently");
-					Assert.Contains("Permanently delete 1 file(s)?", string.Join(' ', page.Find(".confirm-panel").TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
-					ClickButton(page, "Confirm");
-					break;
-				case "move":
-					ClickButton(page, "Move to folder…");
-					page.Find(".action-panel input").Change(target);
-					ClickButton(page, "Move 1 file(s)");
-					break;
-				case "link":
-					ClickButton(page, "Replace with links…");
-					page.FindAll(".action-panel input[type=radio]")[1].Change(true); // symlinks need extra rights on Windows
-					ClickButton(page, "Create links for 1 file(s)");
-					break;
-			}
-			page.WaitForAssertion(() => Assert.Contains("1 file(s)", page.Find(".info-box").TextContent), TimeSpan.FromSeconds(20));
-
-			// The file on the page was handled...
-			if (operation == "link") Assert.Equal("holiday-large.mp4", File.ReadAllText(shownFile));
-			else Assert.False(File.Exists(shownFile));
-			// ...the one the filter hides was not, and is still selected.
-			Assert.Equal("work-small.mp4", File.ReadAllText(hiddenFile));
-			// Waits: the operation ends on another thread, whose last render can still be running,
-			// and then the filter is only applied after it.
-			Filter(page, "");
-			page.WaitForAssertion(() => Assert.Equal(["work-small.mp4"], Select(page)), TimeSpan.FromSeconds(20));
+		switch (operation) {
+			case "delete":
+				Click(page, "Delete permanently", "#delete-menu");
+				Assert.Equal("Permanently delete 1 file?", page.Find(".dialog h3").TextContent);
+				Click(page, "Delete permanently", ".dialog");
+				break;
+			case "move":
+				Click(page, "Move to folder…", "#selection-menu");
+				page.Find(".dialog input").Input(target);
+				Click(page, "Move", ".dialog");
+				break;
+			case "link":
+				Click(page, "Replace with links…", "#selection-menu");
+				page.FindAll(".dialog input[type=radio]")[1].Change(true); // symlinks need extra rights on Windows
+				Click(page, "Replace", ".dialog");
+				break;
 		}
-		finally { UseDatabaseFolder(null); }
+		page.WaitForAssertion(() => Assert.StartsWith("1 file ", Text(page, ".toast")), TimeSpan.FromSeconds(20));
+		Assert.Empty(page.FindAll(".toast.failed"));
+
+		// The file on the page was handled...
+		if (operation == "link") Assert.Equal("holiday-large.mp4", File.ReadAllText(shownFile));
+		else Assert.False(File.Exists(shownFile));
+		// ...the one the filter hides was not, and is still selected.
+		Assert.Equal("work-small.mp4", File.ReadAllText(hiddenFile));
+		// Waits: the operation ends on another thread, whose last render can still be running,
+		// and then the filter is only applied after it.
+		Filter(page, "");
+		page.WaitForAssertion(() => Assert.Equal(["work-small.mp4"], Select(page)), TimeSpan.FromSeconds(20));
 	}
 
-	// === Hidden cards (the eye button) are out of reach as well ===
+	// === Hidden files are out of reach as well ===
 
-	static AngleSharp.Dom.IElement Card(IRenderedComponent<VDF.Web.Components.Pages.Results> page, string name) =>
-		page.FindAll(".dup-card").Single(c => c.QuerySelector(".card-filename")!.TextContent.Trim() == name);
-
-	static void HideCard(IRenderedComponent<VDF.Web.Components.Pages.Results> page, string name) =>
-		Card(page, name).QuerySelector(".card-hide")!.Click();
+	static void HideFile(IRenderedComponent<VDF.Web.Components.Pages.Results> page, string name) =>
+		Row(page, name).QuerySelectorAll(".row-menu button").Single(b => b.TextContent == "Hide file").Click();
 
 	void SeedThree() {
 		Guid group = Guid.NewGuid();
@@ -367,85 +345,81 @@ public sealed class ResultsPageTests : BunitContext {
 	[InlineData("menu", 1)]
 	[InlineData("invert", 2)]
 	[InlineData("group checkbox", 2)]
-	[InlineData("card menu", 2)]
-	[InlineData("Keep Best", 1)]
+	[InlineData("Keep best", 1)]
 	[InlineData("x key", 1)]
-	public void HiddenCard_IsNeverSelectedWithItsGroup(string how, int expected) {
+	public async Task HiddenFile_IsNeverSelectedWithItsGroup(string how, int expected) {
 		SeedThree();
 		var page = RenderPage();
-		HideCard(page, "c-small.mp4");
+		HideFile(page, "c-small.mp4");
+		Assert.Contains("1 file hidden.", page.Find(".hidden-files").TextContent);
 
 		switch (how) {
 			case "menu": Select(page, "Lowest quality"); break;
 			case "invert": Select(page, "Invert selection"); break;
-			case "group checkbox": page.Find(".group-select-all input").Change(true); break;
-			case "card menu":
-				Card(page, "a-best.mp4").ContextMenu();
-				page.FindAll(".ctx-menu button").Single(b => b.TextContent.Trim() == "Select group").Click();
-				break;
-			case "Keep Best": ClickButton(page, "Keep Best"); break;
+			case "group checkbox": page.Find(".group-head input").Change(true); break;
+			case "Keep best": Click(page, "Keep best"); break;
 			case "x key":
-				page.Find(".results-toolbar").KeyDown("j");
-				page.Find(".results-toolbar").KeyDown("x");
+				await Key(page, "j");
+				await Key(page, "x");
 				break;
 		}
 
-		Assert.Contains(expected + " selected", page.Find(".result-count").TextContent);
-		page.Find(".hidden-indicator").Click();
+		Assert.StartsWith(expected == 1 ? "1 file selected" : "2 files selected", Text(page, ".action-bar"));
+		page.Find(".hidden-files button").Click();
 		Assert.Equal(new[] { "a-best.mp4", "b-middle.mp4" }.TakeLast(expected), Select(page));
 	}
 
 	[Fact]
-	public void HidingASelectedCard_DeselectsIt() {
+	public void HidingASelectedFile_DeselectsIt() {
 		SeedThree();
 		var page = RenderPage();
 		Select(page, "Lowest quality");
 
-		HideCard(page, "c-small.mp4");
-		Assert.Contains("1 selected", page.Find(".result-count").TextContent);
-		ClickButton(page, "Remove from list");
+		HideFile(page, "c-small.mp4");
+		Assert.StartsWith("1 file selected", Text(page, ".action-bar"));
+		Click(page, "Remove from list", "#selection-menu");
 
 		Assert.Equal(["a-best.mp4", "c-small.mp4"], scan.Duplicates.Select(d => Path.GetFileName(d.Path)).Order());
 	}
 
 	[Fact]
-	public void AllCardsHidden_TheGroupCheckboxIsNotTicked() {
+	public void AllFilesHidden_TheGroupCheckboxIsNotTicked() {
 		SeedThree();
 		var page = RenderPage();
-		foreach (string name in new[] { "a-best.mp4", "b-middle.mp4", "c-small.mp4" }) HideCard(page, name);
+		foreach (string name in new[] { "a-best.mp4", "b-middle.mp4", "c-small.mp4" }) HideFile(page, name);
 
-		Assert.False(page.Find(".group-select-all input").HasAttribute("checked"));
-		Assert.Contains("+3 hidden", page.Find(".hidden-indicator").TextContent);
+		Assert.False(page.Find(".group-head input").HasAttribute("checked"));
+		Assert.Contains("3 files hidden", page.Find(".hidden-files").TextContent);
 	}
 
 	[Fact]
-	public async Task SelectingAHiddenCardInTheMetadataWindow_BringsItBack() {
+	public async Task SelectingAHiddenFileInTheMetadataWindow_BringsItBack() {
 		// A tag that differs, or the window shows no table.
 		MetadataLookup.Reader = path => FakeTags(path.Replace("c-small", "right"));
 		try {
 			SeedThree();
 			var page = RenderPage();
-			HideCard(page, "c-small.mp4");
+			HideFile(page, "c-small.mp4");
 
-			await page.Find(".metadata-btn").ClickAsync(new());
+			await OpenMetadata(page);
 			page.FindAll(".metadata-table thead input").Single(i => i.GetAttribute("aria-label") == "Select c-small.mp4").Change(true);
 
-			Assert.Contains("selected", Card(page, "c-small.mp4").ClassName);
-			Assert.Empty(page.FindAll(".hidden-indicator"));
+			Assert.Contains("on", Row(page, "c-small.mp4").ClassList);
+			Assert.Empty(page.FindAll(".hidden-files"));
 		}
 		finally { MetadataLookup.Reader = VDF.Core.Utils.FileMetadata.Read; }
 	}
 
 	[Fact]
-	public void NumberKeys_FollowTheOrderOfTheCards() {
+	public async Task NumberKeys_FollowTheOrderOfTheRows() {
 		SeedThree();
 		scan.Duplicates.Single(d => d.Path.EndsWith("a-best.mp4")).SizeLong = 1;
 		var page = RenderPage();
-		page.Find(".group-sort").Change("size"); // b, c, a
-		HideCard(page, "b-middle.mp4");
-		page.Find(".results-toolbar").KeyDown("j");
+		Click(page, "Size", ".group-head"); // b, c, a
+		HideFile(page, "b-middle.mp4");
+		await Key(page, "j");
 
-		page.Find(".results-toolbar").KeyDown("1");
+		await Key(page, "1");
 
 		Assert.Equal(["c-small.mp4"], Select(page));
 	}
@@ -459,14 +433,18 @@ public sealed class ResultsPageTests : BunitContext {
 		return new[] { C("creation_time", "2023-08-15T12:34:56Z"), C("com.apple.quicktime.creationdate", date) };
 	};
 
-	async Task<IRenderedComponent<VDF.Web.Components.Pages.Results>> OpenMetadataOfFirstGroup() {
-		var page = RenderPage();
+	static async Task OpenMetadata(IRenderedComponent<VDF.Web.Components.Pages.Results> page) {
 		// Await the click handler itself, not the first sight of the table: OpenMetadata renders
 		// the table, then Blazor renders once more when the handler's task completes. A test that
 		// finds an input between those two renders and then changes it hits an event handler id
 		// the second render dropped (UnknownEventHandlerIdException, only under CPU load).
-		await page.Find(".metadata-btn").ClickAsync(new());
+		await page.FindAll(".group-head button").First(b => b.TextContent == "Compare metadata").ClickAsync(new());
 		Assert.NotEmpty(page.FindAll(".metadata-table"));
+	}
+
+	async Task<IRenderedComponent<VDF.Web.Components.Pages.Results>> OpenMetadataOfFirstGroup() {
+		var page = RenderPage();
+		await OpenMetadata(page);
 		return page;
 	}
 
@@ -511,30 +489,10 @@ public sealed class ResultsPageTests : BunitContext {
 			var gone = page.FindAll(".metadata-table thead th").Single(th => th.TextContent.Contains("gone.mov"));
 			Assert.Contains("file not available", gone.TextContent);
 			page.FindAll(".metadata-table thead input").Single(i => i.GetAttribute("aria-label") == "Select wrong1.mov").Change(true);
-			Assert.Contains("1 selected", page.Markup);
-			Assert.Contains("selected", page.FindAll(".dup-card").Single(c => c.TextContent.Contains("wrong1.mov")).ClassName);
+			Assert.Equal(["wrong1.mov"], Names(page, ".file-row.on"));
 
 			page.Find("#metadata-modal").KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" });
 			Assert.Empty(page.FindAll("#metadata-modal"));
-		}
-		finally { MetadataLookup.Reader = VDF.Core.Utils.FileMetadata.Read; }
-	}
-
-	[Fact]
-	public void Metadata_OpensFromTheCardMenu() {
-		MetadataLookup.Reader = FakeTags;
-		try {
-			Guid group = Guid.NewGuid();
-			Seed("wrong1.mov", group);
-			Seed("right.mov", group);
-			Seed("wrong2.mov", group);
-			var page = RenderPage();
-
-			page.FindAll(".dup-card").Single(c => c.TextContent.Contains("right.mov")).ContextMenu();
-			page.FindAll(".ctx-menu button").Single(b => b.TextContent == "Compare metadata").Click();
-
-			page.WaitForAssertion(() => Assert.Single(page.FindAll("td.metadata-odd")));
-			Assert.Empty(page.FindAll(".ctx-menu"));
 		}
 		finally { MetadataLookup.Reader = VDF.Core.Utils.FileMetadata.Read; }
 	}
@@ -546,7 +504,7 @@ public sealed class ResultsPageTests : BunitContext {
 		page.FindAll(".compare-pane-img img").Select(i => i.GetAttribute("src")!).ToArray();
 
 	[Fact]
-	public void Cards_AskForTheMiddleSampledFrame() {
+	public void Previews_AskForTheMiddleSampledFrame() {
 		// Used to be left to the server, which always answered with 10 percent of the file:
 		// a frame the scan never looked at.
 		scan.Settings.ThumbnailCount = 3;
@@ -556,7 +514,7 @@ public sealed class ResultsPageTests : BunitContext {
 
 		var page = RenderPage();
 
-		Assert.All(page.FindAll(".card-thumb img"), img => {
+		Assert.All(page.FindAll(".file-pic img"), img => {
 			string url = img.GetAttribute("data-src")!;
 			Assert.EndsWith("&w=480&q=85&t=30.00", url);
 			// Written into the markup as "&amp;w=", the URL reached the browser undecoded:
@@ -573,7 +531,7 @@ public sealed class ResultsPageTests : BunitContext {
 		Seed("b.mp4", group);
 		var page = RenderPage();
 
-		page.Find(".compare-btn").Click();
+		Click(page, "Compare");
 
 		// Opens on the middle one of the three sampled frames (25/50/75 percent).
 		Assert.Equal("Frame 2 / 3", page.Find(".compare-frame-count").TextContent);
@@ -601,7 +559,7 @@ public sealed class ResultsPageTests : BunitContext {
 		Seed("a.mp4", group);
 		Seed("b.mp4", group);
 		var page = RenderPage();
-		page.Find(".compare-btn").Click();
+		Click(page, "Compare");
 
 		page.Find("#compare-modal").KeyDown("ArrowRight");
 		Assert.Equal("Frame 3 / 3", page.Find(".compare-frame-count").TextContent);
@@ -624,7 +582,7 @@ public sealed class ResultsPageTests : BunitContext {
 		Seed("a.mp4", group);
 		Seed("b.mp4", group);
 		var page = RenderPage();
-		page.Find(".compare-btn").Click();
+		Click(page, "Compare");
 		page.FindAll(".compare-mode-tabs button").Single(b => b.TextContent == "Swipe").Click();
 
 		page.Find(".compare-frame-next").Click();
@@ -642,7 +600,7 @@ public sealed class ResultsPageTests : BunitContext {
 		Seed("b.mp4", group);
 		var page = RenderPage();
 
-		page.Find(".compare-btn").Click();
+		Click(page, "Compare");
 
 		Assert.Empty(page.FindAll(".compare-frames"));
 		Assert.All(PaneFrames(page), src => Assert.EndsWith("&t=30.00", src));
@@ -659,7 +617,7 @@ public sealed class ResultsPageTests : BunitContext {
 		Seed("clip.mp4", group, DuplicateFlags.PartialClip);
 		var page = RenderPage();
 
-		page.Find(".compare-btn").Click();
+		Click(page, "Compare");
 
 		// Sorted by similarity: the source (100 percent) is A, the clip is B.
 		Assert.Equal("Frame 2 / 3", page.Find(".compare-frame-count").TextContent);
@@ -675,24 +633,10 @@ public sealed class ResultsPageTests : BunitContext {
 		Assert.EndsWith("&t=45.00", frames[1]);
 	}
 
-	[Fact]
-	public void UnflaggedItems_ShowNoBadges() {
-		Guid group = Guid.NewGuid();
-		Seed("plain1.mp4", group);
-		Seed("plain2.mp4", group);
-
-		var page = RenderPage();
-
-		Assert.Empty(page.FindAll(".badge-ai-matched"));
-		Assert.Empty(page.FindAll(".badge-partial-clip"));
-	}
-
 	// === CSV export ===
 
 	[Fact]
 	public void ExportCsv_MarksWhatIsSelectedInThisPage() {
-		// The export used to be a stateless endpoint with no way to know the selection,
-		// which lives in the page (one per tab), so the CSV had no Checked column at all.
 		Guid group = Guid.NewGuid();
 		Seed("keep.mp4", group);
 		Seed("drop.mp4", group);
@@ -705,9 +649,8 @@ public sealed class ResultsPageTests : BunitContext {
 		}).SetVoidResult();
 
 		var page = RenderPage();
-		page.FindAll(".dup-card").Single(c => c.TextContent.Contains("drop.mp4"))
-			.QuerySelector(".card-check input")!.Change(true);
-		page.FindAll("button").Single(b => b.TextContent == "Export CSV").Click();
+		Row(page, "drop.mp4").Click();
+		Click(page, "Export CSV", "#more-menu");
 
 		Assert.NotNull(csv);
 		string[] lines = csv!.TrimEnd().Split(Environment.NewLine);
@@ -719,7 +662,7 @@ public sealed class ResultsPageTests : BunitContext {
 	// === Script calls the browser may no longer answer ===
 
 	[Fact]
-	public void KeyboardNavigation_SurvivesABrowserThatIsGone() {
+	public async Task KeyboardNavigation_SurvivesABrowserThatIsGone() {
 		// Blazor Server: the tab can close or reconnect while a key press is on its way. The
 		// scroll call then throws, and escaping the handler would end the whole circuit.
 		Seed("a1.mp4", Guid.NewGuid());
@@ -728,13 +671,11 @@ public sealed class ResultsPageTests : BunitContext {
 			.SetException(new Microsoft.JSInterop.JSDisconnectedException("circuit gone"));
 		var page = RenderPage();
 
-		page.Find(".results-toolbar").KeyDown("j");
-		page.Find(".results-toolbar").KeyDown("j");
-		page.Find(".results-toolbar").KeyDown("k");
+		foreach (string key in new[] { "j", "j", "k" }) await Key(page, key);
 
 		// Down, down, up: back on the first group, and only there.
-		Assert.Single(page.FindAll(".dup-group.focused"));
-		Assert.Contains("focused", page.FindAll(".dup-group")[0].ClassName);
+		Assert.Single(page.FindAll(".group.focused"));
+		Assert.Contains("focused", page.FindAll(".group")[0].ClassList);
 	}
 
 	[Fact]
@@ -745,7 +686,7 @@ public sealed class ResultsPageTests : BunitContext {
 		JSInterop.SetupVoid("vdf.setCompareMode", _ => true)
 			.SetException(new Microsoft.JSInterop.JSException("vdf is not defined"));
 		var page = RenderPage();
-		page.Find(".compare-btn").Click();
+		Click(page, "Compare");
 
 		page.FindAll(".compare-mode-tabs button").Single(b => b.TextContent == "Swipe").Click();
 

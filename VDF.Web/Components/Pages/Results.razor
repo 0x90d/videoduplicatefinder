@@ -4,340 +4,207 @@
 @inject WebSettingsService WebSettings
 @inject IJSRuntime JS
 @implements IDisposable
+@using static GroupView
 
-<PageTitle>Results — Video Duplicate Finder</PageTitle>
-
-<h1>Duplicate Groups</h1>
+<PageTitle>Results - Video Duplicate Finder</PageTitle>
 
 @{
-    var allDuplicates = Scan.Duplicates;
-    var filteredGroups = GetFilteredGroups();
-    long totalSize = 0, potentialSavings = 0;
-    int totalFiles = 0;
-    foreach (var g in filteredGroups) {
-        long groupTotal = 0, largest = 0;
-        foreach (var i in g) {
-            totalFiles++;
-            long s = Math.Max(0, i.SizeLong);
-            groupTotal += s;
-            if (s > largest) largest = s;
-        }
-        totalSize += groupTotal;
-        potentialSavings += groupTotal - largest;
-    }
-    // The buttons act on this, never on what the path filter hides.
-    var shownSelection = ShownSelection(filteredGroups);
-    long selectedSize = shownSelection.Sum(i => Math.Max(0, i.SizeLong));
-    int hiddenSelected = _selected.Count(allDuplicates.Contains) - shownSelection.Count;
-    int renderIndex = 0;
+    var results = Scan.Results;
+    var view = CurrentView();
+    var shown = view.Groups;
+    var selection = ShownSelection();
+    int selectedGroups = SelectedGroups().Count;
+    int hiddenSelected = results.Selected.Count - selection.Count;
+    int loaded = Math.Min(_loaded, shown.Count);
 }
 
-@if (!allDuplicates.Any()) {
-    <p>No duplicates found. <a href="/">Run a scan</a> first.</p>
-}
-else {
-    <div class="results-toolbar" @onkeydown="OnKeyDown" tabindex="0">
-        <input class="search-box" @bind="_search" @bind:event="oninput"
-               placeholder="Filter by path (* and ? wildcards)..." />
-        @if (!string.IsNullOrEmpty(_search)) {
-            <button @onclick="() => _search = string.Empty">&#x2715;</button>
+<div class="results">
+    <div class="results-page" inert="@(_dialog != Dialog.None)">
+        @if (Scan.IsBusy) {
+            <div class="empty">A scan is running. Its results show up here when it is done.<br /><a href="/">Show the progress</a></div>
         }
-        <span class="result-count">
-            @filteredGroups.Count group(s), @totalFiles file(s), @FormatSize(totalSize) — potential savings @FormatSize(potentialSavings)
-            @if (shownSelection.Count > 0 || hiddenSelected > 0) { <text> — @shownSelection.Count selected (@FormatSize(selectedSize))</text> }
-            @if (hiddenSelected > 0) { <span class="hidden-selection" title="Selected files in groups the path filter hides. Deleting, moving, linking and removing leave them alone.">+ @hiddenSelected hidden by the filter</span> }
-        </span>
+        else if (results.Groups.Count == 0) {
+            <div class="empty">
+                @if (Scan.IsRestoring) { <text>Loading the results of the last scan...</text> }
+                else { <text>No duplicates found. <a href="/">Run a scan</a> first.</text> }
+            </div>
+        }
+        else {
+            <div class="tools">
+                @* No value="@_filter": the answer to one key would overwrite the keys typed since then. *@
+                <input id="filter" type="search" placeholder="Filter by path (* and ? work)" aria-label="Filter by path"
+                       @key="_filterField" @oninput="SetFilter" />
+                <select id="sort" aria-label="Sort groups" @onchange="SetSort">
+                    @foreach (var (key, name) in ResultOrder.GroupSorts) {
+                        <option value="@key" selected="@(key == _sort)">Sort: @name</option>
+                    }
+                </select>
+                <details class="menu" id="select-menu">
+                    <summary class="quiet">Select ▾</summary>
+                    <div class="menu-pop">
+                        <small>In all @ResultText.Count(shown.Count, "group") the filter shows</small>
+                        <button @onclick="() => AutoSelect(AutoSelectMode.LowestQuality)">Lowest quality</button>
+                        <button @onclick="() => AutoSelect(AutoSelectMode.SmallestFile)">Smallest files (keep largest)</button>
+                        <button @onclick="() => AutoSelect(AutoSelectMode.LargestFile)" title="Groups with a partial clip are left alone: their smallest file is only an excerpt">Largest files (keep smallest)</button>
+                        <button @onclick="() => AutoSelect(AutoSelectMode.Oldest)">Oldest (keep newest)</button>
+                        <button @onclick="() => AutoSelect(AutoSelectMode.Newest)">Newest (keep oldest)</button>
+                        <button @onclick="() => AutoSelect(AutoSelectMode.HundredPercentEqual)">100% equal groups</button>
+                        <button @onclick="() => AutoSelect(AutoSelectMode.IdenticalExceptSize)" title="Only files with the same duration, resolution, formats, bitrate and frame rate">100% identical except size (keep smallest)</button>
+                        <hr />
+                        <button @onclick="InvertSelection">Invert selection</button>
+                        <button @onclick="ClearSelection">Deselect all</button>
+                    </div>
+                </details>
+                <details class="menu" id="more-menu">
+                    <summary class="quiet">More ▾</summary>
+                    <div class="menu-pop">
+                        <button @onclick="CollapseAll">Collapse all</button>
+                        <button @onclick="ExpandAll">Expand all</button>
+                        <button @onclick="() => _compact = !_compact">@(_compact ? "✓ " : "")Compact rows</button>
+                        <hr />
+                        <button @onclick="OpenMarks">Not a match list (@ResultText.Number(Scan.NotAMatch.Count))</button>
+                        <button @onclick="ExportCsv">Export CSV</button>
+                    </div>
+                </details>
+                <span class="count">@ResultText.Count(shown.Count, "group") · @ResultText.Count(view.FileCount, "file") · up to @ResultText.Size(view.Savings) to free</span>
+            </div>
 
-        @* Auto-select dropdown *@
-        <div class="dropdown-wrap">
-            <button @onclick="() => _autoSelectOpen = !_autoSelectOpen">Select &#x25BE;</button>
-            @if (_autoSelectOpen) {
-                <div class="dropdown-overlay" @onclick="() => _autoSelectOpen = false"></div>
-                <div class="dropdown-menu">
-                    <button @onclick="() => AutoSelect(AutoSelectMode.LowestQuality)">Lowest quality</button>
-                    <button @onclick="() => AutoSelect(AutoSelectMode.SmallestFile)">Smallest files (keep largest)</button>
-                    <button @onclick="() => AutoSelect(AutoSelectMode.LargestFile)" title="Groups with a partial clip are left alone: their smallest file is only an excerpt">Largest files (keep smallest)</button>
-                    <button @onclick="() => AutoSelect(AutoSelectMode.Oldest)">Oldest (keep newest)</button>
-                    <button @onclick="() => AutoSelect(AutoSelectMode.Newest)">Newest (keep oldest)</button>
-                    <button @onclick="() => AutoSelect(AutoSelectMode.HundredPercentEqual)">100% equal groups</button>
-                    <button @onclick="() => AutoSelect(AutoSelectMode.IdenticalExceptSize)" title="Only files with the same duration, resolution, formats, bitrate and frame rate">100% identical except size (keep smallest)</button>
-                    <hr />
-                    <button @onclick="InvertSelection">Invert selection</button>
-                    <button @onclick="ClearSelection">Deselect all</button>
+            <div class="results-scroll @(_compact ? "compact" : "")" tabindex="-1">
+                @if (Scan.Restored is { } restored) {
+                    <div class="banner">
+                        <span><b>Restored</b> from the scan on @ResultText.Moment(restored.Finished).
+                            @if (restored.Missing > 0) { <text>@ResultText.Count(restored.Missing, "file") no longer @(restored.Missing == 1 ? "exists and was" : "exist and were") taken off the list.</text> }
+                            @if (restored.Unreachable > 0) { <text>@ResultText.Count(restored.Unreachable, "file") cannot be reached right now, because the folder is not there.</text> }
+                        </span>
+                        <button class="mini" @onclick="Scan.DismissRestored">OK</button>
+                    </div>
+                }
+                @foreach (var group in shown.Take(loaded)) {
+                    <GroupView @key="group.Id" Group="group" Selected="results.Selected" Hidden="results.Hidden"
+                               Sort="@_groupSorts.GetValueOrDefault(group.Id)" Collapsed="_collapsed.Contains(group.Id)" Focused="group.Id == _focused"
+                               LocalFiles="_localFiles" ThumbnailUrl="@(WebSettings.AutoLoadThumbnails ? CardThumbUrl : null)" OnCommand="OnGroupCommand" />
+                }
+                @if (shown.Count == 0) {
+                    <div class="empty">@(_onlySelected ? "Nothing is selected." : "No group matches the filter.") <button class="link" @onclick="ShowAll">Show all groups</button></div>
+                }
+                else if (loaded < shown.Count) {
+                    <div class="load-more">@ResultText.Number(loaded) of @ResultText.Count(shown.Count, "group") loaded. More follow as you scroll.<br /><button class="quiet" id="load-more" @onclick="LoadMore">Load @PageSize more</button></div>
+                }
+                else {
+                    <div class="load-more">That is all: @ResultText.Count(shown.Count, "group").</div>
+                }
+            </div>
+
+            @if (Scan.FileOpRunning) {
+                <div class="action-bar" role="status">
+                    <strong>@Scan.FileOpVerb</strong>
+                    <span class="sub">@ResultText.Number(Scan.FileOpCurrent) of @ResultText.Count(Scan.FileOpMax, "file")</span>
+                    <div class="progress-bar-track"><div class="progress-bar-fill" style="width:@(100L * Scan.FileOpCurrent / Math.Max(1, Scan.FileOpMax))%"></div></div>
                 </div>
             }
-        </div>
-
-        @* Collapse all / Expand all *@
-        <button @onclick="CollapseAll" title="Collapse all groups">Collapse all</button>
-        <button @onclick="ExpandAll" title="Expand all groups">Expand all</button>
-        <button @onclick="ExportCsv" title="Download the results list as CSV">Export CSV</button>
-
-        @if (shownSelection.Count > 0) {
-            <div class="action-group">
-                <button @onclick="RemoveSelected">Remove from list</button>
-                <button @onclick="() => _confirmDelete = true" class="danger-outline" disabled="@Scan.FileOpRunning">Delete (trash)</button>
-                <button @onclick="() => _confirmDeletePermanent = true" class="danger" disabled="@Scan.FileOpRunning">Delete permanently</button>
-                <button @onclick="() => _showMovePanel = !_showMovePanel" disabled="@Scan.FileOpRunning">Move to folder…</button>
-                <button @onclick="() => _showLinkPanel = !_showLinkPanel" disabled="@Scan.FileOpRunning">Replace with links…</button>
-                <button @onclick="ClearSelection">Deselect all</button>
-            </div>
+            else if (results.Selected.Count > 0) {
+                <div class="action-bar">
+                    <strong>@ResultText.Count(selection.Count, "file") selected · @ResultText.Size(TotalSize(selection))</strong>
+                    <span class="sub">in @ResultText.Count(selectedGroups, "group")@(hiddenSelected > 0 ? $", {ResultText.Number(hiddenSelected)} more hidden by the filter" : "")</span>
+                    <button class="quiet push" @onclick="ToggleOnlySelected">@(_onlySelected ? "Show all groups" : "Show selected only")</button>
+                    @if (selection.Count > 0) {
+                        <details class="menu" id="selection-menu">
+                            <summary class="quiet">More ▾</summary>
+                            <div class="menu-pop end up">
+                                <button @onclick="() => Ask(Dialog.Move)">Move to folder…</button>
+                                <button @onclick="() => Ask(Dialog.Link)">Replace with links…</button>
+                                <button @onclick="RemoveSelected">Remove from list</button>
+                                <hr />
+                                <button @onclick="() => Mark(SelectedGroups())">Mark @ResultText.Count(selectedGroups, "group") as not a match</button>
+                            </div>
+                        </details>
+                        <button class="quiet wide-only" @onclick="ClearSelection">Deselect all</button>
+                        <details class="menu" id="delete-menu">
+                            <summary class="danger">Delete ▾</summary>
+                            <div class="menu-pop end up">
+                                <button @onclick="() => AskDelete(false)">Move to trash</button>
+                                <button class="danger-text" @onclick="() => AskDelete(true)">Delete permanently</button>
+                            </div>
+                        </details>
+                    }
+                </div>
+            }
         }
     </div>
 
-    @* Batch file operation progress *@
-    @if (Scan.FileOpRunning) {
-        <div class="action-panel">
-            <span class="spinner"></span>
-            <span>@Scan.FileOpVerb… @Scan.FileOpCurrent / @Scan.FileOpMax</span>
-            <div class="progress-bar-track inline-bar">
-                <div class="progress-bar-fill" style="width:@(Scan.FileOpMax > 0 ? 100 * Scan.FileOpCurrent / Scan.FileOpMax : 0)%"></div>
+    @if (_dialog != Dialog.None) {
+        <div class="veil" @onkeydown="OnDialogKeyDown">
+            <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" tabindex="-1" @ref="_dialogElement">
+                @if (_dialog == Dialog.Delete) {
+                    int groups = _asked.Select(f => f.GroupId).Distinct().Count();
+                    int whole = GroupsWithoutACopy(_asked);
+                    int unseen = Unseen(_asked);
+                    <h3 id="dialog-title">@(_permanent ? "Permanently delete" : "Move to trash:") @ResultText.Count(_asked.Count, "file")?</h3>
+                    <p>@ResultText.Size(TotalSize(_asked)) in @ResultText.Count(groups, "group"). @(_permanent ? "This cannot be undone." : "Files on a drive without a trash, such as a network share, stay where they are.")</p>
+                    @if (whole > 0) { <p class="danger-text"><b>In @ResultText.Count(whole, "group") every file is selected.</b> No copy would be left.</p> }
+                    @if (unseen > 0) { <p><b>@ResultText.Count(unseen, "file")</b> @(unseen == 1 ? "is" : "are") further down and @(unseen == 1 ? "has" : "have") not been on the screen yet.</p> }
+                    <div class="buttons">
+                        @if (!_onlySelected) { <button class="quiet" @onclick="ToggleOnlySelected">Show selected first</button> }
+                        <button class="quiet" @onclick="CloseDialog">Cancel</button>
+                        <button class="danger" @onclick="DeleteAsked">@(_permanent ? "Delete permanently" : "Move to trash")</button>
+                    </div>
+                }
+                else if (_dialog == Dialog.Move) {
+                    <h3 id="dialog-title">Move @ResultText.Count(_asked.Count, "file")</h3>
+                    <p>@ResultText.Size(TotalSize(_asked)). The files leave this list. A name that exists already gets a number.</p>
+                    <label>Destination folder
+                        <input type="text" @bind="_moveDestination" @bind:event="oninput" placeholder="/path/to/destination" class="@(Directory.Exists(_moveDestination) ? "input-valid" : "")" />
+                    </label>
+                    <div class="buttons">
+                        <button class="quiet" @onclick="CloseDialog">Cancel</button>
+                        <button class="primary" @onclick="MoveAsked" disabled="@string.IsNullOrWhiteSpace(_moveDestination)">Move</button>
+                    </div>
+                }
+                else if (_dialog == Dialog.Link) {
+                    <h3 id="dialog-title">Replace @ResultText.Count(_asked.Count, "file") with links?</h3>
+                    <p>Each file becomes a link to the best remaining file of its group.</p>
+                    <label class="choice"><input type="radio" name="linktype" checked="@(!_linkHard)" @onchange="() => _linkHard = false" /> Symlink</label>
+                    <label class="choice"><input type="radio" name="linktype" checked="@_linkHard" @onchange="() => _linkHard = true" /> Hardlink (same volume only)</label>
+                    <div class="buttons">
+                        <button class="quiet" @onclick="CloseDialog">Cancel</button>
+                        <button class="primary" @onclick="LinkAsked">Replace</button>
+                    </div>
+                }
+                else {
+                    <h3 id="dialog-title">Not a match</h3>
+                    @if (_marks.Count == 0) {
+                        <p>No group is marked. Scans leave out groups you mark as not a match.</p>
+                    }
+                    else {
+                        <p>Scans leave these groups out. Take a mark back and the group shows up again after the next scan.</p>
+                        <ul>
+                            @foreach (var mark in _marks.Take(_marksShown)) {
+                                var (paths, date) = mark;
+                                <li @key="paths">
+                                    <div title="@string.Join('\n', paths)">@Path.GetFileName(paths.FirstOrDefault())<br />
+                                        <small>and @ResultText.Count(paths.Count - 1, "other file")@MarkedWhen(date)</small></div>
+                                    <button class="mini" @onclick="() => TakeBack(mark)">Take back</button>
+                                </li>
+                            }
+                        </ul>
+                        @if (_marksShown < _marks.Count) { <button class="link" @onclick="() => _marksShown += PageSize">Show @Math.Min(PageSize, _marks.Count - _marksShown) more</button> }
+                    }
+                    <div class="buttons"><button class="quiet" @onclick="CloseDialog">Close</button></div>
+                }
             </div>
         </div>
     }
 
-    @* Move panel *@
-    @if (_showMovePanel) {
-        <div class="action-panel">
-            <label>Destination folder:
-                <input @bind="_moveDestination" placeholder="/path/to/destination" class="@(Directory.Exists(_moveDestination) ? "input-valid" : "")" />
-            </label>
-            <button class="primary" @onclick="MoveSelected" disabled="@(string.IsNullOrWhiteSpace(_moveDestination) || Scan.FileOpRunning)">Move @shownSelection.Count file(s)</button>
-            <button @onclick="() => _showMovePanel = false">Cancel</button>
-        </div>
-    }
-
-    @* Link panel *@
-    @if (_showLinkPanel) {
-        <div class="action-panel">
-            <span>Replace each selected file with a link to the best remaining file of its group:</span>
-            <label><input type="radio" name="linktype" checked="@(!_linkHard)" @onchange="() => _linkHard = false" /> Symlink</label>
-            <label><input type="radio" name="linktype" checked="@_linkHard" @onchange="() => _linkHard = true" /> Hardlink (same volume only)</label>
-            <button class="primary" @onclick="CreateLinksSelected" disabled="@Scan.FileOpRunning">Create links for @shownSelection.Count file(s)</button>
-            <button @onclick="() => _showLinkPanel = false">Cancel</button>
-        </div>
-    }
-
-    @* Delete confirmation *@
-    @if (_confirmDelete || _confirmDeletePermanent) {
-        bool perm = _confirmDeletePermanent;
-        <div class="confirm-panel">
-            <strong>&#x26A0; @(perm ? "Permanently delete" : "Move to trash")  @shownSelection.Count file(s)?</strong>
-            @if (perm) { <span class="warn-text">This cannot be undone.</span> }
-            else { <span>Files on a drive without a trash, such as a network share, stay where they are.</span> }
-            <button class="danger" @onclick="() => ExecuteDelete(perm)">Confirm</button>
-            <button @onclick="() => { _confirmDelete = false; _confirmDeletePermanent = false; }">Cancel</button>
-        </div>
-    }
-
-    @* Operation result feedback *@
-    @if (_operationMsg != null) {
-        <div class="@(_operationFailed ? "error-box" : "info-box")" role="status">
-            @_operationMsg
-            @if (_operationFailed) { <button @onclick="() => _operationMsg = null">Dismiss</button> }
-        </div>
-    }
-
-    @foreach (var group in filteredGroups) {
-        var groupId = group.Key;
-        var sortedItems = SortItems(group.ToList());
-        var cards = VisibleCards(sortedItems);
-        bool allGroupSelected = cards.Count > 0 && cards.All(i => _selected.Contains(i));
-        bool isCollapsed = _collapsedGroups.Contains(groupId);
-        float maxSimilarity = sortedItems.Max(i => i.Similarity);
-        long groupSize = sortedItems.Sum(i => Math.Max(0, i.SizeLong));
-        int groupIndex = renderIndex++;
-        int hiddenCount = sortedItems.Count - cards.Count;
-        var hoveredMetric = _hoveredMetrics.GetValueOrDefault(groupId);
-
-        <div class="dup-group @(groupIndex == _focusedGroup ? "focused" : "")" @key="groupId">
-            <div class="dup-group-header">
-                <label class="group-select-all">
-                    <input type="checkbox" checked="@allGroupSelected"
-                           @onchange="() => ToggleGroup(cards, !allGroupSelected)" />
-                    @sortedItems.Count file(s) &#183; @FormatSize(groupSize)
-                </label>
-                <span class="similarity-badge @SimilarityClass(maxSimilarity)">
-                    @maxSimilarity.ToString("F1")% similar
-                </span>
-                <div class="group-actions">
-                    <select class="group-sort" title="Sort cards"
-                            @onchange="e => SetGroupSort(groupId, e.Value?.ToString())">
-                        <option value="" selected="@(!_groupSorts.ContainsKey(groupId))">Sort by…</option>
-                        <option value="similarity">Similarity</option>
-                        <option value="size">Size</option>
-                        <option value="duration">Duration</option>
-                        <option value="bitrate">Bitrate</option>
-                        <option value="resolution">Resolution</option>
-                        <option value="date">Date</option>
-                        <option value="name">Name</option>
-                    </select>
-                    <button class="compare-btn" @onclick="() => OpenCompare(sortedItems)" title="Compare fullsize">Compare</button>
-                    <button class="metadata-btn" @onclick="() => OpenMetadata(sortedItems)" title="Compare every metadata tag of these files">Metadata</button>
-                    <button @onclick="() => KeepBest(sortedItems)" title="Select all except best quality">Keep Best</button>
-                    <button class="collapse-toggle" @onclick="() => ToggleCollapse(groupId)" title="@(isCollapsed ? "Expand" : "Collapse")">
-                        @(isCollapsed ? "\u25B6" : "\u25BC")
-                    </button>
-                </div>
+    <div role="status">
+        @if (_toast is { } toast) {
+            <div class="toast @(toast.Failed ? "failed" : "")">
+                <span>@toast.Text</span>
+                @if (toast.Undo != null) { <button @onclick="Undo">Undo</button> }
+                @if (toast.Failed) { <button @onclick="() => _toast = null">Dismiss</button> }
             </div>
-
-            @if (!isCollapsed) {
-                <div class="dup-cards">
-                    @foreach (var item in cards) {
-                        bool sel = _selected.Contains(item);
-                        bool isBest = item.IsBestBitRateKbs || item.IsBestFrameSize;
-
-                        <div class="dup-card @(isBest ? "best" : "") @(sel ? "selected" : "")"
-                             @key="item.Path"
-                             @onclick="() => ToggleItem(item)"
-                             @oncontextmenu="e => ShowContextMenu(e, item, sortedItems)"
-                             @oncontextmenu:preventDefault>
-
-                            <div class="card-top-bar" @onclick:stopPropagation>
-                                <label class="card-check">
-                                    <input type="checkbox" checked="@sel"
-                                           @onchange="() => ToggleItem(item)" />
-                                </label>
-                                <div style="display:flex;gap:0.2rem;">
-                                    <button class="card-hide" @onclick="() => HideItem(item)" title="Hide card">&#x1F441;</button>
-                                    <button class="card-remove" @onclick="() => RemoveSingle(item)" title="Remove from list">&#x2715;</button>
-                                </div>
-                            </div>
-
-                            <div class="card-thumb" @onclick:stopPropagation>
-                                @if (WebSettings.AutoLoadThumbnails) {
-                                    <div class="thumb-skeleton"></div>
-                                    <img data-src="@CardThumbUrl(item)"
-                                         alt="thumbnail"
-                                         onerror="this.style.display='none'" />
-                                }
-                                else {
-                                    <div class="thumb-placeholder">No preview</div>
-                                }
-                                <span class="similarity-overlay">@item.Similarity.ToString("F1")%</span>
-                            </div>
-
-                            <div class="card-body">
-                                <div class="card-filename" title="@item.Path">@System.IO.Path.GetFileName(item.Path)</div>
-                                <div class="card-path" title="@item.Path">@System.IO.Path.GetDirectoryName(item.Path)</div>
-
-                                <div class="card-meta">
-                                    @if (!item.IsImage) {
-                                        <div class="meta-row" @onmouseover="() => SetHoveredMetric(groupId, MetricResolution)"
-                                             @onmouseout="() => ClearHoveredMetric(groupId)">
-                                            <span class="meta-label">Res</span>
-                                            <span class="meta-value @MetaClass(item.IsBestFrameSize, hoveredMetric == MetricResolution && !item.IsBestFrameSize)">
-                                                @if (hoveredMetric == MetricResolution && !item.IsBestFrameSize) {
-                                                    @RelativeResolution(item, sortedItems)
-                                                } else {
-                                                    @(item.FrameSize ?? "?")
-                                                }
-                                            </span>
-                                        </div>
-                                        <div class="meta-row" @onmouseover="() => SetHoveredMetric(groupId, MetricDuration)"
-                                             @onmouseout="() => ClearHoveredMetric(groupId)">
-                                            <span class="meta-label">Dur</span>
-                                            <span class="meta-value @MetaClass(item.IsBestDuration, hoveredMetric == MetricDuration && !item.IsBestDuration)">
-                                                @if (hoveredMetric == MetricDuration && !item.IsBestDuration) {
-                                                    @RelativeDuration(item, sortedItems)
-                                                } else {
-                                                    @item.Duration.ToString(@"hh\:mm\:ss")
-                                                }
-                                            </span>
-                                        </div>
-                                        <div class="meta-row" @onmouseover="() => SetHoveredMetric(groupId, MetricBitrate)"
-                                             @onmouseout="() => ClearHoveredMetric(groupId)">
-                                            <span class="meta-label">Bitrate</span>
-                                            <span class="meta-value @MetaClass(item.IsBestBitRateKbs, hoveredMetric == MetricBitrate && !item.IsBestBitRateKbs)">
-                                                @if (hoveredMetric == MetricBitrate && !item.IsBestBitRateKbs) {
-                                                    @RelativePercentage(item.BitRateKbs, sortedItems.Where(i => i.IsBestBitRateKbs).Select(i => i.BitRateKbs).FirstOrDefault())
-                                                } else {
-                                                    @item.BitRateKbs<text> kbps</text>
-                                                }
-                                            </span>
-                                        </div>
-                                        <div class="meta-row" @onmouseover="() => SetHoveredMetric(groupId, MetricFps)"
-                                             @onmouseout="() => ClearHoveredMetric(groupId)">
-                                            <span class="meta-label">FPS</span>
-                                            <span class="meta-value @MetaClass(item.IsBestFps, hoveredMetric == MetricFps && !item.IsBestFps)">
-                                                @if (hoveredMetric == MetricFps && !item.IsBestFps) {
-                                                    @RelativePercentageFloat(item.Fps, sortedItems.Where(i => i.IsBestFps).Select(i => i.Fps).FirstOrDefault())
-                                                } else {
-                                                    @item.Fps.ToString("F2")
-                                                }
-                                            </span>
-                                        </div>
-                                        <div class="meta-row">
-                                            <span class="meta-label">Format</span>
-                                            <span class="meta-value">@(item.Format ?? "?")</span>
-                                        </div>
-                                        @if (item.AudioLanguages.Length > 0) {
-                                            <div class="meta-row">
-                                                <span class="meta-label">Audio</span>
-                                                <span class="meta-value">@item.AudioLanguages</span>
-                                            </div>
-                                        }
-                                        @if (item.SubtitleLanguages.Length > 0) {
-                                            <div class="meta-row">
-                                                <span class="meta-label">Subs</span>
-                                                <span class="meta-value">@item.SubtitleLanguages</span>
-                                            </div>
-                                        }
-                                    }
-                                    else {
-                                        <div class="meta-row">
-                                            <span class="meta-label">Res</span>
-                                            <span class="meta-value @(item.IsBestFrameSize ? "meta-best" : "")">@(item.FrameSize ?? "?")</span>
-                                        </div>
-                                        <div class="meta-row">
-                                            <span class="meta-label">Format</span>
-                                            <span class="meta-value">@(item.Format ?? "?")</span>
-                                        </div>
-                                    }
-                                    <div class="meta-row" @onmouseover="() => SetHoveredMetric(groupId, MetricSize)"
-                                         @onmouseout="() => ClearHoveredMetric(groupId)">
-                                        <span class="meta-label">Size</span>
-                                        <span class="meta-value @MetaClass(item.IsBestSize, hoveredMetric == MetricSize && !item.IsBestSize)">
-                                            @if (hoveredMetric == MetricSize && !item.IsBestSize) {
-                                                @RelativePercentageLong(item.SizeLong, sortedItems.Where(i => i.IsBestSize).Select(i => i.SizeLong).FirstOrDefault())
-                                            } else {
-                                                @FormatSize(item.SizeLong)
-                                            }
-                                        </span>
-                                    </div>
-                                </div>
-
-                                <div class="card-badges">
-                                    @if (isBest) {
-                                        <span class="badge-best">Best quality</span>
-                                    }
-                                    @if (item.Flags.HasFlag(VDF.Core.DuplicateFlags.PartialClip)) {
-                                        <span class="badge-partial-clip">partial clip @item.PartialClipOffsetDisplay</span>
-                                    }
-                                    @if (item.Flags.HasFlag(VDF.Core.DuplicateFlags.AiMatched)) {
-                                        <span class="badge-ai-matched">AI match</span>
-                                    }
-                                    @if (item.Flags.HasFlag(VDF.Core.DuplicateFlags.GrayscaleMatched)) {
-                                        <span class="badge-partial-clip">grayscale</span>
-                                    }
-                                    @if (item.Flags.HasFlag(VDF.Core.DuplicateFlags.PHashMatched)) {
-                                        <span class="badge-partial-clip">pHash</span>
-                                    }
-                                </div>
-                            </div>
-                        </div>
-                    }
-
-                    @if (hiddenCount > 0) {
-                        <div class="hidden-indicator" @onclick="() => ShowAllInGroup(sortedItems)">
-                            +@hiddenCount hidden — click to show all
-                        </div>
-                    }
-                </div>
-            }
-        </div>
-    }
-}
+        }
+    </div>
+</div>
 
 @* Fullsize comparison modal *@
 @if (_compareVisible && _compareItems != null && _compareItems.Count >= 2) {
@@ -389,7 +256,7 @@ else {
                         </div>
                         <div class="compare-pane-info">
                             <div class="compare-pane-label">@System.IO.Path.GetFileName(itemA.Path)</div>
-                            <div class="compare-pane-meta">@if (!itemA.IsImage) {<span class="compare-frame-time">@FormatPosition(frames.A)</span><text> | </text>}@(itemA.FrameSize) | @FormatSize(itemA.SizeLong) | @itemA.BitRateKbs kbps</div>
+                            <div class="compare-pane-meta">@if (!itemA.IsImage) {<span class="compare-frame-time">@FormatPosition(frames.A)</span><text> | </text>}@(itemA.FrameSize) | @ResultText.Size(itemA.SizeLong) | @itemA.BitRateKbs kbps</div>
                         </div>
                     </div>
                     <div class="compare-pane-divider"></div>
@@ -399,7 +266,7 @@ else {
                         </div>
                         <div class="compare-pane-info">
                             <div class="compare-pane-label">@System.IO.Path.GetFileName(itemB.Path)</div>
-                            <div class="compare-pane-meta">@if (!itemB.IsImage) {<span class="compare-frame-time">@FormatPosition(frames.B)</span><text> | </text>}@(itemB.FrameSize) | @FormatSize(itemB.SizeLong) | @itemB.BitRateKbs kbps</div>
+                            <div class="compare-pane-meta">@if (!itemB.IsImage) {<span class="compare-frame-time">@FormatPosition(frames.B)</span><text> | </text>}@(itemB.FrameSize) | @ResultText.Size(itemB.SizeLong) | @itemB.BitRateKbs kbps</div>
                         </div>
                     </div>
                 </div>
@@ -445,8 +312,8 @@ else {
                 <p class="metadata-status">These files carry no metadata tags.</p>
             }
             else {
-                var shown = _metadataRows.Where(r => !_metadataOnlyDiff || r.Differs).ToList();
-                if (shown.Count == 0) {
+                var rows = _metadataRows.Where(r => !_metadataOnlyDiff || r.Differs).ToList();
+                if (rows.Count == 0) {
                     <p class="metadata-status">Every tag is the same in all files. Untick "Only show differences" to see them.</p>
                 }
                 else {
@@ -457,7 +324,7 @@ else {
                                     <th scope="col">Field</th>
                                     @for (int f = 0; f < _metadataItems.Count; f++) {
                                         var file = _metadataItems[f];
-                                        bool fileSel = _selected.Contains(file);
+                                        bool fileSel = Scan.Results.Selected.Contains(file);
                                         bool unavailable = _metadataUnavailable[f];
                                         <th scope="col" title="@file.Path">
                                             <label class="metadata-file">
@@ -474,7 +341,7 @@ else {
                             </thead>
                             <tbody>
                                 @{ VDF.Core.Utils.MetadataSection? section = null; }
-                                @foreach (var row in shown) {
+                                @foreach (var row in rows) {
                                     if (section != row.Section) {
                                         section = row.Section;
                                         <tr class="metadata-section"><th scope="rowgroup" colspan="@(_metadataItems.Count + 1)">@SectionTitle(row.Section)</th></tr>
@@ -498,97 +365,54 @@ else {
     </div>
 }
 
-@* Context menu overlay + popup *@
-@if (_menuVisible && _menuItem != null) {
-    <div class="ctx-overlay" @onclick="HideContextMenu"></div>
-    <div class="ctx-menu" style="left:@(_menuX.ToString("F0"))px;top:@(_menuY.ToString("F0"))px">
-        <button @onclick="() => OpenFile(_menuItem)">Open file</button>
-        <button @onclick="() => OpenFolder(_menuItem)">Open folder</button>
-        <button @onclick="() => CopyPath(_menuItem)">Copy path</button>
-        <hr />
-        <button @onclick="() => { ToggleItem(_menuItem); HideContextMenu(); }">
-            @(_selected.Contains(_menuItem) ? "Deselect" : "Select")
-        </button>
-        @if (_menuGroup != null) {
-            var menuCards = VisibleCards(_menuGroup);
-            bool allSel = menuCards.All(i => _selected.Contains(i));
-            <button @onclick="() => { ToggleGroup(menuCards, !allSel); HideContextMenu(); }">
-                @(allSel ? "Deselect group" : "Select group")
-            </button>
-        }
-        @if (_menuGroup != null) {
-            <button @onclick="() => { _ = OpenMetadata(_menuGroup); HideContextMenu(); }">Compare metadata</button>
-        }
-        <hr />
-        <button @onclick="() => { HideItem(_menuItem); HideContextMenu(); }">Hide card</button>
-        <button @onclick="() => RemoveSingle(_menuItem)">Remove from list</button>
-    </div>
-}
-
 @code {
-    string _search = string.Empty;
-    readonly HashSet<DuplicateItem> _selected = new();
-    bool _confirmDelete;
-    bool _confirmDeletePermanent;
-    bool _showMovePanel;
-    bool _showLinkPanel;
-    bool _linkHard;
-    string _moveDestination = string.Empty;
-    string? _operationMsg;
-    bool _operationFailed;
-    int _operationMsgId;
+    const int PageSize = 50;
 
-    // Context menu
-    bool _menuVisible;
-    double _menuX, _menuY;
-    DuplicateItem? _menuItem;
-    List<DuplicateItem>? _menuGroup;
-
-    // Auto-select dropdown
-    bool _autoSelectOpen;
-
-    // QoL state
-    readonly HashSet<Guid> _collapsedGroups = new();
-    readonly HashSet<string> _hiddenItems = new();
-    readonly Dictionary<Guid, string> _hoveredMetrics = new();
+    // What the page shows. Ticks and hidden files live in Scan.Results: every tab sees the same review.
+    string _filter = string.Empty;
+    /// <summary>Another number makes a new, empty field.</summary>
+    int _filterField;
+    string _sort = "waste";
+    bool _onlySelected;
+    bool _compact;
+    int _loaded = PageSize;
+    Guid? _focused;
+    bool _scrollToFocused, _scrollToTop, _lookAgain;
+    readonly HashSet<Guid> _collapsed = new();
     readonly Dictionary<Guid, string> _groupSorts = new();
-    int _focusedGroup = -1;
-
-    // Comparison modal
-    bool _compareVisible;
-    List<DuplicateItem>? _compareItems;
-    int _compareA;
-    int _compareB = 1;
-    CompareMode _compareMode = CompareMode.SideBySide;
-    bool _compareSelectingB;
-    int _compareFrame;
-    ElementReference _compareOverlay;
-    bool _focusCompare;
-
-    enum CompareMode { SideBySide, Swipe }
-
-    // Metric name constants (avoid escaped quotes in Razor attributes)
-    const string MetricResolution = "resolution";
-    const string MetricDuration = "duration";
-    const string MetricBitrate = "bitrate";
-    const string MetricFps = "fps";
-    const string MetricSize = "size";
-
+    /// <summary>Numbers of the groups whose files have been on the screen.</summary>
+    readonly HashSet<int> _seen = new();
+    bool _localFiles;
+    DotNetObjectReference<Results>? _self;
 
     protected override void OnInitialized() =>
         Scan.StateChanged += OnStateChanged;
 
     protected override async Task OnAfterRenderAsync(bool firstRender) {
         try {
-            if (firstRender && !_compareModeLoaded) {
-                _compareModeLoaded = true;
-                var saved = await JS.InvokeAsync<string>("vdf.getCompareMode");
-                if (Enum.TryParse<CompareMode>(saved, out var parsed)) {
-                    _compareMode = parsed;
-                    StateHasChanged();
-                }
+            if (firstRender) {
+                _self = DotNetObjectReference.Create(this);
+                await JS.InvokeVoidAsync("vdf.initResults", _self);
+                _localFiles = !FFmpegSetupService.IsRunningInDocker() && await JS.InvokeAsync<bool>("vdf.isLocal");
+                if (Enum.TryParse<CompareMode>(await JS.InvokeAsync<string>("vdf.getCompareMode"), out var mode))
+                    _compareMode = mode;
+                StateHasChanged();
             }
-            await JS.InvokeVoidAsync("vdf.initLazyThumbs");
+            if (_scrollToTop) {
+                _scrollToTop = false;
+                await JS.InvokeVoidAsync("vdf.scrollResultsToTop");
+            }
+            bool again = _lookAgain;
+            _lookAgain = false;
+            await JS.InvokeVoidAsync("vdf.resultsRendered", again);
+            if (_scrollToFocused && CurrentView().Groups.FirstOrDefault(g => g.Id == _focused) is { } focused) {
+                _scrollToFocused = false;
+                await JS.InvokeVoidAsync("vdf.scrollToGroup", focused.Number);
+            }
+            if (_dialog != Dialog.None && _focusDialog) {
+                _focusDialog = false;
+                await _dialogElement.FocusAsync();
+            }
             if (_metadataItems != null && _focusMetadata) {
                 // Esc is handled on the overlay, which only hears it with focus.
                 _focusMetadata = false;
@@ -602,7 +426,8 @@ else {
             if (_compareVisible && _compareMode == CompareMode.Swipe)
                 await JS.InvokeVoidAsync("vdf.initSwipe");
         }
-        catch { }
+        // The browser is gone, or a script failed: the page itself still works.
+        catch (Exception e) when (e is JSDisconnectedException or TaskCanceledException or JSException or ObjectDisposedException) { }
     }
 
     void OnStateChanged() {
@@ -610,185 +435,362 @@ else {
         catch { }
     }
 
-    // === Selection ===
-    // A hidden card is never selected: hiding deselects, and selecting (possible in the metadata
-    // window, which lists the whole group) brings the card back. So nothing the user cannot see
-    // is deleted, and no link points to a file that is still marked for deletion.
-    void ToggleItem(DuplicateItem item) {
-        if (_selected.Remove(item)) return;
-        _selected.Add(item);
-        _hiddenItems.Remove(item.Path);
+    // === Which groups are shown ===
+
+    sealed record View(IReadOnlyList<ResultGroup> Groups, int FileCount, long Savings);
+    View? _view;
+    (object, string, string, object?) _viewOf;
+
+    /// <summary>
+    /// The groups the filter shows, in order. Whatever acts on many files at once works on all of
+    /// these, also on those that are not loaded yet, and on nothing else.
+    /// </summary>
+    View CurrentView() {
+        var only = _onlySelected ? Scan.Results.Selected : null;
+        var of = (Scan.Results.Groups, _filter, _sort, only);
+        if (_view == null || !_viewOf.Equals(of)) {
+            var groups = ResultOrder.Groups(of.Groups, _filter, _sort, only);
+            _view = new View(groups, groups.Sum(g => g.Files.Count), groups.Sum(g => g.Savings));
+            _viewOf = of;
+        }
+        return _view;
     }
 
-    void ToggleGroup(IEnumerable<DuplicateItem> items, bool select) {
-        foreach (var item in items) {
-            if (select) _selected.Add(item);
-            else _selected.Remove(item);
+    IEnumerable<DuplicateItem> ShownFiles() =>
+        CurrentView().Groups.SelectMany(g => g.Files).Where(f => !Scan.Results.Hidden.Contains(f));
+
+    List<DuplicateItem> ShownSelection() =>
+        Scan.Results.Selected.Count == 0 ? [] : CurrentView().Groups.SelectMany(g => g.Files).Where(Scan.Results.Selected.Contains).ToList();
+
+    List<ResultGroup> SelectedGroups() =>
+        Scan.Results.Selected.Count == 0 ? [] : CurrentView().Groups.Where(g => g.Files.Any(Scan.Results.Selected.Contains)).ToList();
+
+    static long TotalSize(IEnumerable<DuplicateItem> files) => files.Sum(f => Math.Max(0, f.SizeLong));
+
+    void StartOver() {
+        _loaded = PageSize;
+        _focused = null;
+        _scrollToTop = true;
+    }
+
+    void SetFilter(ChangeEventArgs e) {
+        _filter = e.Value?.ToString() ?? string.Empty;
+        StartOver();
+    }
+
+    void SetSort(ChangeEventArgs e) {
+        _sort = e.Value?.ToString() ?? "waste";
+        StartOver();
+    }
+
+    void ToggleOnlySelected() {
+        _onlySelected = !_onlySelected;
+        CloseDialog();
+        StartOver();
+    }
+
+    void ShowAll() {
+        _filter = string.Empty;
+        _filterField++;
+        _onlySelected = false;
+        StartOver();
+    }
+
+    void LoadMore() => _loaded = Math.Min(_loaded + PageSize, Math.Max(PageSize, CurrentView().Groups.Count));
+
+    /// <summary>Called by the script with the groups that have come into view.</summary>
+    [JSInvokable]
+    public void OnSeen(int[] numbers) {
+        foreach (var group in CurrentView().Groups.Take(_loaded).IntersectBy(numbers, g => g.Number))
+            if (!_collapsed.Contains(group.Id))
+                _seen.Add(group.Number);
+    }
+
+    // === One group ===
+
+    async Task OnGroupCommand(Command c) {
+        switch (c.Verb) {
+            case GroupVerb.Toggle: ToggleItem(c.File!); break;
+            case GroupVerb.SelectAll:
+                Scan.Results.Select(s => {
+                    if (c.Arg != null) s.UnionWith(c.Group.Files);
+                    else s.ExceptWith(c.Group.Files);
+                });
+                break;
+            case GroupVerb.KeepBest: KeepBest(c.Group); break;
+            case GroupVerb.NotAMatch: Mark([c.Group]); break;
+            case GroupVerb.Compare: OpenCompare(c.Group, c.File); break;
+            case GroupVerb.Metadata: await OpenMetadata(InOrder(c.Group)); break;
+            case GroupVerb.SortFiles: _groupSorts[c.Group.Id] = c.Arg ?? string.Empty; break;
+            case GroupVerb.Fold:
+                if (!_collapsed.Remove(c.Group.Id)) _collapsed.Add(c.Group.Id);
+                else _seen.Add(c.Group.Number); // the files appear where the user clicked
+                break;
+            case GroupVerb.OpenFile: OpenOnThisComputer(c.File!.Path); break;
+            case GroupVerb.OpenFolder: OpenOnThisComputer(Path.GetDirectoryName(c.File!.Path)); break;
+            case GroupVerb.CopyPath:
+                await JS.TryInvokeVoidAsync("vdf.copyToClipboard", c.File!.Path);
+                Say("Path copied.");
+                break;
+            case GroupVerb.Hide: Scan.Results.Hide(c.File!); break;
+            case GroupVerb.Unhide: Scan.Results.Unhide(c.Group.Files); break;
+            case GroupVerb.Remove:
+                var removed = Scan.Results.Remove([c.File!]);
+                Say("Removed from the list. The file stays on the disk.", () => Scan.Results.Undo(removed));
+                break;
         }
     }
 
-    void InvertSelection() {
-        _autoSelectOpen = false;
-        foreach (var item in ShownItems())
-            ToggleItem(item);
+    List<DuplicateItem> InOrder(ResultGroup group) => ResultOrder.Files(group.Files, _groupSorts.GetValueOrDefault(group.Id));
+
+    // Ticking a hidden file (possible in the metadata window, which lists the whole group) brings it back.
+    void ToggleItem(DuplicateItem item) {
+        if (Scan.Results.Hidden.Contains(item)) Scan.Results.Unhide([item]);
+        Scan.Results.Select(s => { if (!s.Remove(item)) s.Add(item); });
     }
+
+    void KeepBest(ResultGroup group) {
+        var files = group.Files.Where(f => !Scan.Results.Hidden.Contains(f)).ToList();
+        if (files.Count < 2) return;
+        Scan.Results.Select(s => AutoSelection.SelectAllBut(AutoSelection.PickBest(files), files, s));
+    }
+
+    void OpenOnThisComputer(string? path) {
+        try {
+            if (_localFiles && path != null)
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Exception e) { Say($"Cannot open it: {e.Message}", failed: true); }
+    }
+
+    // === All groups the filter shows ===
+
+    void AutoSelect(AutoSelectMode mode) =>
+        Scan.Results.Select(s => AutoSelection.Apply(ShownFiles().ToList(), mode, AutoSelection.PickBest, s));
+
+    void InvertSelection() => Scan.Results.Select(s => s.SymmetricExceptWith(ShownFiles()));
 
     void ClearSelection() {
-        _autoSelectOpen = false;
-        _selected.ExceptWith(ShownItems());
+        Scan.Results.Select(s => s.ExceptWith(CurrentView().Groups.SelectMany(g => g.Files)));
+        if (_onlySelected) ToggleOnlySelected();
     }
 
-    /// <summary>
-    /// The cards on the page: the groups the path filter shows, without hidden cards. Whatever acts on many files at once works
-    /// on these only, as in the desktop app: nobody can check what is not on the page.
-    /// </summary>
-    List<DuplicateItem> ShownItems() => VisibleCards(GetFilteredGroups().SelectMany(g => g));
+    void CollapseAll() => _collapsed.UnionWith(Scan.Results.Groups.Select(g => g.Id));
 
-    List<DuplicateItem> ShownSelection(IEnumerable<IEnumerable<DuplicateItem>> groups) =>
-        groups.SelectMany(g => g).Where(_selected.Contains).ToList();
-
-    /// <summary>The files a button acts on. They leave the selection; selected files the filter hides stay in it.</summary>
-    List<DuplicateItem> TakeShownSelection() {
-        var items = ShownSelection(GetFilteredGroups());
-        _selected.ExceptWith(items);
-        return items;
+    void ExpandAll() {
+        _collapsed.Clear();
+        _lookAgain = true;
     }
 
-    // === Remove / Delete / Move ===
-    void RemoveSelected() {
-        Scan.RemoveFromResults(TakeShownSelection());
-        ShowMsg("Removed from results list.", false);
+    // Built here rather than by an endpoint: it goes through the connection of this page, behind the login.
+    async Task ExportCsv() {
+        try {
+            using var stream = new MemoryStream(ResultsCsv.Build(Scan.Duplicates, Scan.Results.Selected));
+            using var streamRef = new DotNetStreamReference(stream);
+            await JS.InvokeVoidAsync("vdf.downloadStream", ResultsCsv.FileName, streamRef);
+        }
+        catch (Exception e) when (e is JSDisconnectedException or TaskCanceledException) { }
+        catch (JSException e) { Say($"The export failed: {e.Message}", failed: true); }
     }
 
-    void RemoveSingle(DuplicateItem item) {
-        HideContextMenu();
-        Scan.RemoveFromResults(new List<DuplicateItem> { item });
-        _selected.Remove(item);
+    // === The selected files ===
+
+    enum Dialog { None, Delete, Move, Link, Marks }
+    Dialog _dialog;
+    ElementReference _dialogElement;
+    bool _focusDialog;
+    bool _permanent;
+    bool _linkHard;
+    string _moveDestination = string.Empty;
+    /// <summary>The files the open question is about: another tab may change the selection before it is answered.</summary>
+    List<DuplicateItem> _asked = [];
+
+    void Ask(Dialog dialog) {
+        _asked = ShownSelection();
+        _dialog = dialog;
+        _focusDialog = true;
     }
 
-    async Task ExecuteDelete(bool permanent) {
-        _confirmDelete = false;
-        _confirmDeletePermanent = false;
-        var toDelete = TakeShownSelection();
-        var result = await Scan.DeleteItemsAsync(toDelete, permanent);
-        // Selected again, so that they can be deleted permanently or moved right away.
-        _selected.UnionWith(result.NotTrashed);
-        ShowOpResult($"{result.Done} file(s) {(permanent ? "permanently deleted" : "moved to trash")}", result);
+    void AskDelete(bool permanent) {
+        _permanent = permanent;
+        Ask(Dialog.Delete);
     }
 
-    async Task MoveSelected() {
-        _showMovePanel = false;
-        var toMove = TakeShownSelection();
-        var result = await Scan.MoveItemsAsync(toMove, _moveDestination);
-        ShowOpResult($"{result.Done} file(s) moved to '{_moveDestination}'", result);
+    void CloseDialog() => _dialog = Dialog.None;
+
+    void OnDialogKeyDown(KeyboardEventArgs e) {
+        if (e.Key == "Escape") CloseDialog();
     }
 
-    async Task CreateLinksSelected() {
-        _showLinkPanel = false;
-        var toLink = TakeShownSelection();
-        var result = await Scan.CreateLinksAsync(toLink, _linkHard);
-        ShowOpResult($"{result.Done} file(s) replaced with {(_linkHard ? "hardlinks" : "symlinks")}", result);
+    List<DuplicateItem> TakeAsked() {
+        CloseDialog();
+        _onlySelected = false;
+        var current = Scan.Duplicates.ToHashSet();
+        return _asked.Where(current.Contains).ToList();
     }
 
-    void ShowOpResult(string action, FileOpResult result) {
-        string msg = action;
-        if (result.FreedBytes > 0) msg += $" — {FormatSize(result.FreedBytes)} freed";
-        msg += ".";
-        if (result.Failed > 0) msg += $" {result.Failed} failed: {string.Join("; ", result.Errors.Take(3))}";
+    int GroupsWithoutACopy(List<DuplicateItem> files) {
+        var set = files.ToHashSet();
+        return CurrentView().Groups.Count(g => g.Files.All(set.Contains));
+    }
+
+    int Unseen(List<DuplicateItem> files) {
+        var unseen = CurrentView().Groups.Where(g => !_seen.Contains(g.Number)).Select(g => g.Id).ToHashSet();
+        return files.Count(f => unseen.Contains(f.GroupId));
+    }
+
+    async Task DeleteAsked() {
+        bool permanent = _permanent;
+        var result = await Scan.DeleteItemsAsync(TakeAsked(), permanent);
+        ShowOutcome($"{ResultText.Count(result.Done, "file")} {(permanent ? "permanently deleted" : "moved to trash")}", result);
+    }
+
+    async Task MoveAsked() {
+        var result = await Scan.MoveItemsAsync(TakeAsked(), _moveDestination);
+        ShowOutcome($"{ResultText.Count(result.Done, "file")} moved to '{_moveDestination}'", result);
+    }
+
+    async Task LinkAsked() {
+        bool hard = _linkHard;
+        var result = await Scan.CreateLinksAsync(TakeAsked(), hard);
+        ShowOutcome($"{ResultText.Count(result.Done, "file")} replaced with {(hard ? "hardlinks" : "symlinks")}", result);
+    }
+
+    void ShowOutcome(string action, FileOpResult result) {
+        string text = action + (result.FreedBytes > 0 ? $", {ResultText.Size(result.FreedBytes)}." : ".");
+        if (result.Errors.Count > 0)
+            text += $" {(result.Failed > 0 ? result.Failed + " failed: " : "")}{string.Join("; ", result.Errors.Take(3))}.";
+        // They stay selected, so that they can be deleted permanently or moved right away.
         if (result.NotTrashed.Count > 0)
-            msg += $" {result.NotTrashed.Count} file(s) could not be moved to the trash and were kept, because their drive has none VDF can use. They are still selected: \"Delete permanently\" removes them.";
-        ShowMsg(msg, result.Failed > 0 || result.NotTrashed.Count > 0);
+            text += $" {ResultText.Count(result.NotTrashed.Count, "file")} could not be moved to the trash and {(result.NotTrashed.Count == 1 ? "was" : "were")} kept, because the drive has none VDF can use. \"Delete permanently\" removes what is still selected.";
+        Say(text, failed: result.Errors.Count > 0 || result.NotTrashed.Count > 0);
     }
 
-    void ShowMsg(string msg, bool failed) {
-        _operationMsg = msg;
-        _operationFailed = failed;
-        // What went wrong stays until the next action: five seconds are too short to read it.
-        int message = ++_operationMsgId;
+    void RemoveSelected() {
+        var files = ShownSelection();
+        var removed = Scan.Results.Remove(files);
+        Say($"{ResultText.Count(files.Count, "file")} removed from the list.", () => Scan.Results.Undo(removed));
+    }
+
+    // === "Not a match" ===
+
+    List<(HashSet<string> Paths, DateTime? MarkedUtc)> _marks = [];
+    int _marksShown = PageSize;
+
+    void Mark(List<ResultGroup> groups) {
+        try {
+            Scan.MarkAsNotAMatch(groups);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            Say($"The mark could not be saved: {e.Message}", failed: true);
+            return;
+        }
+        Say($"{ResultText.Count(groups.Count, "group")} marked as not a match.", () => Unmark(groups.Select(NotAMatchList.PathsOf).ToList()));
+    }
+
+    bool Unmark(List<HashSet<string>> marks) {
+        try {
+            return Scan.TakeBackMarks(marks);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            Say($"The mark could not be taken back: {e.Message}", failed: true);
+            return true;
+        }
+    }
+
+    void OpenMarks() {
+        _marks = Scan.NotAMatch.Entries();
+        _marksShown = PageSize;
+        _dialog = Dialog.Marks;
+        _focusDialog = true;
+    }
+
+    void TakeBack((HashSet<string> Paths, DateTime? MarkedUtc) mark) {
+        bool back = Unmark([mark.Paths]);
+        _marks = Scan.NotAMatch.Entries();
+        if (_toast?.Failed != true)
+            Say(back ? "Taken back. The group is on the list again." : "Taken back. The group shows up again after the next scan.");
+    }
+
+    static string MarkedWhen(DateTime? utc) =>
+        utc is not { } at ? string.Empty
+        : DateTime.UtcNow - at < TimeSpan.FromMinutes(5) ? ", marked just now"
+        : ", marked on " + ResultText.LongDay(at);
+
+    // === Messages ===
+
+    sealed record Toast(string Text, Func<bool>? Undo, bool Failed);
+    Toast? _toast;
+
+    void Say(string text, Func<bool>? undo = null, bool failed = false) {
+        var toast = _toast = new Toast(text, undo, failed);
+        // What went wrong stays until it is dismissed: nobody reads that in a few seconds.
         if (failed) return;
-        _ = Task.Delay(5000).ContinueWith(_ => InvokeAsync(() => {
-            if (message != _operationMsgId) return;
-            _operationMsg = null;
+        _ = Task.Delay(undo != null ? 9000 : 3500).ContinueWith(_ => InvokeAsync(() => {
+            if (_toast != toast) return;
+            _toast = null;
             StateHasChanged();
         }));
     }
 
-    // === Context Menu ===
-    void ShowContextMenu(MouseEventArgs e, DuplicateItem item, List<DuplicateItem> group) {
-        _menuItem = item;
-        _menuGroup = group;
-        _menuX = e.ClientX;
-        _menuY = e.ClientY;
-        _menuVisible = true;
-        _autoSelectOpen = false;
+    void Undo() {
+        var undo = _toast?.Undo;
+        _toast = null;
+        if (undo?.Invoke() == false)
+            Say("That is no longer possible: there are new results.", failed: true);
     }
 
-    void HideContextMenu() {
-        _menuVisible = false;
-        _menuItem = null;
-        _menuGroup = null;
-    }
+    // === Keyboard: J and K move between groups, X keeps the best file, 1 to 9 tick a file ===
 
-    void OpenFile(DuplicateItem item) {
-        HideContextMenu();
-        try {
-            System.Diagnostics.Process.Start(
-                new System.Diagnostics.ProcessStartInfo(item.Path) { UseShellExecute = true });
+    /// <summary>Called by the script for keys pressed outside of input fields and dialogs.</summary>
+    [JSInvokable]
+    public void OnKey(string key) {
+        var groups = CurrentView().Groups;
+        if (groups.Count == 0 || Scan.IsBusy) return;
+        int at = -1;
+        for (int i = 0; i < groups.Count && at < 0; i++)
+            if (groups[i].Id == _focused) at = i;
+
+        if (key is "j" or "k") {
+            at = Math.Clamp(at + (key == "j" ? 1 : -1), 0, groups.Count - 1);
+            while (at >= _loaded) LoadMore();
+            _focused = groups[at].Id;
+            _scrollToFocused = true;
         }
-        catch { }
-    }
-
-    void OpenFolder(DuplicateItem item) {
-        HideContextMenu();
-        try {
-            var dir = Path.GetDirectoryName(item.Path);
-            if (dir != null)
-                System.Diagnostics.Process.Start(
-                    new System.Diagnostics.ProcessStartInfo(dir) { UseShellExecute = true });
+        else if (at < 0) return;
+        else if (key == "x") KeepBest(groups[at]);
+        else if (int.TryParse(key, out int n)) {
+            var files = InOrder(groups[at]).Where(f => !Scan.Results.Hidden.Contains(f)).ToList(); // as they are on the page
+            if (n >= 1 && n <= files.Count) ToggleItem(files[n - 1]);
         }
-        catch { }
+        StateHasChanged();
     }
 
-    async Task CopyPath(DuplicateItem item) {
-        HideContextMenu();
-        try { await JS.InvokeVoidAsync("vdf.copyToClipboard", item.Path); }
-        catch { }
-    }
+    // === Compare window ===
 
-    // === QoL: Collapse / Expand ===
-    void ToggleCollapse(Guid groupId) {
-        if (!_collapsedGroups.Remove(groupId))
-            _collapsedGroups.Add(groupId);
-    }
+    enum CompareMode { SideBySide, Swipe }
+    bool _compareVisible;
+    List<DuplicateItem>? _compareItems;
+    int _compareA;
+    int _compareB = 1;
+    CompareMode _compareMode = CompareMode.SideBySide;
+    bool _compareSelectingB;
+    int _compareFrame;
+    ElementReference _compareOverlay;
+    bool _focusCompare;
 
-    void CollapseAll() {
-        foreach (var g in Scan.Duplicates.Select(d => d.GroupId).Distinct())
-            _collapsedGroups.Add(g);
-    }
-
-    void ExpandAll() => _collapsedGroups.Clear();
-
-    // === QoL: Hide Cards ===
-    void HideItem(DuplicateItem item) {
-        _hiddenItems.Add(item.Path);
-        _selected.Remove(item);
-    }
-
-    List<DuplicateItem> VisibleCards(IEnumerable<DuplicateItem> items) =>
-        items.Where(i => !_hiddenItems.Contains(i.Path)).ToList();
-
-    void ShowAllInGroup(List<DuplicateItem> items) {
-        foreach (var item in items)
-            _hiddenItems.Remove(item.Path);
-    }
-
-    // === QoL: Fullsize Compare ===
-    bool _compareModeLoaded;
-    void OpenCompare(List<DuplicateItem> items) {
+    /// <param name="file">Compared with the best file of the group; without it the first two are.</param>
+    void OpenCompare(ResultGroup group, DuplicateItem? file = null) {
+        var items = InOrder(group);
         if (items.Count < 2) return;
         _compareItems = items;
         _compareA = 0;
-        _compareB = Math.Min(1, items.Count - 1);
+        _compareB = 1;
+        if (file != null) {
+            _compareA = items.IndexOf(AutoSelection.PickBest(items));
+            _compareB = items.IndexOf(file);
+            if (_compareA == _compareB) _compareB = _compareA == 0 ? 1 : 0;
+        }
         _compareSelectingB = false;
         _compareFrame = FramePositions.MiddleFrame(CompareFrameCount());
         _compareVisible = true;
@@ -881,11 +883,6 @@ else {
         _ => "GPS",
     };
 
-    async Task InitSwipeIfNeeded() {
-        if (_compareMode == CompareMode.Swipe)
-            await JS.TryInvokeVoidAsync("vdf.initSwipe");
-    }
-
     void SelectCompareItem(int idx) {
         int framesBefore = CompareFrameCount();
         if (_compareSelectingB) {
@@ -901,189 +898,11 @@ else {
             _compareFrame = FramePositions.MiddleFrame(framesNow);
     }
 
-    // === QoL: Keep Best ===
-    void KeepBest(List<DuplicateItem> items) {
-        items = VisibleCards(items);
-        if (items.Count < 2) return;
-        AutoSelection.SelectAllBut(PickHighestQuality(items), items, _selected);
-    }
-
-    // === QoL: Sort Within Group ===
-    void SetGroupSort(Guid groupId, string? sort) {
-        if (string.IsNullOrEmpty(sort))
-            _groupSorts.Remove(groupId);
-        else
-            _groupSorts[groupId] = sort;
-    }
-
-    List<DuplicateItem> SortItems(List<DuplicateItem> items) {
-        if (items.Count == 0) return items;
-        var groupId = items[0].GroupId;
-        if (!_groupSorts.TryGetValue(groupId, out var sort))
-            return items.OrderByDescending(i => i.Similarity).ToList();
-
-        return sort switch {
-            "similarity" => items.OrderByDescending(i => i.Similarity).ToList(),
-            "size" => items.OrderByDescending(i => i.SizeLong).ToList(),
-            "duration" => items.OrderByDescending(i => i.Duration).ToList(),
-            "bitrate" => items.OrderByDescending(i => i.BitRateKbs).ToList(),
-            "resolution" => items.OrderByDescending(i => i.FrameSizeInt).ToList(),
-            "date" => items.OrderByDescending(i => i.DateCreated).ToList(),
-            "name" => items.OrderBy(i => System.IO.Path.GetFileName(i.Path)).ToList(),
-            _ => items.OrderByDescending(i => i.Similarity).ToList()
-        };
-    }
-
-    // === QoL: Hover-to-Compare ===
-    void SetHoveredMetric(Guid groupId, string metric) => _hoveredMetrics[groupId] = metric;
-    void ClearHoveredMetric(Guid groupId) => _hoveredMetrics.Remove(groupId);
-
-    string RelativeDuration(DuplicateItem item, List<DuplicateItem> group) {
-        var best = group.Where(i => i.IsBestDuration).Select(i => i.Duration).FirstOrDefault();
-        if (best == TimeSpan.Zero) best = group.Max(i => i.Duration);
-        var diff = item.Duration - best;
-        if (Math.Abs(diff.TotalSeconds) < 1) return "=";
-        string sign = diff < TimeSpan.Zero ? "-" : "+";
-        var abs = diff < TimeSpan.Zero ? -diff : diff;
-        if (abs.TotalHours >= 1) return $"{sign}{abs:h\\hm\\mss\\s}";
-        if (abs.TotalMinutes >= 1) return $"{sign}{abs:m\\mss\\s}";
-        return $"{sign}{abs.TotalSeconds:F0}s";
-    }
-
-    string RelativeResolution(DuplicateItem item, List<DuplicateItem> group) {
-        int bestPixels = group.Where(i => i.IsBestFrameSize).Select(i => i.FrameSizeInt).FirstOrDefault();
-        if (bestPixels == 0) bestPixels = group.Max(i => i.FrameSizeInt);
-        if (bestPixels == 0) return "?";
-        if (item.FrameSizeInt == bestPixels) return "=";
-        double pct = (double)(item.FrameSizeInt - bestPixels) / bestPixels * 100;
-        return $"{pct:+0;-0}%";
-    }
-
-    string RelativePercentage(decimal value, decimal best) {
-        if (best == 0) return "?";
-        if (value == best) return "=";
-        double pct = (double)(value - best) / (double)best * 100;
-        return $"{pct:+0;-0}%";
-    }
-
-    string RelativePercentageFloat(float value, float best) {
-        if (best == 0) return "?";
-        if (Math.Abs(value - best) < 0.01f) return "=";
-        double pct = (value - best) / best * 100;
-        return $"{pct:+0;-0}%";
-    }
-
-    string RelativePercentageLong(long value, long best) {
-        if (best == 0) return "?";
-        if (value == best) return "=";
-        double pct = (double)(value - best) / best * 100;
-        return $"{pct:+0;-0}%";
-    }
-
-    string MetaClass(bool isBest, bool showDelta) {
-        if (isBest) return "meta-best";
-        if (showDelta) return "meta-delta";
-        return "";
-    }
-
-    static string SimilarityClass(float sim) => sim >= 99f ? "high" : sim >= 90f ? "medium" : "low";
-
-    // === Filtering ===
-    List<IGrouping<Guid, DuplicateItem>> GetFilteredGroups() =>
-        Scan.Duplicates
-            .GroupBy(d => d.GroupId)
-            .Where(g => string.IsNullOrEmpty(_search) || g.Any(i => PathMatchesFilter(i.Path, _search)))
-            .OrderBy(g => g.Key)
-            .ToList();
-
-    // Substring match by default; * and ? switch to wildcard matching (same rules as the GUI filter).
-    // Backslashes are escaped because MatchesSimpleExpression treats '\' in the pattern as an
-    // escape character - raw Windows paths would never match (#864).
-    static bool PathMatchesFilter(string path, string needle) {
-        if (needle.IndexOfAny(['*', '?']) < 0)
-            return path.Contains(needle, StringComparison.OrdinalIgnoreCase);
-        string pattern = needle.Replace("\\", "\\\\");
-        if (!pattern.StartsWith('*')) pattern = "*" + pattern;
-        if (!pattern.EndsWith('*')) pattern += "*";
-        return System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(pattern, path);
-    }
-
-    // === CSV Export ===
-    // Built here rather than by an endpoint: the selection belongs to this circuit, and
-    // ScanService is shared by every open tab.
-    async Task ExportCsv() {
-        try {
-            byte[] csv = ResultsCsv.Build(Scan.Duplicates.ToList(), _selected);
-            using var stream = new MemoryStream(csv);
-            using var streamRef = new DotNetStreamReference(stream);
-            await JS.InvokeVoidAsync("vdf.downloadStream", ResultsCsv.FileName, streamRef);
-        }
-        catch { }
-    }
-
-    // === QoL: Keyboard Navigation ===
-    async Task OnKeyDown(KeyboardEventArgs e) {
-        // Same group list the page renders, so j/k/x/1-9 act on what the user sees.
-        var groups = GetFilteredGroups();
-        if (groups.Count == 0) return;
-
-        switch (e.Key) {
-            case "j" or "J":
-                _focusedGroup = Math.Min(_focusedGroup + 1, groups.Count - 1);
-                await JS.TryInvokeVoidAsync("vdf.scrollToGroup", _focusedGroup);
-                break;
-            case "k" or "K":
-                _focusedGroup = Math.Max(_focusedGroup - 1, 0);
-                await JS.TryInvokeVoidAsync("vdf.scrollToGroup", _focusedGroup);
-                break;
-            case "x" or "X":
-                if (_focusedGroup >= 0 && _focusedGroup < groups.Count) {
-                    var items = groups[_focusedGroup].ToList();
-                    KeepBest(items);
-                }
-                break;
-            case "h" or "H":
-                // Hide/show card — would need card focus tracking, skip for now
-                break;
-            default:
-                if (int.TryParse(e.Key, out int num) && num >= 1 && num <= 9) {
-                    if (_focusedGroup >= 0 && _focusedGroup < groups.Count) {
-                        // In the order the cards are shown in.
-                        var items = VisibleCards(SortItems(groups[_focusedGroup].ToList()));
-                        if (num <= items.Count)
-                            ToggleItem(items[num - 1]);
-                    }
-                }
-                break;
-        }
-    }
-
-    // === Auto-select ===
-    void AutoSelect(AutoSelectMode mode) {
-        _autoSelectOpen = false;
-        AutoSelection.Apply(ShownItems(), mode, PickHighestQuality, _selected);
-    }
-
-    static readonly VDF.Core.Utils.QualityRanker.Criterion<DuplicateItem>[] WebCriteria = {
-        new("Duration",      d => d.Duration,        videoOnly: true),
-        new("Resolution",    d => d.FrameSizeInt,    videoOnly: false),
-        new("Bitrate",       d => d.BitRateKbs,      videoOnly: true),
-        new("FPS",           d => d.Fps,             videoOnly: true),
-        new("Audio Bitrate", d => d.AudioSampleRate, videoOnly: true),
-        new("Size",          d => d.SizeLong,        videoOnly: false, ascending: true),
-    };
-
-    static DuplicateItem PickHighestQuality(List<DuplicateItem> items) =>
-        VDF.Core.Utils.QualityRanker.PickKeeper(items, WebCriteria, d => d.IsImage);
-
-    static string FormatSize(long bytes) {
-        if (bytes < 0) return "?";
-        if (bytes < 1024) return $"{bytes} B";
-        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:F1} KB";
-        if (bytes < 1024L * 1024 * 1024) return $"{bytes / (1024.0 * 1024):F1} MB";
-        return $"{bytes / (1024.0 * 1024 * 1024):F2} GB";
-    }
-
-    public void Dispose() =>
+    public void Dispose() {
         Scan.StateChanged -= OnStateChanged;
+        // The copy drawn for the first HTML never had a browser to call.
+        if (_self == null) return;
+        _self.Dispose();
+        _ = JS.TryInvokeVoidAsync("vdf.leaveResults");
+    }
 }

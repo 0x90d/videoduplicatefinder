@@ -171,4 +171,25 @@ public class BlacklistStoreTests : IDisposable {
 		var quarantined = Directory.GetFiles(_dir, "BlacklistedGroups.json.corrupt-*");
 		Assert.Equal(2, quarantined.Length);
 	}
+
+	[Fact]
+	public async Task SaveAsync_DatesNewMarks_AndKeepsTheDatesOfOldOnes() {
+		// Written by a build that recorded no dates: "old" stays undated, whoever saves next.
+		await File.WriteAllTextAsync(_path, "{\"version\":1,\"groups\":[[\"old\",\"b\"]]}");
+		DateTime before = DateTime.UtcNow.AddSeconds(-1);
+		var groups = BlacklistStore.Load(_path);
+		groups.Add(new() { "x", "y" });
+		await BlacklistStore.SaveAsync(_path, groups);
+		var first = BlacklistStore.LoadDated(_path);
+		Assert.Null(first[0].MarkedUtc);
+		Assert.InRange(first[1].MarkedUtc!.Value, before, DateTime.UtcNow.AddSeconds(1));
+
+		// Paths in another order are the same mark; a removed one takes its date along.
+		await BlacklistStore.SaveAsync(_path, new() { new() { "y", "x" }, new() { "new" } });
+
+		var second = BlacklistStore.LoadDated(_path);
+		Assert.Equal(first[1].MarkedUtc, second[0].MarkedUtc);
+		Assert.NotNull(second[1].MarkedUtc);
+		Assert.True(second[0].Paths.SetEquals(new[] { "x", "y" }));
+	}
 }

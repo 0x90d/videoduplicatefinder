@@ -52,11 +52,120 @@ window.vdf = {
         URL.revokeObjectURL(url);
     },
 
-    scrollToGroup: function (index) {
-        var groups = document.querySelectorAll('.dup-group');
-        if (groups[index]) {
-            groups[index].scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        }
+    // === Results page ===
+
+    // The page object of the current results page, null on the other pages.
+    _results: null,
+    initResults: function (page) {
+        this._results = page;
+        this._lookAtGroups();
+        if (this._resultsReady) return;
+        this._resultsReady = true;
+
+        // Menus are <details>: they open without the server, and close here.
+        var closeMenus = function (except) {
+            document.querySelectorAll('details.menu[open]').forEach(function (menu) {
+                if (menu !== except) menu.open = false;
+            });
+        };
+        document.addEventListener('click', function (e) {
+            var menu = e.target.closest('details.menu');
+            closeMenus(e.target.closest('.menu-pop button') ? null : menu);
+        });
+        // A menu at the end of the list opens upwards, and one at the edge of a phone moves into
+        // the window. "toggle" does not bubble, hence the capture.
+        document.addEventListener('toggle', function (e) {
+            var menu = e.target, pop = menu.matches('details.menu') && menu.querySelector('.menu-pop');
+            if (!pop) return;
+            var list = menu.closest('.results-scroll');
+            if (list) pop.classList.remove('up');
+            pop.style.marginLeft = '';
+            if (!menu.open) return;
+            var rect = pop.getBoundingClientRect(), over = rect.right + 8 - document.documentElement.clientWidth;
+            if (over > 0) pop.style.marginLeft = -over + 'px';
+            if (!list) return;
+            var box = list.getBoundingClientRect();
+            if (rect.bottom > box.bottom && menu.getBoundingClientRect().top - box.top > rect.height) pop.classList.add('up');
+        }, true);
+        document.addEventListener('contextmenu', function (e) {
+            var row = e.target.closest('.file-row');
+            if (!row || e.target.closest('.menu-pop')) return;
+            e.preventDefault();
+            var menu = row.querySelector('.row-menu');
+            closeMenus(menu);
+            menu.open = true;
+            menu.querySelector('summary').focus({ preventScroll: true });
+        });
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') {
+                var open = document.querySelector('details.menu[open]');
+                closeMenus(null);
+                if (open) open.querySelector('summary').focus();
+                return;
+            }
+            if (!vdf._results || e.ctrlKey || e.altKey || e.metaKey || !/^[jkx1-9]$/i.test(e.key)) return;
+            if (document.querySelector('.veil, .compare-overlay')) return;
+            if (e.target.closest('input:not([type=checkbox]), select, textarea')) return;
+            vdf._results.invokeMethodAsync('OnKey', e.key.toLowerCase());
+        });
+    },
+    leaveResults: function () {
+        this._results = null;
+    },
+
+    // Files can only be opened where VDF runs.
+    isLocal: function () {
+        return ['localhost', '127.0.0.1', '[::1]'].indexOf(location.hostname) >= 0;
+    },
+
+    // After every render: new previews, new groups, and the end of the list if it is not all there yet.
+    resultsRendered: function (lookAgain) {
+        this.initLazyThumbs();
+        if (lookAgain) this._lookAtGroups();
+        document.querySelectorAll('.results-scroll .group').forEach(function (group) {
+            if (vdf._watched.has(group)) return;
+            vdf._watched.add(group);
+            vdf._groupObserver.observe(group);
+        });
+
+        if (this._endObserver) this._endObserver.disconnect();
+        var button = document.getElementById('load-more');
+        if (!button) return;
+        this._endObserver = new IntersectionObserver(function (entries, observer) {
+            // Several entries can arrive at once, and any of them can be the one that shows the end.
+            if (!entries.some(function (e) { return e.isIntersecting; })) return;
+            observer.disconnect();
+            button.click();
+        }, { root: document.querySelector('.results-scroll'), rootMargin: '300px' });
+        this._endObserver.observe(button);
+    },
+
+    // Tells the page which groups have been on the screen, for the question before deleting.
+    _lookAtGroups: function () {
+        if (this._groupObserver) this._groupObserver.disconnect();
+        this._watched = new WeakSet();
+        var seen = [], timer = null;
+        this._groupObserver = new IntersectionObserver(function (entries, observer) {
+            entries.forEach(function (e) {
+                if (!e.isIntersecting) return;
+                observer.unobserve(e.target);
+                seen.push(+e.target.dataset.number);
+            });
+            if (!seen.length || timer) return;
+            timer = setTimeout(function () {
+                timer = null;
+                if (vdf._results) vdf._results.invokeMethodAsync('OnSeen', seen.splice(0));
+            }, 300);
+        });
+    },
+
+    scrollResultsToTop: function () {
+        var list = document.querySelector('.results-scroll');
+        if (list) list.scrollTop = 0;
+    },
+    scrollToGroup: function (number) {
+        var group = document.querySelector('.group[data-number="' + number + '"]');
+        if (group) group.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     },
 
     // Lazy-load thumbnails when they enter the viewport
@@ -74,8 +183,6 @@ window.vdf = {
                             img.removeAttribute('data-src');
                             img.addEventListener('load', function () {
                                 img.classList.add('loaded');
-                                var skel = img.parentElement.querySelector('.thumb-skeleton');
-                                if (skel) skel.style.display = 'none';
                             }, { once: true });
                         }
                         vdf._observer.unobserve(img);
