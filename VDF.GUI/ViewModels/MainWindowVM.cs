@@ -2181,13 +2181,8 @@ Non-Windows setup:
 										throw new Exception($"Cannot create a link for '{dub.ItemInfo.Path}' because all items in this group are selected");
 									if (!File.Exists(keeper.ItemInfo.Path))
 										throw new Exception($"Cannot create a link for '{dub.ItemInfo.Path}' because the file to keep ('{keeper.ItemInfo.Path}') does not exist");
-									// The link target path must be free before the link can be created.
-									File.Delete(dub.ItemInfo.Path);
-									if (createHardLinksInstead)
-										HardLinkUtils.CreateHardLink(dub.ItemInfo.Path, keeper.ItemInfo.Path);
-									else
-										File.CreateSymbolicLink(dub.ItemInfo.Path, keeper.ItemInfo.Path);
-									freedBytes += CheckedSizeOf(dub);
+									if (LinkReplacement.ReplaceWithLink(dub.ItemInfo.Path, keeper.ItemInfo.Path, createHardLinksInstead))
+										freedBytes += CheckedSizeOf(dub);
 								}
 							}
 							else if (fromDisk) {

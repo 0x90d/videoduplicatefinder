@@ -27,6 +27,8 @@ namespace VDF.Web.Services {
 		public int Failed;
 		public long FreedBytes;
 		public List<string> Errors { get; } = new();
+		/// <summary>Files that should have gone to the trash and are still in place, because there is none for them.</summary>
+		public List<DuplicateItem> NotTrashed { get; } = new();
 	}
 
 	public class ScanProgressArgs {
@@ -213,7 +215,21 @@ namespace VDF.Web.Services {
 			Notify();
 		}
 
-		/// <summary>Deletes files from disk and removes them from results and the scan database.</summary>
+		// Test seams: what the operating system does with trashed files.
+		internal bool RecycleInBatches = OperatingSystem.IsWindows();
+		internal Func<string, bool> MoveToTrash = FileUtils.MoveToTrash;
+		/// <summary>
+		/// Windows has no recycle bin on network drives: the shell deletes files there for good and
+		/// reports success, so they must not be handed to it.
+		/// </summary>
+		internal Func<string, bool> HasNoRecycleBin = path => DriveScanPlanner.IsNetworkRoot(Path.GetPathRoot(path) ?? path);
+
+		/// <summary>
+		/// Deletes files from disk and removes them from results and the scan database. Without
+		/// <paramref name="permanent"/> a file that has no trash to go to stays where it is and is
+		/// returned in <see cref="FileOpResult.NotTrashed"/>. (Windows itself still deletes a file
+		/// for good that is too large for the recycle bin of its drive.)
+		/// </summary>
 		public async Task<FileOpResult> DeleteItemsAsync(IEnumerable<DuplicateItem> items, bool permanent) {
 			var list = items.ToList();
 			var result = new FileOpResult();
@@ -224,8 +240,8 @@ namespace VDF.Web.Services {
 					// Windows: recycle the whole batch in one shell call — one
 					// SHFileOperation per file pays the full shell round-trip each time.
 					var batchRecycled = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-					if (!permanent && OperatingSystem.IsWindows()) {
-						var existing = list.Where(d => File.Exists(d.Path)).Select(d => d.Path).ToList();
+					if (!permanent && RecycleInBatches) {
+						var existing = list.Select(d => d.Path).Where(p => File.Exists(p) && !HasNoRecycleBin(p)).ToList();
 						if (existing.Count > 0) {
 							var fs = new FileUtils.SHFILEOPSTRUCT {
 								wFunc = FileUtils.FileOperationType.FO_DELETE,
@@ -256,17 +272,16 @@ namespace VDF.Web.Services {
 								File.Delete(item.Path);
 								result.FreedBytes += Math.Max(0, item.SizeLong);
 							}
-							else if (OperatingSystem.IsWindows()) {
+							else if (batchRecycled.Contains(item.Path)) {
 								// The batch ran but this file is still there.
 								throw new IOException("the shell did not move the file to the recycle bin");
 							}
-							else {
-								// System trash, falling back to permanent delete (e.g.
-								// cross-filesystem files where trashing means a full copy).
-								if (!FileUtils.MoveToTrash(item.Path))
-									File.Delete(item.Path);
-								result.FreedBytes += Math.Max(0, item.SizeLong);
+							else if (RecycleInBatches || !MoveToTrash(item.Path)) {
+								result.NotTrashed.Add(item);
+								continue;
 							}
+							else
+								result.FreedBytes += Math.Max(0, item.SizeLong);
 							_engine.Duplicates.Remove(item);
 							// Path-only entry — FileEntry(string) stats the file and throws once it's gone.
 							ScanEngine.RemoveFromDatabase(new FileEntry { Path = item.Path });
@@ -364,14 +379,8 @@ namespace VDF.Web.Services {
 								keeperByGroup.TryGetValue(item.GroupId, out var keeper);
 								if (keeper == null)
 									throw new IOException("no unselected file is left in this group to link to");
-								long size = Math.Max(0, item.SizeLong);
-								// The link target path must be free before the link can be created.
-								File.Delete(item.Path);
-								if (hardLinks)
-									HardLinkUtils.CreateHardLink(item.Path, keeper.Path);
-								else
-									File.CreateSymbolicLink(item.Path, keeper.Path);
-								result.FreedBytes += size;
+								if (LinkReplacement.ReplaceWithLink(item.Path, keeper.Path, hardLinks))
+									result.FreedBytes += Math.Max(0, item.SizeLong);
 							}
 							_engine.Duplicates.Remove(item);
 							ScanEngine.RemoveFromDatabase(new FileEntry { Path = item.Path });

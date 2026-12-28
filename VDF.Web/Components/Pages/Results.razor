@@ -124,6 +124,7 @@ else {
         <div class="confirm-panel">
             <strong>&#x26A0; @(perm ? "Permanently delete" : "Move to trash")  @shownSelection.Count file(s)?</strong>
             @if (perm) { <span class="warn-text">This cannot be undone.</span> }
+            else { <span>Files on a drive without a trash, such as a network share, stay where they are.</span> }
             <button class="danger" @onclick="() => ExecuteDelete(perm)">Confirm</button>
             <button @onclick="() => { _confirmDelete = false; _confirmDeletePermanent = false; }">Cancel</button>
         </div>
@@ -131,7 +132,10 @@ else {
 
     @* Operation result feedback *@
     @if (_operationMsg != null) {
-        <div class="@(_operationFailed ? "error-box" : "info-box")">@_operationMsg</div>
+        <div class="@(_operationFailed ? "error-box" : "info-box")" role="status">
+            @_operationMsg
+            @if (_operationFailed) { <button @onclick="() => _operationMsg = null">Dismiss</button> }
+        </div>
     }
 
     @foreach (var group in filteredGroups) {
@@ -532,6 +536,7 @@ else {
     string _moveDestination = string.Empty;
     string? _operationMsg;
     bool _operationFailed;
+    int _operationMsgId;
 
     // Context menu
     bool _menuVisible;
@@ -666,6 +671,8 @@ else {
         _confirmDeletePermanent = false;
         var toDelete = TakeShownSelection();
         var result = await Scan.DeleteItemsAsync(toDelete, permanent);
+        // Selected again, so that they can be deleted permanently or moved right away.
+        _selected.UnionWith(result.NotTrashed);
         ShowOpResult($"{result.Done} file(s) {(permanent ? "permanently deleted" : "moved to trash")}", result);
     }
 
@@ -688,13 +695,19 @@ else {
         if (result.FreedBytes > 0) msg += $" — {FormatSize(result.FreedBytes)} freed";
         msg += ".";
         if (result.Failed > 0) msg += $" {result.Failed} failed: {string.Join("; ", result.Errors.Take(3))}";
-        ShowMsg(msg, result.Failed > 0);
+        if (result.NotTrashed.Count > 0)
+            msg += $" {result.NotTrashed.Count} file(s) could not be moved to the trash and were kept, because their drive has none VDF can use. They are still selected: \"Delete permanently\" removes them.";
+        ShowMsg(msg, result.Failed > 0 || result.NotTrashed.Count > 0);
     }
 
     void ShowMsg(string msg, bool failed) {
         _operationMsg = msg;
         _operationFailed = failed;
+        // What went wrong stays until the next action: five seconds are too short to read it.
+        int message = ++_operationMsgId;
+        if (failed) return;
         _ = Task.Delay(5000).ContinueWith(_ => InvokeAsync(() => {
+            if (message != _operationMsgId) return;
             _operationMsg = null;
             StateHasChanged();
         }));
