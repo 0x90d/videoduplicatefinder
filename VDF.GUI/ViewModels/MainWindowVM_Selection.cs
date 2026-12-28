@@ -307,6 +307,16 @@ namespace VDF.GUI.ViewModels {
 			});
 		});
 
+		/// <summary>The groups of all checked files the filter shows (#866).</summary>
+		public ReactiveCommand<Unit, Unit> MarkCheckedGroupsNotAMatchCommand => ReactiveCommand.CreateFromTask(async () => {
+			var items = CheckedItemsToDelete;
+			if (items.Count == 0) {
+				await MessageBoxService.Show(App.Lang["Message.NoMatchingDuplicates"]);
+				return;
+			}
+			await MarkGroupsAsNotAMatch(items.Select(d => d.ItemInfo.GroupId), alwaysAsk: true);
+		});
+
 		public ReactiveCommand<Unit, Unit> CreateSymbolLinksForCheckedItemsCommand => ReactiveCommand.Create(() => {
 			Dispatcher.UIThread.InvokeAsync(() => {
 				DeleteInternal(fromDisk: false, blackList: false, createSymbolLinksInstead: true);

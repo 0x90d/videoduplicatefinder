@@ -241,6 +241,15 @@ namespace VDF.GUI.ViewModels {
 			if (header != null) await MarkGroupAsNotAMatch(header.GroupId);
 		});
 
+		/// <summary>From the menu of a row: all highlighted groups when the row is one of the highlighted ones, else its own.</summary>
+		public ReactiveCommand<ResultsItemRow, Unit> MarkRowNotAMatchCommand => ReactiveCommand.CreateFromTask<ResultsItemRow>(async row => {
+			if (row == null) return;
+			var selected = GetSelectedDuplicates();
+			await MarkGroupsAsNotAMatch(selected.Contains(row.Item)
+				? selected.Select(d => d.ItemInfo.GroupId)
+				: [row.Item.ItemInfo.GroupId]);
+		});
+
 		public ReactiveCommand<ResultsGroupHeader, Unit> LoadThumbnailsForGroupHeaderCommand => ReactiveCommand.CreateFromTask<ResultsGroupHeader>(async header => {
 			if (header == null) return;
 			var items = Duplicates.Where(d => d.ItemInfo.GroupId == header.GroupId).Select(d => d.ItemInfo).ToList();

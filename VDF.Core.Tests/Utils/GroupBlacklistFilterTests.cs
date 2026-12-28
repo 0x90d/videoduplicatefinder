@@ -160,4 +160,27 @@ public class GroupBlacklistFilterTests {
 
 		Assert.Empty(result);
 	}
+
+	// Marking in batches (#866) makes long lists. Checking each entry against each group took minutes.
+	[Fact]
+	public void ThousandsOfEntries_AreFast() {
+		const int count = 20_000;
+		var ids = Enumerable.Range(0, count).Select(_ => Guid.NewGuid()).ToArray();
+		var items = ids.SelectMany((id, i) => new[] { Item(id, $"/videos/{i}/a.mp4"), Item(id, $"/videos/{i}/b.mp4") }).ToList();
+		var blacklist = Enumerable.Range(0, count).Where(i => i % 2 == 0)
+			.Select(i => new HashSet<string> { $"/videos/{i}/a.mp4", $"/videos/{i}/b.mp4", $"/videos/{i}/c.mp4" }).ToList();
+
+		var clock = System.Diagnostics.Stopwatch.StartNew();
+		var result = GroupBlacklistFilter.ComputeBlacklistedGroupIds(items, blacklist);
+
+		Assert.Equal(ids.Where((_, i) => i % 2 == 0).ToHashSet(), result);
+		Assert.True(clock.ElapsedMilliseconds < 2000, $"{clock.ElapsedMilliseconds} ms");
+	}
+
+	[Fact]
+	public void APathInSeveralEntries_IsCheckedAgainstEachOfThem() {
+		var items = new[] { Item(G1, "a"), Item(G1, "c") };
+		var blacklist = new List<HashSet<string>> { new() { "a", "b" }, new() { "a", "c" } };
+		Assert.Equal([G1], GroupBlacklistFilter.ComputeBlacklistedGroupIds(items, blacklist));
+	}
 }

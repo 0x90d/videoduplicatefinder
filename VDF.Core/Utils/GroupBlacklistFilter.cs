@@ -43,12 +43,25 @@ namespace VDF.Core.Utils {
 				list.Add(path);
 			}
 
+			// An entry can only cover a group whose first path it names, so only those are
+			// looked at: with thousands of entries, checking each one against each group
+			// takes longer than the comparison. The lookup ignores case, which can only
+			// find too many.
+			var entriesByPath = new Dictionary<string, List<HashSet<string>>>(StringComparer.OrdinalIgnoreCase);
+			foreach (var entry in blacklist)
+				foreach (var path in entry) {
+					if (!entriesByPath.TryGetValue(path, out var entries))
+						entriesByPath[path] = entries = new List<HashSet<string>>(1);
+					entries.Add(entry);
+				}
+
 			// Manual subset check via blackListedGroup.Contains so we always defer
 			// to the blacklist set's comparer (which BlacklistStore configures with
 			// the platform's path comparer for case sensitivity).
 			var result = new HashSet<Guid>();
 			foreach (var kv in groupPaths) {
-				foreach (var blackListedGroup in blacklist) {
+				if (!entriesByPath.TryGetValue(kv.Value[0], out var candidates)) continue;
+				foreach (var blackListedGroup in candidates) {
 					bool covered = true;
 					foreach (var path in kv.Value) {
 						if (!blackListedGroup.Contains(path)) {

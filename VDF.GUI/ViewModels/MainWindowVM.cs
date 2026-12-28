@@ -1926,36 +1926,50 @@ Non-Windows setup:
 			get => this.WhenAnyValue(x => x.IsScanning);
 		}
 
-		public ReactiveCommand<Unit, Unit> MarkGroupAsNotAMatchCommand => ReactiveCommand.CreateFromTask(async () => {
-			if (GetSelectedDuplicateItem() is not DuplicateItemVM data) return;
-			await MarkGroupAsNotAMatch(data.ItemInfo.GroupId);
-		});
+		/// <summary>The groups of all highlighted rows (#866).</summary>
+		public ReactiveCommand<Unit, Unit> MarkGroupAsNotAMatchCommand => ReactiveCommand.CreateFromTask(() =>
+			MarkGroupsAsNotAMatch(GetSelectedDuplicates().Select(d => d.ItemInfo.GroupId)));
 
-		internal async Task MarkGroupAsNotAMatch(Guid gid) {
+		internal Task MarkGroupAsNotAMatch(Guid gid) => MarkGroupsAsNotAMatch([gid]);
+
+		/// <summary>
+		/// Marks whole groups, also the files in them that the filter hides: a mark covers a group
+		/// only when it names all of its files. Asks first when there is more than one group, or
+		/// always with <paramref name="alwaysAsk"/>.
+		/// </summary>
+		internal async Task MarkGroupsAsNotAMatch(IEnumerable<Guid> groupIds, bool alwaysAsk = false) {
 			try {
-				HashSet<string> blacklist = new HashSet<string>(PathComparer.ForCurrentPlatform);
-				foreach (DuplicateItemVM duplicateItem in Duplicates.Where(d => d.ItemInfo.GroupId == gid))
-					blacklist.Add(duplicateItem.ItemInfo.Path);
-				GroupBlacklist.Add(blacklist);
+				var gids = groupIds.ToHashSet();
+				if (gids.Count == 0) return;
+				if ((alwaysAsk || gids.Count > 1) &&
+					await MessageBoxService.Show(string.Format(App.Lang["Message.MarkNotMatchConfirm"], gids.Count),
+						MessageBoxButtons.Yes | MessageBoxButtons.No) != MessageBoxButtons.Yes)
+					return;
+
+				var items = Duplicates.Where(d => gids.Contains(d.ItemInfo.GroupId)).ToList();
+				var marks = items
+					.GroupBy(d => d.ItemInfo.GroupId)
+					.Select(g => g.Select(d => d.ItemInfo.Path).ToHashSet(PathComparer.ForCurrentPlatform))
+					.ToList();
+				if (marks.Count == 0) return;
+				GroupBlacklist.AddRange(marks);
 				try {
 					await BlacklistStore.SaveAsync(BlacklistedGroupsFile, GroupBlacklist);
 				}
 				catch (Exception e) {
-					GroupBlacklist.Remove(blacklist);
+					var added = marks.ToHashSet<HashSet<string>>(ReferenceEqualityComparer.Instance);
+					GroupBlacklist.RemoveAll(added.Contains);
 					await MessageBoxService.Show(e.Message);
 					return;
 				}
 
-				// Remove all items in this group from the list
-				foreach (var path in blacklist.ToList())
-					for (int i = Duplicates.Count - 1; i >= 0; i--)
-						if (Duplicates[i].ItemInfo.GroupId == gid && Duplicates[i].ItemInfo.Path == path)
-							Duplicates.RemoveAt(i);
+				Duplicates.RemoveAll(items);
 
 				// Drop singleton groups
 				DropSingletonGroups();
 				RefreshGroupStats();
 				RefreshResultsView();
+				Announce(string.Format(App.Lang["A11y.Results.MarkedNotMatch"], marks.Count));
 
 				// Mirror the deletion path: keep backup.scanresults in sync so the mark
 				// survives a crash before the user gets to a clean exit.
@@ -1963,7 +1977,7 @@ Non-Windows setup:
 					await ExportScanResults(BackupScanResultsFile);
 			}
 			catch (Exception ex) {
-				Logger.Instance.Error($"MarkGroupAsNotAMatch failed: {ex}");
+				Logger.Instance.Error($"Marking groups as 'Not a match' failed: {ex}");
 			}
 		}
 

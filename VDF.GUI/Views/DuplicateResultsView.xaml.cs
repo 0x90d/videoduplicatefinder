@@ -19,6 +19,7 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Selection;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
@@ -36,6 +37,29 @@ namespace VDF.GUI.Views {
 			if (this.FindControl<Button>("AutoSelectButton")?.Flyout is MenuFlyout autoSelectFlyout)
 				autoSelectFlyout.Opening += (_, _) => RebuildSavedExpressionItems();
 			AddHandler(ContextRequestedEvent, OnRowContextRequestedByKeyboard);
+			ResultsListControl.AddHandler(KeyDownEvent, OnResultsSelectAll, RoutingStrategies.Tunnel);
+		}
+
+		/// <summary>
+		/// Ctrl+A for the files only. The list's own version selects the group headers too, and
+		/// each of those is then taken out again on its own. That took 4 seconds with 10,000
+		/// groups and grows with the square of their number (#866).
+		/// </summary>
+		void OnResultsSelectAll(object? sender, KeyEventArgs e) {
+			if (Application.Current?.PlatformSettings?.HotkeyConfiguration.SelectAll.Any(g => g.Matches(e)) != true) return;
+			e.Handled = true;
+			var rows = ResultsListControl.Items;
+			var selection = ResultsListControl.Selection;
+			using (selection.BatchUpdate()) {
+				selection.Clear();
+				for (int i = 0, start = -1; i <= rows.Count; i++) {
+					bool isFile = i < rows.Count && rows[i] is ResultsItemRow;
+					if (isFile && start < 0) start = i;
+					if (isFile || start < 0) continue;
+					selection.SelectRange(start, i - 1);
+					start = -1;
+				}
+			}
 		}
 
 		// A list item is announced by ONE name; by default that is its content's ToString(),

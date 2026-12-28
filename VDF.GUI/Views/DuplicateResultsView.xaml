@@ -679,8 +679,8 @@
                     CommandParameter="{Binding Group}"
                     Header="{Binding Source={x:Static local:App.Lang}, Path=[Results.Group.CheckAll]}" />
                 <MenuItem
-                    Command="{Binding $parent[UserControl].((vm:MainWindowVM)DataContext).MarkGroupHeaderNotAMatchCommand}"
-                    CommandParameter="{Binding Group}"
+                    Command="{Binding $parent[UserControl].((vm:MainWindowVM)DataContext).MarkRowNotAMatchCommand}"
+                    CommandParameter="{Binding}"
                     Header="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.ContextMenu.MarkNotMatch]}"
                     InputGesture="{Binding Source={x:Static Settings:KeyboardShortcutManager.Instance}, Path=[MarkGroupAsNotAMatch]}" />
               </ContextMenu>
@@ -1133,6 +1133,9 @@
                 <MenuItem
                     Command="{Binding RemoveCheckedItemsFromListAndBlacklistCommand}"
                     Header="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.ContextMenu.RemoveFromListAndExclude]}" />
+                <MenuItem
+                    Command="{Binding MarkCheckedGroupsNotAMatchCommand}"
+                    Header="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.ContextMenu.MarkCheckedNotMatch]}" />
                 <Separator />
                 <MenuItem
                     Command="{Binding CreateSymbolLinksForCheckedItemsCommand}"
