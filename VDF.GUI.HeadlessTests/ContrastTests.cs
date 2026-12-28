@@ -238,6 +238,36 @@ public class ContrastTests {
 	});
 
 	[Theory]
+	[InlineData("Dark")]
+	[InlineData("Light")]
+	[InlineData("HighContrastDark")]
+	[InlineData("HighContrastLight")]
+	public Task Results_TheOfflineLabel_IsReadable(string theme) => HeadlessUi.Run(() => {
+		bool highContrast = theme.StartsWith("HighContrast");
+		var variant = highContrast ? HighContrastVariant(theme) : theme == "Dark" ? ThemeVariant.Dark : ThemeVariant.Light;
+		var window = new Window { Width = 1300, Height = 950, RequestedThemeVariant = variant, Content = new DuplicateResultsView { DataContext = ResultsFixture.CreatePopulatedViewModel() } };
+		window.Show();
+		HeadlessUi.Pump();
+		try {
+			// Whether the fixture's files count as offline depends on the drives of the machine
+			// the tests run on, so the label is shown here no matter what.
+			var labels = window.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Text == App.Lang["DupList.Offline"]).ToList();
+			Assert.NotEmpty(labels);
+			foreach (var label in labels)
+				label.FindAncestorOfType<Border>()!.IsVisible = true;
+			HeadlessUi.Pump();
+			Assert.All(labels, label => Assert.True(label.IsEffectivelyVisible));
+
+			var failures = Measure(window, variant, highContrast ? Enhanced : null);
+			Assert.True(failures.Count == 0,
+				$"{failures.Count} kind(s) of text below the required contrast in the {theme} theme:\n  " + string.Join("\n  ", failures));
+		}
+		finally {
+			window.Close();
+		}
+	});
+
+	[Theory]
 	[InlineData("Dark", false, false)]
 	[InlineData("Dark", false, true)]
 	[InlineData("Dark", true, false)]
