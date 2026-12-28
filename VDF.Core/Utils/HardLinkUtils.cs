@@ -105,12 +105,17 @@ namespace VDF.Core.Utils {
 		private static partial int StatMacArm64(string path, out DarwinStat buffer);
 
 		const int AT_FDCWD = -100;
+		const int AT_SYMLINK_NOFOLLOW = 0x100;
+		const uint STATX_TYPE = 0x1;
+		const uint STATX_UID = 0x8;
 		const uint STATX_INO = 0x100;
 
 		/// <summary>struct statx (linux/stat.h): 256 bytes on every architecture; device is always filled.</summary>
 		[StructLayout(LayoutKind.Explicit, Size = 256)]
 		struct StatxBuffer {
 			[FieldOffset(0)] public uint Mask;
+			[FieldOffset(20)] public uint Uid;
+			[FieldOffset(28)] public ushort Mode;
 			[FieldOffset(32)] public ulong Ino;
 			[FieldOffset(136)] public uint DevMajor;
 			[FieldOffset(140)] public uint DevMinor;
@@ -157,6 +162,22 @@ namespace VDF.Core.Utils {
 					posixFileIdUnavailableLogged = true;
 					Logger.Instance.Warn($"Hard links cannot be recognized on this system, treating them as separate files: {ex.Message}");
 				}
+				return false;
+			}
+		}
+
+		internal static bool AreOnSameDevice(string path, string otherPath) =>
+			TryGetFileIdPosix(path, out var a) && TryGetFileIdPosix(otherPath, out var b) && a.Device == b.Device;
+
+		/// <summary>True when <paramref name="path"/> is a directory, not a symlink to one, that belongs to the user. Linux only.</summary>
+		internal static bool IsDirectoryOwnedBy(string path, uint uid) {
+			const uint mask = STATX_TYPE | STATX_UID;
+			const int S_IFMT = 0xF000, S_IFDIR = 0x4000;
+			try {
+				return Statx(AT_FDCWD, path, AT_SYMLINK_NOFOLLOW, mask, out var stx) == 0 &&
+					(stx.Mask & mask) == mask && (stx.Mode & S_IFMT) == S_IFDIR && stx.Uid == uid;
+			}
+			catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) {
 				return false;
 			}
 		}
