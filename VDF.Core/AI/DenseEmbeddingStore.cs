@@ -175,5 +175,18 @@ namespace VDF.Core.AI {
 				try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
 			}
 		}
+
+		/// <summary>
+		/// Drops the records of files that are not in <paramref name="databasePaths"/> and returns how
+		/// many. Records of files the database only spells differently are kept, see <see cref="Save"/>.
+		/// </summary>
+		internal static int Trim(IReadOnlySet<string> databasePaths) {
+			var store = Load();
+			int before = store.Count;
+			if (store.records.Keys.All(databasePaths.Contains))
+				return 0;
+			store.Save(databasePaths);
+			return before - store.Count;
+		}
 	}
 }

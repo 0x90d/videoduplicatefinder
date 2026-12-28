@@ -31,7 +31,7 @@ namespace VDF.CLI.Commands {
 
 		static Command BuildClean() {
 			var cmd = new Command("clean",
-				"Remove database entries for files that no longer exist on disk or have errors.");
+				"Remove database entries for files that no longer exist on disk or have errors, and what the cache files next to it hold about them.");
 			cmd.Options.Add(SharedOptions.Database);
 
 			cmd.SetAction(async (parseResult, ct) => {
@@ -43,6 +43,7 @@ namespace VDF.CLI.Commands {
 				Console.Error.WriteLine($"Database loaded: {before:N0} entries.");
 
 				DatabaseUtils.CleanupDatabase();
+				ScanEngine.TrimCacheFiles();
 				int removed = before - DatabaseUtils.Database.Count;
 				Console.Error.WriteLine($"Cleanup complete: {removed:N0} entries removed, {DatabaseUtils.Database.Count:N0} remaining.");
 				return 0;

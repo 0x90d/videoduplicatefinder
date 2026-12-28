@@ -572,7 +572,7 @@ namespace VDF.Web.Services {
 		public async Task<int> CleanDatabaseAsync() {
 			await ScanEngine.LoadDatabase(Settings.CustomDatabaseFolder);
 			int before = DatabaseEntryCount;
-			await Task.Run(() => _engine.CleanupDatabase());
+			await _engine.CleanupDatabase();
 			return before - DatabaseEntryCount;
 		}
 

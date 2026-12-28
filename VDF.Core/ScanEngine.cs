@@ -3342,11 +3342,32 @@ namespace VDF.Core {
 				$"groups with >5 items: {groupsOver5}, >10 items: {groupsOver10}");
 		}
 
-		public async void CleanupDatabase() {
+		public async Task CleanupDatabase() {
 			await Task.Run(() => {
 				DatabaseUtils.CleanupDatabase(preserveDeletedContentMemory: Settings.RememberDeletedContent);
+				if (!isScanning) // a scan writes these files itself, and trims them when it is done
+					TrimCacheFiles();
 			});
 			DatabaseCleaned?.Invoke(this, new EventArgs());
+		}
+		/// <summary>
+		/// Removes what the files next to the database hold about videos that are no longer in it. Scans
+		/// do that too, but only for the features that are on.
+		/// </summary>
+		internal static void TrimCacheFiles() {
+			var paths = AllDatabasePaths();
+			if (paths.Count == 0) // more likely not loaded than really empty
+				return;
+			void Trim(string file, Func<int> trim) {
+				int removed = trim();
+				if (removed > 0)
+					Logger.Instance.Info($"Database cleanup removed {removed:N0} outdated records from {Path.GetFileName(file)}");
+			}
+			Trim(PartialClipCache.FilePath, () => PartialClipCache.Trim(PartialClipCache.FilePath, paths));
+			Trim(PartialClipVisualCache.FilePath, () => PartialClipVisualCache.Trim(PartialClipVisualCache.FilePath, paths));
+			Trim(AI.UnionEmbeddingStore.StorePath, () => AI.UnionEmbeddingStore.Trim(paths));
+			Trim(AI.DenseEmbeddingStore.StorePath, () => AI.DenseEmbeddingStore.Trim(paths));
+			Trim(AI.AiPartialVerifyCache.FilePath, () => AI.AiPartialVerifyCache.Trim(AI.AiPartialVerifyCache.FilePath, paths));
 		}
 		public static void ClearDatabase() => DatabaseUtils.ClearDatabase();
 

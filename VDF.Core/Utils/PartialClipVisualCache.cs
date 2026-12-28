@@ -200,5 +200,30 @@ namespace VDF.Core.Utils {
 				try { File.Delete(temp); } catch (Exception) { }
 			}
 		}
+
+		/// <summary>
+		/// Drops the results of pairs with a file that is not in <paramref name="keepOnly"/> (database
+		/// paths) and returns how many. A cache that cannot be read is left alone.
+		/// </summary>
+		internal static int Trim(string file, IReadOnlySet<string> keepOnly) {
+			if (!File.Exists(file))
+				return 0;
+			SettingsKey key;
+			try {
+				using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+				using var r = new BinaryReader(stream);
+				if (r.ReadInt32() != Magic || r.ReadInt32() != FormatVersion)
+					return 0;
+				key = new SettingsKey(r.ReadBoolean(), r.ReadString());
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or FormatException) {
+				return 0;
+			}
+			var cache = Load(file, key, out _);
+			int stale = cache.results.Keys.Count(k => !keepOnly.Contains(k.Source.Audio.Path) || !keepOnly.Contains(k.Clip.Audio.Path));
+			if (stale > 0)
+				cache.Save(file, key, keepOnly);
+			return stale;
+		}
 	}
 }
