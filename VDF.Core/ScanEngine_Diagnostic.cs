@@ -17,6 +17,7 @@
 using System.Globalization;
 using System.Linq;
 using System.Text;
+using VDF.Core.AI;
 using VDF.Core.FFTools;
 using VDF.Core.Utils;
 
@@ -32,7 +33,7 @@ namespace VDF.Core {
 		/// Compares two files using the current <see cref="Settings"/> and returns a
 		/// step-by-step report of every detection gate (scan inclusion, media info,
 		/// frame sampling, duration tolerance, folder matching, visual similarity,
-		/// hard links and partial clip detection) with the reason for the final verdict.
+		/// hard links and partial clip detection by audio and by AI) with the reason for the final verdict.
 		/// Does not read or modify the scan database.
 		/// </summary>
 		public Task<string> TestFilePairAsync(string fileA, string fileB) =>
@@ -399,6 +400,8 @@ namespace VDF.Core {
 			// so the test mirrors that and only checks when the pair was not detected.
 			if (!detected && !a.IsImage && Settings.EnablePartialClipDetection)
 				detected = TestPartialClipPair(sb, a, b, failures, hints, FormatSimilarity, FormatSeconds);
+			if (!detected && !a.IsImage && Settings.EnableAiPartialDetection)
+				detected = TestAiPartialPair(sb, a, b, failures, hints, FormatSimilarity, FormatSeconds);
 
 			AppendVerdict(sb, detected, failures, hints, scanInclusionIssues, flipped ? "flipped match" : null);
 
@@ -523,6 +526,92 @@ namespace VDF.Core {
 			sb.AppendLine($"PASS — the shorter video would be detected as a partial clip of the longer one (offset {formatSeconds(offsetSec)}).");
 			sb.AppendLine();
 			return true;
+		}
+
+		/// <summary>Supplies the keyframe embeddings of a file for the pair test; replaceable so tests run without FFmpeg.</summary>
+		internal Func<string, byte[][]>? SampleAiKeyframes;
+
+		// The same for ScanForPartialDuplicatesVisual: keyframe matching, then the footage itself.
+		// Samples both files afresh rather than loading the keyframe cache of the whole library.
+		internal bool TestAiPartialPair(StringBuilder sb, FileEntry a, FileEntry b,
+			List<string> failures, List<string> hints,
+			Func<float, string> formatSimilarity, Func<double, string> formatSeconds) {
+			var inv = CultureInfo.InvariantCulture;
+			sb.AppendLine("--- Partial clip detection (AI, visual) ---");
+			double secondsA = a.mediaInfo!.Duration.TotalSeconds;
+			double secondsB = b.mediaInfo!.Duration.TotalSeconds;
+			FileEntry source = secondsA >= secondsB ? a : b;
+			FileEntry clip = secondsA >= secondsB ? b : a;
+			double sourceSec = Math.Max(secondsA, secondsB);
+			double clipSec = Math.Min(secondsA, secondsB);
+			if (clipSec < 3) {
+				sb.AppendLine("SKIPPED — both videos must be at least 3 seconds long.");
+				return false;
+			}
+			double ratio = clipSec / sourceSec;
+			if (ratio >= 0.95) {
+				sb.AppendLine("SKIPPED — the videos are nearly the same length (>= 95%); such pairs are handled by the normal visual comparison, not by partial clip detection.");
+				return false;
+			}
+			if (ratio < Settings.PartialClipMinRatio) {
+				sb.AppendLine($"FAIL — the shorter video is only {(ratio * 100).ToString("0.#", inv)}% of the longer one; at least {(Settings.PartialClipMinRatio * 100).ToString("0.#", inv)}% is required (minimum clip ratio).");
+				failures.Add("The shorter video is below the minimum partial clip ratio (AI).");
+				return false;
+			}
+
+			OnnxEmbedder embedder;
+			try {
+				AiComponents.EnsureReady();
+				embedder = new OnnxEmbedder(AiComponents.ModelPath);
+			}
+			catch (Exception e) {
+				sb.AppendLine($"SKIPPED — {e.Message}");
+				return false;
+			}
+			using (embedder) {
+				object embedLock = new();
+				var records = new DenseEmbeddingStore.DenseRecord[2];
+				FileEntry[] pair = { source, clip };
+				for (int i = 0; i < 2; i++) {
+					double interval = GetAiPartialIntervalSeconds(pair[i].mediaInfo!.Duration.TotalSeconds);
+					IReadOnlyList<byte[]>? frames = SampleAiKeyframes?.Invoke(pair[i].Path);
+					if (frames == null && SampleDenseEmbeddings(pair[i].Path, interval, embedder, embedLock, out var sampled, out _) >= 0)
+						frames = sampled;
+					if (frames == null) {
+						sb.AppendLine($"FAIL — the keyframes of the {(i == 0 ? "longer" : "shorter")} video could not be decoded.");
+						failures.Add($"AI keyframe sampling failed for the {(i == 0 ? "longer" : "shorter")} video.");
+						return false;
+					}
+					records[i] = new DenseEmbeddingStore.DenseRecord(0, 0, (float)interval, frames.ToArray());
+					sb.AppendLine($"{(i == 0 ? "Longer" : "Shorter")} video: {frames.Count(f => f.Length > 0)} usable keyframe(s), one every {formatSeconds(interval)}");
+				}
+
+				float hit = Settings.AiPartialHitPercent / 100f;
+				if (!TryMatchDenseFrames(records[0], records[1], ComputeDenseSignatures(records[0]), ComputeDenseSignatures(records[1]),
+						hit, EmbeddingMath.SignatureHammingBound(hit), out float similarity, out int offset)) {
+					sb.AppendLine($"FAIL — too few keyframes of the shorter video agree on one position in the longer one (hit threshold {formatSimilarity(hit)}).");
+					failures.Add("AI partial detection found no position at which enough keyframes match.");
+					hints.Add("Lower the AI frame hit threshold if the shorter video is a heavily edited part of the longer one.");
+					return false;
+				}
+				sb.AppendLine($"Keyframes agree on a position near {formatSeconds(offset)} (similarity {formatSimilarity(similarity)})");
+				var measured = new AiPartialVerifier(frames => embedder.EmbedBatchQuantized(frames), ReadAiPartialFrames)
+					.Measure(source.Path, sourceSec, clip.Path, clipSec, offset, GetAiPartialReachSeconds(records[0].IntervalSeconds, records[1].IntervalSeconds));
+				if (measured is not { } m) {
+					sb.AppendLine("FAIL — no frames could be compared at that position.");
+					failures.Add("The footage of the AI match could not be compared.");
+					return false;
+				}
+				sb.AppendLine($"Footage compared at {formatSeconds(m.OffsetSeconds)}: {Describe(m)}");
+				if (!AiPartialVerifier.Passes(m)) {
+					sb.AppendLine("FAIL — similar scenes, but not the same footage.");
+					failures.Add("The keyframes look alike, but at the best position the two videos do not show the same footage.");
+					return false;
+				}
+				sb.AppendLine($"PASS — the shorter video would be detected as a partial clip of the longer one (offset {formatSeconds(m.OffsetSeconds)}).");
+				sb.AppendLine();
+				return true;
+			}
 		}
 
 		static void AppendVerdict(StringBuilder sb, bool detected,

@@ -213,6 +213,15 @@ public static class TestVideoGenerator {
 				durationSeconds, channels, outputPath));
 
 	/// <summary>
+	/// 20s H.264 whose brightness tells the time: luma 20 in the first half second, 5 more in every
+	/// following one. Keyframes are 10s apart, so most seeks land between them.
+	/// </summary>
+	public static bool GenerateH264_BrightnessClock(string ffmpegPath, string outputPath) =>
+		RunFfmpeg(ffmpegPath,
+			$"-y -f lavfi -i \"color=black:duration=20:size=64x64:rate=24,geq=lum='20+5*floor(T*2+0.001)':cb=128:cr=128\" " +
+			$"-c:v libx264 -preset ultrafast -bf 2 -crf 10 -g 250 -pix_fmt yuv420p \"{outputPath}\"");
+
+	/// <summary>
 	/// 320x240 H.264 with a 440 Hz AAC tone, for code paths that need an audio track
 	/// (the partial-clip audio fingerprint).
 	/// </summary>

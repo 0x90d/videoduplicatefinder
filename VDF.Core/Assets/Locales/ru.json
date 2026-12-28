@@ -28,6 +28,7 @@
   "Scan.Stage.AiPrepare": "ИИ частичное: подготовка",
   "Scan.Stage.AiDenseSampling": "ИИ частичное: сэмплирование ключевых кадров",
   "Scan.Stage.AiPartialCompare": "ИИ частичное: сопоставление клипов",
+  "Scan.Stage.AiPartialVerify": "ИИ частичное: проверка клипов",
   "Scan.Stage.AiPersist": "ИИ частичное: сохранение кэша ключевых кадров",
   "Scan.Stage.TrackLanguages": "чтение языков дорожек"
 }

@@ -762,7 +762,7 @@
 	"Settings.Row.AiPartial.Title": "Teil-Duplikate visuell erkennen (KI)",
 	"Settings.Row.AiPartial.Desc": "Findet zugeschnittene Ausschnitte und Clips in längeren Aufnahmen, indem KI-Keyframe-Embeddings mit konsistentem Zeitversatz abgeglichen werden. Anders als die Audio-Erkennung oben funktioniert das auch bei stummen, stummgeschalteten oder neu vertonten Videos. Nutzt dieselben KI-Komponenten; das Keyframe-Abtasten läuft als eigene Scan-Phase.",
 	"Settings.Row.AiPartialHit.Title": "KI-Frame-Trefferschwelle",
-	"Settings.Row.AiPartialHit.Desc": "Mindestähnlichkeit, damit ein einzelnes Keyframe-Paar als Treffer zählt; mindestens 4 Treffer müssen sich auf einen Zeitversatz einigen, bevor zwei Videos gepaart werden. 89% ist für re-encodierte Ausschnitte kalibriert; erhöhen, falls fremde Videos gepaart werden.",
+	"Settings.Row.AiPartialHit.Desc": "Mindestähnlichkeit, damit ein einzelnes Keyframe-Paar als Treffer zählt. Wo sich mehrere Treffer auf eine Position einigen, vergleicht VDF dort die Aufnahmen selbst, einschließlich der Bewegung, und meldet das Paar nur, wenn sie übereinstimmen. 89% ist für re-encodierte Ausschnitte kalibriert; senken, um stärker bearbeitete Clips zu finden, was den Scan verlängert.",
 	"Settings.AiComponents.Ready": "Bereit (ONNX Runtime {0})",
 	"Settings.AiComponents.RuntimeMissing": "Runtime fehlt oder ist veraltet — Download erforderlich",
 	"Settings.AiComponents.ModelMissing": "Modell fehlt — Download erforderlich",

@@ -28,6 +28,7 @@
   "Scan.Stage.AiPrepare": "IA parcial: preparando",
   "Scan.Stage.AiDenseSampling": "IA parcial: amostrando quadros-chave",
   "Scan.Stage.AiPartialCompare": "IA parcial: comparando clipes",
+  "Scan.Stage.AiPartialVerify": "IA parcial: verificando clipes",
   "Scan.Stage.AiPersist": "IA parcial: salvando cache de quadros-chave",
   "Scan.Stage.TrackLanguages": "lendo idiomas das faixas"
 }

@@ -1361,7 +1361,7 @@ namespace VDF.Core.FFTools {
 		/// delivered, or -1 on failure (already logged) - the caller must then discard
 		/// whatever the callbacks produced, matching the old all-or-nothing contract.
 		/// </summary>
-		internal static int StreamDenseAiFrames(string filePath, double intervalSeconds, int maxFrames, bool extendedLogging, Action<byte[]> onFrame, CancellationToken cancelToken = default) {
+		internal static int StreamDenseAiFrames(string filePath, double intervalSeconds, int maxFrames, bool extendedLogging, Action<byte[]> onFrame, CancellationToken cancelToken = default, double? startSeconds = null) {
 			const int frameBytes = AI.OnnxEmbedder.InputSide * AI.OnnxEmbedder.InputSide * 3;
 			var psi = new ProcessStartInfo {
 				FileName = FFmpegPath,
@@ -1375,15 +1375,23 @@ namespace VDF.Core.FFTools {
 			psi.ArgumentList.Add("-hide_banner");
 			psi.ArgumentList.Add("-loglevel"); psi.ArgumentList.Add("error");
 			psi.ArgumentList.Add("-nostdin");
-			psi.ArgumentList.Add("-skip_frame"); psi.ArgumentList.Add("nokey");
+			if (startSeconds is { } start) {
+				psi.ArgumentList.Add("-ss"); psi.ArgumentList.Add(FormattableString.Invariant($"{start:0.###}"));
+			}
+			else {
+				psi.ArgumentList.Add("-skip_frame"); psi.ArgumentList.Add("nokey");
+			}
 			psi.ArgumentList.Add("-an"); psi.ArgumentList.Add("-sn"); psi.ArgumentList.Add("-dn");
 			psi.ArgumentList.Add("-i"); psi.ArgumentList.Add(FFToolsUtils.LongPathFix(filePath));
 			psi.ArgumentList.Add("-vf");
 			// round=up: with the keyframe-only stream, fps' default nearest-rounding emits
 			// ZERO frames for videos whose only keyframe sits at t=0 (short clips) — the
 			// single frame lands between output ticks and is dropped at EOF.
+			// After a seek the first frame rarely sits exactly at 0, and rounding it up to the next
+			// tick would drop tick 0 and move every frame by one interval: start_time keeps it.
+			string timeline = startSeconds != null ? ":start_time=0" : string.Empty;
 			psi.ArgumentList.Add(FormattableString.Invariant(
-				$"fps=1/{intervalSeconds:0.###}:round=up,scale={AI.OnnxEmbedder.InputSide}:{AI.OnnxEmbedder.InputSide}:flags=bicubic,format=rgb24"));
+				$"fps=1/{intervalSeconds:0.###}:round=up{timeline},scale={AI.OnnxEmbedder.InputSide}:{AI.OnnxEmbedder.InputSide}:flags=bicubic,format=rgb24"));
 			psi.ArgumentList.Add("-frames:v"); psi.ArgumentList.Add(maxFrames.ToString(CultureInfo.InvariantCulture));
 			psi.ArgumentList.Add("-f"); psi.ArgumentList.Add("rawvideo");
 			psi.ArgumentList.Add("-pix_fmt"); psi.ArgumentList.Add("rgb24");

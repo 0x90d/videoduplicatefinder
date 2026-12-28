@@ -44,7 +44,7 @@ Visual confirmation decodes frames of both videos for every candidate pair, whic
 VDF can additionally compare videos with neural image embeddings (a [DINOv2](https://github.com/facebookresearch/dinov2) vision model running via [ONNX Runtime](https://onnxruntime.ai/)). The classic comparison stays authoritative — the AI pass only **adds** pairs it is confident about, so enabling it never hides results you would otherwise get. It is good at exactly the cases pixel-based methods miss:
 
 - **Transformed copies** — cropped, mirrored, zoomed, letterboxed, color-graded or otherwise heavily edited versions of the same video. Pairs found this way are marked with an **AI** chip in the results.
-- **Visual partial detection** — finds trimmed cuts and clips contained in longer recordings by matching sampled keyframes with a consistent time offset. Unlike the audio-based partial clip detection above, this also works on silent, muted and re-dubbed videos. Matches appear with the same **Clip Offset** column.
+- **Visual partial detection** — finds trimmed cuts and clips contained in longer recordings by matching sampled keyframes with a consistent time offset, and then comparing the footage itself at that position. Unlike the audio-based partial clip detection above, this also works on silent, muted and re-dubbed videos. Matches appear with the same **Clip Offset** column.
 
 ### Enabling it
 
@@ -55,7 +55,7 @@ Both switches are independent and off by default:
 | AI matching (additional pass) | Settings → Matching | off | Enables the embedding comparison on top of the selected classic mode. |
 | AI similarity threshold (%) | Settings → Matching | 94 | How similar two files' embeddings must be. Lower to ~92 to find more aggressively edited copies at a slightly higher false-positive risk. |
 | Detect partial duplicates visually (AI) | Settings → Partial Clip Detection | off | Dense keyframe matching for trimmed/embedded clips, no audio needed. |
-| AI frame hit threshold (%) | Settings → Partial Clip Detection | 89 | Per-keyframe similarity needed for a hit; at least 4 hits must agree on one time offset before two videos are paired. Raise it if unrelated videos get paired. |
+| AI frame hit threshold (%) | Settings → Partial Clip Detection | 89 | Per-keyframe similarity needed for a hit. Where several hits agree on one position, the footage there is compared, movement included, and only the same footage is reported. Lower it to find more heavily edited clips, at the cost of a longer scan. |
 
 CLI: `--ai-matching`, `--ai-percent`, `--ai-partial`, `--ai-partial-hit-percent`.
 
@@ -63,7 +63,7 @@ CLI: `--ai-matching`, `--ai-percent`, `--ai-partial`, `--ai-partial-hit-percent`
 
 - On first use VDF downloads two components (**~35 MB** once): the [ONNX Runtime](https://github.com/microsoft/onnxruntime) library, taken unchanged from Microsoft's signed package, and the embedding model. Both are checked against a SHA256 that is fixed in VDF. They are stored next to the scan database. The GUI asks before downloading; CLI/Web/Docker download automatically when an AI option is enabled.
 - **Everything runs locally on your CPU.** No cloud services, no accounts, nothing is uploaded — the model analyzes your frames on your machine, full stop.
-- Cost: roughly 50 ms per file during hashing; embeddings are cached in the scan database (~2 KB per file), so rescans stay fast. Visual partial detection keeps its keyframe cache in a separate `DenseEmbeddings.db` sidecar (~25 KB per video) that cleans itself up.
+- Cost: roughly 50 ms per file during hashing; embeddings are cached in the scan database (~2 KB per file), so rescans stay fast. Visual partial detection keeps its keyframe cache in a separate `DenseEmbeddings.db` sidecar (~25 KB per video) that cleans itself up. Comparing the footage takes a few seconds per candidate pair; the outcome is kept in `AiPartialVerifyCache.bin`, which is safe to delete.
 - Supported on Windows, Linux x64/ARM64 and macOS on Apple Silicon. On Macs with an Intel chip VDF works without AI matching, because ONNX Runtime no longer supports them.
 
 ---
@@ -276,7 +276,7 @@ Web settings and login credentials are saved to:
 - Linux: `~/.config/VDF/` (or `$XDG_CONFIG_HOME/VDF/`)
 - macOS: `~/Library/Preferences/VDF/`
 
-The scan database (`ScannedFiles.db`) and the partial clip caches next to it (`PartialClipCache.bin`, `PartialClipVisualCache.bin`) are stored next to the executable if that folder is writable; otherwise they fall back to:
+The scan database (`ScannedFiles.db`) and the partial clip caches next to it (`PartialClipCache.bin`, `PartialClipVisualCache.bin`, `AiPartialVerifyCache.bin`) are stored next to the executable if that folder is writable; otherwise they fall back to:
 - Windows: `%LOCALAPPDATA%\VDF\`
 - Linux: `~/.local/state/VDF/` (or `$XDG_STATE_HOME/VDF/`)
 - macOS: `~/Library/Application Support/VDF/`

@@ -762,7 +762,7 @@
 	"Settings.Row.AiPartial.Title": "Detect partial duplicates visually (AI)",
 	"Settings.Row.AiPartial.Desc": "Finds trimmed cuts and clips inside longer recordings by matching AI keyframe embeddings with a consistent time offset. Unlike the audio-based detection above, this also works on silent, muted or re-dubbed videos. Uses the same AI components; keyframe sampling runs as its own scan phase.",
 	"Settings.Row.AiPartialHit.Title": "AI frame hit threshold",
-	"Settings.Row.AiPartialHit.Desc": "Minimum similarity for a single keyframe pair to count as a hit; at least 4 hits must agree on one time offset before two videos are paired. 89% is calibrated for re-encoded cuts; raise it if unrelated videos get paired.",
+	"Settings.Row.AiPartialHit.Desc": "Minimum similarity for a single keyframe pair to count as a hit. Where several hits agree on one position, VDF compares the footage itself there, movement included, and only reports the pair if it is the same. 89% is calibrated for re-encoded cuts; lower it to find more heavily edited clips, at the cost of a longer scan.",
 	"Settings.AiComponents.Ready": "Ready (ONNX Runtime {0})",
 	"Settings.AiComponents.RuntimeMissing": "Runtime missing or outdated — download required",
 	"Settings.AiComponents.ModelMissing": "Model missing — download required",

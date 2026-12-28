@@ -762,7 +762,7 @@
 	"Settings.Row.AiPartial.Title": "Détecter les doublons partiels visuellement (IA)",
 	"Settings.Row.AiPartial.Desc": "Trouve les extraits coupés et les clips contenus dans des enregistrements plus longs en appariant des embeddings d'images clés avec un décalage temporel cohérent. Contrairement à la détection audio ci-dessus, cela fonctionne aussi sur des vidéos muettes, sans son ou redoublées. Utilise les mêmes composants IA ; l'échantillonnage des images clés constitue une phase de scan distincte.",
 	"Settings.Row.AiPartialHit.Title": "Seuil de correspondance par image (IA)",
-	"Settings.Row.AiPartialHit.Desc": "Similarité minimale pour qu'une paire d'images clés compte comme correspondance ; au moins 4 correspondances doivent s'accorder sur un même décalage temporel avant d'apparier deux vidéos. 89 % est calibré pour des extraits réencodés ; augmentez-le si des vidéos sans rapport sont appariées.",
+	"Settings.Row.AiPartialHit.Desc": "Similarité minimale pour qu'une paire d'images clés compte comme correspondance. Là où plusieurs correspondances s'accordent sur une même position, VDF compare les images elles-mêmes, mouvement compris, et ne signale la paire que si elles sont identiques. 89 % est calibré pour des extraits réencodés ; baissez-le pour trouver des clips plus fortement modifiés, au prix d'un scan plus long.",
 	"Settings.AiComponents.Ready": "Prêt (ONNX Runtime {0})",
 	"Settings.AiComponents.RuntimeMissing": "Runtime manquant ou obsolète — téléchargement requis",
 	"Settings.AiComponents.ModelMissing": "Modèle manquant — téléchargement requis",

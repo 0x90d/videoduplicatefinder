@@ -57,8 +57,8 @@ public class AiPartialMatcherTests {
 	[Fact]
 	public void FewerHitsThanQuorum_DoesNotMatch() {
 		byte[][] sourceFrames = RandomEmbeddings(40, 3);
-		// Only 3 matching frames — one below the required 4 consistent hits.
-		byte[][] clipFrames = sourceFrames.Skip(10).Take(3).ToArray();
+		// Only 2 matching frames — one below the required 3 consistent hits.
+		byte[][] clipFrames = sourceFrames.Skip(10).Take(2).ToArray();
 		var source = new DenseEmbeddingStore.DenseRecord(0, 0, 5f, sourceFrames);
 		var clip = new DenseEmbeddingStore.DenseRecord(0, 0, 5f, clipFrames);
 
@@ -88,6 +88,68 @@ public class AiPartialMatcherTests {
 		var clip = new DenseEmbeddingStore.DenseRecord(0, 0, 5f, clipFrames);
 
 		Assert.False(ScanEngine.TryMatchDenseFrames(source, clip, hitThreshold: 0.89f, out _, out _));
+	}
+
+	/// <summary>
+	/// #947: one clip frame that looks like a whole stretch of the source (a set, a title card) used
+	/// to count once per source frame and filled the quorum alone.
+	/// </summary>
+	[Fact]
+	public void OneRepetitiveScene_IsOneHit() {
+		byte[][] sourceFrames = RandomEmbeddings(40, 6);
+		byte[][] clipFrames = RandomEmbeddings(15, 7);
+		for (int i = 10; i < 20; i++)
+			sourceFrames[i] = clipFrames[5];
+
+		Assert.False(Match(5f, sourceFrames, clipFrames, out _));
+	}
+
+	/// <summary>The clip has to fit into the source: no hits before its start or past its end.</summary>
+	[Fact]
+	public void AClipThatWouldRunPastTheSource_DoesNotMatch() {
+		byte[][] sourceFrames = RandomEmbeddings(40, 8);
+		byte[][] clipFrames = RandomEmbeddings(30, 9);
+		// The first five clip frames look like the last five of the source.
+		for (int i = 0; i < 5; i++)
+			clipFrames[i] = sourceFrames[35 + i];
+
+		Assert.False(Match(5f, sourceFrames, clipFrames, out _));
+	}
+
+	/// <summary>A few frames of a long clip are chance: at least a tenth of them has to agree.</summary>
+	[Theory]
+	[InlineData(60, 4, false)]
+	[InlineData(60, 6, true)]
+	[InlineData(10, 3, true)]
+	[InlineData(10, 2, false)]
+	public void AShareOfTheClipHasToAgree(int clipLength, int agreeing, bool expected) {
+		byte[][] sourceFrames = RandomEmbeddings(200, 10);
+		byte[][] clipFrames = RandomEmbeddings(clipLength, 11);
+		for (int i = 0; i < agreeing; i++)
+			clipFrames[i * (clipLength / agreeing)] = sourceFrames[50 + i * (clipLength / agreeing)];
+
+		Assert.Equal(expected, Match(5f, sourceFrames, clipFrames, out int offset));
+		if (expected)
+			Assert.Equal(250, offset);
+	}
+
+	/// <summary>A few look-alikes elsewhere must not pull the position away from where most frames agree.</summary>
+	[Fact]
+	public void ThePositionMostFramesAgreeOn_Wins() {
+		byte[][] sourceFrames = RandomEmbeddings(100, 12);
+		byte[][] clipFrames = sourceFrames.Skip(70).Take(12).ToArray();
+		for (int i = 0; i < 5; i++)
+			sourceFrames[10 + i] = clipFrames[i];
+
+		Assert.True(Match(5f, sourceFrames, clipFrames, out int offset));
+		Assert.Equal(350, offset);
+	}
+
+	static bool Match(float interval, byte[][] source, byte[][] clip, out int offset) {
+		var s = new DenseEmbeddingStore.DenseRecord(0, 0, interval, source);
+		var c = new DenseEmbeddingStore.DenseRecord(0, 0, interval, clip);
+		return ScanEngine.TryMatchDenseFrames(s, c, ScanEngine.ComputeDenseSignatures(s), ScanEngine.ComputeDenseSignatures(c),
+			0.89f, EmbeddingMath.SignatureHammingBound(0.89f), out _, out offset);
 	}
 
 	const int RgbFrameBytes = 224 * 224 * 3;

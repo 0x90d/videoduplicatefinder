@@ -28,6 +28,7 @@
   "Scan.Stage.AiPrepare": "الذكاء الاصطناعي الجزئي: جارٍ التحضير",
   "Scan.Stage.AiDenseSampling": "الذكاء الاصطناعي الجزئي: أخذ عينات من الإطارات الرئيسية",
   "Scan.Stage.AiPartialCompare": "الذكاء الاصطناعي الجزئي: مطابقة المقاطع",
+  "Scan.Stage.AiPartialVerify": "الذكاء الاصطناعي الجزئي: التحقق من المقاطع",
   "Scan.Stage.AiPersist": "الذكاء الاصطناعي الجزئي: حفظ ذاكرة الإطارات الرئيسية المؤقتة",
   "Scan.Stage.TrackLanguages": "قراءة لغات المسارات"
 }

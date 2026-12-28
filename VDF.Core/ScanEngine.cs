@@ -2744,13 +2744,15 @@ namespace VDF.Core {
 		internal List<(int sourceIdx, int clipIdx, float sim, double offsetSec)> RunPartialClipVisualGate(
 			List<FileEntry> videos,
 			List<(int sourceIdx, int clipIdx, float sim, double offsetSec)> candidates,
-			Func<FileEntry, FileEntry, double, PartialClipFrameCache, (bool pass, float visualSim)> verify) {
+			Func<FileEntry, FileEntry, double, PartialClipFrameCache, (bool pass, float visualSim)> verify,
+			bool aiPass = false) {
 
+			string name = aiPass ? "AI partial detection" : "Partial clip detection";
 			var byClip = candidates
 				.GroupBy(m => m.clipIdx)
 				.Select(g => g.OrderBy(m => m.sourceIdx).ToList())
 				.ToList();
-			InitProgress(byClip.Count, T("Scan.Stage.PartialVisualVerify"));
+			InitProgress(byClip.Count, T(aiPass ? "Scan.Stage.AiPartialVerify" : "Scan.Stage.PartialVisualVerify"));
 
 			int pairsVerified = 0;
 			int dropped = 0;
@@ -2775,8 +2777,10 @@ namespace VDF.Core {
 						// Files whose frame decoding previously failed - or took the whole process
 						// down (#863: quarantined via the crash journal) - must not be decoded
 						// again. Keep the assignment: exactly like the no-frames case inside
-						// VerifyPartialClipVisually, the audio match alone decides.
-						if (PartialVerifyDecodeBlocked(source, clip)) {
+						// VerifyPartialClipVisually, the audio match alone decides. The AI pass has no
+						// audio to fall back on, and decodes in a process of its own that cannot
+						// take VDF down.
+						if (!aiPass && PartialVerifyDecodeBlocked(source, clip)) {
 							verified.Add(a);
 							break;
 						}
@@ -2788,7 +2792,7 @@ namespace VDF.Core {
 							break;
 						}
 						Interlocked.Increment(ref dropped);
-						if (Settings.ExtendedFFToolsLogging)
+						if (Settings.ExtendedFFToolsLogging && !aiPass)
 							Logger.Instance.Info($"[Partial] Visual gate dropped {System.IO.Path.GetFileName(clip.Path)} in {System.IO.Path.GetFileName(source.Path)}: visualSim={visualSim:P1} (threshold {Settings.PartialClipVisualThreshold:P0})");
 					}
 					IncrementProgress(System.IO.Path.GetFileName(clip.Path));
@@ -2796,7 +2800,7 @@ namespace VDF.Core {
 			}
 			catch (OperationCanceledException) { }
 			var kept = verified.OrderBy(a => a.Item1).ThenBy(a => a.Item2).ToList();
-			Logger.Instance.Info($"Partial clip detection: visual gate checked {byClip.Count} clip(s), verified {pairsVerified} pair(s), kept {kept.Count}, dropped {dropped}");
+			Logger.Instance.Info($"{name}: visual gate checked {byClip.Count} clip(s), verified {pairsVerified} pair(s), kept {kept.Count}, dropped {dropped}");
 			return kept;
 		}
 

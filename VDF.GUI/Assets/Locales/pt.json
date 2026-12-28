@@ -762,7 +762,7 @@
 	"Settings.Row.AiPartial.Title": "Detectar duplicatas parciais visualmente (IA)",
 	"Settings.Row.AiPartial.Desc": "Encontra cortes e clipes dentro de gravações mais longas emparelhando embeddings de quadros-chave com um deslocamento de tempo consistente. Ao contrário da detecção por áudio acima, também funciona com vídeos mudos, silenciados ou redublados. Usa os mesmos componentes de IA; a amostragem de quadros-chave roda como uma fase própria do escaneamento.",
 	"Settings.Row.AiPartialHit.Title": "Limite de acerto por quadro (IA)",
-	"Settings.Row.AiPartialHit.Desc": "Similaridade mínima para que um par de quadros-chave conte como acerto; pelo menos 4 acertos precisam concordar em um mesmo deslocamento de tempo antes de dois vídeos serem emparelhados. 89% está calibrado para cortes recodificados; aumente se vídeos sem relação forem emparelhados.",
+	"Settings.Row.AiPartialHit.Desc": "Similaridade mínima para que um par de quadros-chave conte como acerto. Onde vários acertos concordam em uma mesma posição, o VDF compara as próprias imagens ali, incluindo o movimento, e só informa o par se forem as mesmas. 89% está calibrado para cortes recodificados; diminua para encontrar clipes mais editados, ao custo de uma varredura mais longa.",
 	"Settings.AiComponents.Ready": "Pronto (ONNX Runtime {0})",
 	"Settings.AiComponents.RuntimeMissing": "Runtime ausente ou desatualizado — download necessário",
 	"Settings.AiComponents.ModelMissing": "Modelo ausente — download necessário",

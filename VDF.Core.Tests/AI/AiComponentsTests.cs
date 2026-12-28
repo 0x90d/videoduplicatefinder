@@ -19,6 +19,7 @@ using VDF.Core.AI;
 
 namespace VDF.Core.Tests.AI;
 
+[Collection("DatabaseUtils")] // AiPartialVerificationScanTests redirects the same model path
 public class AiComponentsTests {
 
 	[Fact]

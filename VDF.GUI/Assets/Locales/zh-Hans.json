@@ -762,7 +762,7 @@
 	"Settings.Row.AiPartial.Title": "视觉检测部分重复（AI）",
 	"Settings.Row.AiPartial.Desc": "通过以一致的时间偏移匹配 AI 关键帧嵌入，找出较长录像中的剪辑片段和裁剪版本。与上方基于音频的检测不同，它也适用于无声、静音或重新配音的视频。使用相同的 AI 组件；关键帧采样作为独立的扫描阶段运行。",
 	"Settings.Row.AiPartialHit.Title": "AI 帧命中阈值",
-	"Settings.Row.AiPartialHit.Desc": "单个关键帧对计为命中所需的最低相似度；至少需要 4 个命中在同一时间偏移上一致，两个视频才会被配对。89% 是针对重新编码的剪辑校准的值；如果无关视频被配对，请调高。",
+	"Settings.Row.AiPartialHit.Desc": "单个关键帧对计为命中所需的最低相似度。当多个命中指向同一位置时，VDF 会在该处比较画面本身（包括运动），只有画面相同才会报告这一对。89% 是针对重新编码的剪辑校准的值；调低可找到编辑幅度更大的片段，但扫描时间会更长。",
 	"Settings.AiComponents.Ready": "就绪（ONNX Runtime {0}）",
 	"Settings.AiComponents.RuntimeMissing": "运行时缺失或过期——需要下载",
 	"Settings.AiComponents.ModelMissing": "模型缺失——需要下载",

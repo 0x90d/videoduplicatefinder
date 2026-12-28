@@ -762,7 +762,7 @@
 	"Settings.Row.AiPartial.Title": "Detectar duplicados parciales visualmente (IA)",
 	"Settings.Row.AiPartial.Desc": "Encuentra recortes y clips dentro de grabaciones más largas emparejando embeddings de fotogramas clave con un desfase temporal consistente. A diferencia de la detección por audio de arriba, también funciona con videos mudos, silenciados o redoblados. Usa los mismos componentes de IA; el muestreo de fotogramas clave corre como fase propia del escaneo.",
 	"Settings.Row.AiPartialHit.Title": "Umbral de acierto por fotograma (IA)",
-	"Settings.Row.AiPartialHit.Desc": "Similitud mínima para que un par de fotogramas clave cuente como acierto; al menos 4 aciertos deben coincidir en un mismo desfase temporal antes de emparejar dos videos. 89% está calibrado para recortes recodificados; súbelo si se emparejan videos sin relación.",
+	"Settings.Row.AiPartialHit.Desc": "Similitud mínima para que un par de fotogramas clave cuente como acierto. Donde varios aciertos coinciden en una misma posición, VDF compara allí las propias imágenes, incluido el movimiento, y solo notifica el par si son las mismas. 89% está calibrado para recortes recodificados; bájalo para encontrar clips más editados, a costa de un escaneo más largo.",
 	"Settings.AiComponents.Ready": "Listo (ONNX Runtime {0})",
 	"Settings.AiComponents.RuntimeMissing": "Falta el runtime o está desactualizado — se requiere descarga",
 	"Settings.AiComponents.ModelMissing": "Falta el modelo — se requiere descarga",

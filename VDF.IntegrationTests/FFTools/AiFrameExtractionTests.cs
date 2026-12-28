@@ -259,4 +259,26 @@ public class AiFrameExtractionTests {
 
 		Assert.False(engine.CheckIfDuplicate(same1, null, null, different, out _, out _));
 	}
+
+	/// <summary>
+	/// #947: the footage check compares two files frame by frame, so a frame must show the moment
+	/// it was asked for, also between keyframes. Half a second off, a real clip no longer matches.
+	/// </summary>
+	[SkippableTheory]
+	[InlineData(0)]
+	[InlineData(3.25)]
+	[InlineData(7.1)]
+	[InlineData(12.75)]
+	public void DenseFramesFromAStartTime_ShowExactlyTheseMoments(double start) {
+		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
+		string video = Path.Combine(_fixture.TempDir, $"clock_{Guid.NewGuid():N}.mp4");
+		Assert.True(TestVideoGenerator.GenerateH264_BrightnessClock(FfmpegEngine.FFmpegPath, video));
+
+		var halfSeconds = new List<int>();
+		int count = FfmpegEngine.StreamDenseAiFrames(video, 0.5, 11, extendedLogging: false,
+			frame => halfSeconds.Add((int)Math.Round((frame[1] / 1.164 + 16 - 20) / 5)), startSeconds: start);
+
+		Assert.Equal(11, count);
+		Assert.Equal(Enumerable.Range(0, 11).Select(i => (int)((start + i * 0.5) * 2)), halfSeconds);
+	}
 }

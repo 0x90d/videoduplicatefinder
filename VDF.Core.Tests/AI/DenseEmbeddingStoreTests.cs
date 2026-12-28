@@ -19,6 +19,7 @@ using VDF.Core.Utils;
 
 namespace VDF.Core.Tests.AI;
 
+[Collection("DatabaseUtils")] // AiPartialVerificationScanTests redirects the same sidecar
 public class DenseEmbeddingStoreTests : IDisposable {
 	readonly string tempDir;
 

@@ -762,7 +762,7 @@
 	"Settings.Row.AiPartial.Title": "부분 중복을 시각적으로 감지(AI)",
 	"Settings.Row.AiPartial.Desc": "AI 키프레임 임베딩을 일관된 시간 오프셋으로 매칭하여 긴 녹화 속의 잘린 컷과 클립을 찾습니다. 위의 오디오 기반 감지와 달리 무음이거나 음소거되었거나 더빙이 바뀐 동영상에도 작동합니다. 동일한 AI 구성 요소를 사용하며, 키프레임 샘플링은 별도의 스캔 단계로 실행됩니다.",
 	"Settings.Row.AiPartialHit.Title": "AI 프레임 히트 임계값",
-	"Settings.Row.AiPartialHit.Desc": "키프레임 쌍 하나가 히트로 집계되기 위한 최소 유사도입니다. 두 동영상이 짝지어지려면 최소 4개의 히트가 하나의 시간 오프셋에 일치해야 합니다. 89%는 재인코딩된 컷에 맞춰 보정된 값이며, 무관한 동영상이 짝지어지면 높이세요.",
+	"Settings.Row.AiPartialHit.Desc": "키프레임 쌍 하나가 히트로 집계되기 위한 최소 유사도입니다. 여러 히트가 한 위치에서 일치하면 VDF가 그 위치의 실제 화면을 움직임까지 비교하고, 같은 영상일 때만 쌍으로 보고합니다. 89%는 재인코딩된 컷에 맞춰 보정된 값입니다. 더 많이 편집된 클립을 찾으려면 낮추세요. 대신 스캔이 길어집니다.",
 	"Settings.AiComponents.Ready": "준비됨 (ONNX Runtime {0})",
 	"Settings.AiComponents.RuntimeMissing": "런타임이 없거나 오래됨 — 다운로드 필요",
 	"Settings.AiComponents.ModelMissing": "모델 없음 — 다운로드 필요",
