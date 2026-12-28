@@ -51,10 +51,12 @@ else {
                 <div class="dropdown-overlay" @onclick="() => _autoSelectOpen = false"></div>
                 <div class="dropdown-menu">
                     <button @onclick="() => AutoSelect(AutoSelectMode.LowestQuality)">Lowest quality</button>
-                    <button @onclick="() => AutoSelect(AutoSelectMode.SmallestFile)">Smallest file</button>
+                    <button @onclick="() => AutoSelect(AutoSelectMode.SmallestFile)">Smallest files (keep largest)</button>
+                    <button @onclick="() => AutoSelect(AutoSelectMode.LargestFile)" title="Groups with a partial clip are left alone: their smallest file is only an excerpt">Largest files (keep smallest)</button>
                     <button @onclick="() => AutoSelect(AutoSelectMode.Oldest)">Oldest (keep newest)</button>
                     <button @onclick="() => AutoSelect(AutoSelectMode.Newest)">Newest (keep oldest)</button>
                     <button @onclick="() => AutoSelect(AutoSelectMode.HundredPercentEqual)">100% equal groups</button>
+                    <button @onclick="() => AutoSelect(AutoSelectMode.IdenticalExceptSize)" title="Only files with the same duration, resolution, formats, bitrate and frame rate">100% identical except size (keep smallest)</button>
                     <hr />
                     <button @onclick="InvertSelection">Invert selection</button>
                     <button @onclick="ClearSelection">Deselect all</button>
@@ -562,7 +564,6 @@ else {
     const string MetricFps = "fps";
     const string MetricSize = "size";
 
-    enum AutoSelectMode { LowestQuality, SmallestFile, Oldest, Newest, HundredPercentEqual }
 
     protected override void OnInitialized() =>
         Scan.StateChanged += OnStateChanged;
@@ -865,10 +866,7 @@ else {
     // === QoL: Keep Best ===
     void KeepBest(List<DuplicateItem> items) {
         if (items.Count < 2) return;
-        var keeper = PickHighestQuality(items);
-        foreach (var item in items)
-            if (item.Path != keeper.Path)
-                _selected.Add(item);
+        AutoSelection.SelectAllBut(PickHighestQuality(items), items, _selected);
     }
 
     // === QoL: Sort Within Group ===
@@ -1023,39 +1021,7 @@ else {
     // === Auto-select ===
     void AutoSelect(AutoSelectMode mode) {
         _autoSelectOpen = false;
-        var all = Scan.Duplicates;
-        var processed = new HashSet<Guid>();
-
-        if (mode == AutoSelectMode.HundredPercentEqual) {
-            foreach (var grp in all.GroupBy(d => d.GroupId)) {
-                var items = grp.ToList();
-                if (items.All(i => i.Similarity >= 100f)) {
-                    for (int i = 1; i < items.Count; i++)
-                        _selected.Add(items[i]);
-                }
-            }
-            return;
-        }
-
-        foreach (var first in all) {
-            if (processed.Contains(first.GroupId)) continue;
-            var groupItems = all.Where(d => d.GroupId == first.GroupId).ToList();
-            if (groupItems.Count < 2) { processed.Add(first.GroupId); continue; }
-
-            DuplicateItem keeper = mode switch {
-                AutoSelectMode.LowestQuality => PickHighestQuality(groupItems),
-                AutoSelectMode.SmallestFile  => groupItems.OrderByDescending(d => d.SizeLong).First(),
-                AutoSelectMode.Oldest        => groupItems.OrderByDescending(d => d.DateCreated).First(),
-                AutoSelectMode.Newest        => groupItems.OrderBy(d => d.DateCreated).First(),
-                _                            => groupItems[0]
-            };
-
-            foreach (var item in groupItems)
-                if (item.Path != keeper.Path)
-                    _selected.Add(item);
-
-            processed.Add(first.GroupId);
-        }
+        AutoSelection.Apply(Scan.Duplicates.ToList(), mode, PickHighestQuality, _selected);
     }
 
     static readonly VDF.Core.Utils.QualityRanker.Criterion<DuplicateItem>[] WebCriteria = {

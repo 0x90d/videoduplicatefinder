@@ -277,16 +277,9 @@ namespace VDF.GUI.ViewModels {
 		public bool EqualsButSize(DuplicateItemVM other) {
 			if (ReferenceEquals(null, other)) return false;
 			if (ReferenceEquals(this, other)) return true;
-			return ItemInfo.GroupId.Equals(other.ItemInfo.GroupId) &&
-				   ItemInfo.Duration.Equals(other.ItemInfo.Duration) &&
-				   ItemInfo.FrameSizeInt == other.ItemInfo.FrameSizeInt &&
-				   string.Equals(ItemInfo.Format, other.ItemInfo.Format) &&
-				   string.Equals(ItemInfo.AudioFormat, other.ItemInfo.AudioFormat) &&
-				   string.Equals(ItemInfo.AudioChannel, other.ItemInfo.AudioChannel) &&
-				   ItemInfo.AudioSampleRate == other.ItemInfo.AudioSampleRate &&
-				   ItemInfo.BitRateKbs == other.ItemInfo.BitRateKbs &&
-				   ItemInfo.Fps.Equals(other.ItemInfo.Fps);
+			return ItemInfo.IsIdenticalExceptSize(other.ItemInfo);
 		}
+		/// <summary>In the same group, nothing else: whatever the files' properties are.</summary>
 		public bool EqualsButQuality(DuplicateItemVM other) {
 			if (ReferenceEquals(null, other)) return false;
 			if (ReferenceEquals(this, other)) return true;

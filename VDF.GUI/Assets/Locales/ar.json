@@ -254,6 +254,7 @@
 	"MainWindow.Selection.SavedExpressions": "التعبيرات المحفوظة",
 	"MainWindow.Selection.CheckIdenticalExceptSizeKeepSmallest": "تحديد المتطابق بنسبة 100% باستثناء الحجم (الاحتفاظ بالأصغر)",
 	"MainWindow.Selection.CheckIdenticalKeepFirst": "تحديد المتطابق بنسبة 100% (الاحتفاظ بالأول)",
+	"MainWindow.Selection.CheckLargest": "تحديد الأكبر (الاحتفاظ بالأصغر)",
 	"MainWindow.Selection.CheckLowestQuality": "تحديد الأقل جودة",
 	"MainWindow.Selection.CheckMissingFiles": "تحديد الملفات المفقودة (لم تعد موجودة على القرص)",
 	"MainWindow.Selection.CheckNewest": "تحديد الأحدث",

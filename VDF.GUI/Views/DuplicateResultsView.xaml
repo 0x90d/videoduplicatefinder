@@ -337,6 +337,9 @@
               <MenuItem
                   Command="{Binding CheckNewestCommand}"
                   Header="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Selection.CheckNewest]}" />
+              <MenuItem
+                  Command="{Binding CheckLargestCommand}"
+                  Header="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Selection.CheckLargest]}" />
               <MenuItem IsEnabled="False" FontSize="11"
                   Header="{Binding Source={x:Static local:App.Lang}, Path=[Results.AutoSelect.AcrossResults]}" />
               <MenuItem

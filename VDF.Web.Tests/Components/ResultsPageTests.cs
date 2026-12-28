@@ -27,6 +27,7 @@ namespace VDF.Web.Tests.Components;
 [Collection("WebSettingsOverride")]
 public sealed class ResultsPageTests : BunitContext {
 	readonly ScanService scan;
+	readonly string folder = Directory.CreateTempSubdirectory("vdf-web-results-").FullName;
 
 	public ResultsPageTests() {
 		WebSettingsService.TestOverrideSettingsPath =
@@ -41,6 +42,7 @@ public sealed class ResultsPageTests : BunitContext {
 	protected override void Dispose(bool disposing) {
 		base.Dispose(disposing);
 		scan.Dispose();
+		try { Directory.Delete(folder, true); } catch (IOException) { }
 		WebSettingsService.TestOverrideSettingsPath = null;
 	}
 
@@ -118,6 +120,93 @@ public sealed class ResultsPageTests : BunitContext {
 		Assert.Equal("GER", rows["Subs"]);
 		Assert.DoesNotContain("Audio", LabelsOf("plain.mp4"));
 		Assert.DoesNotContain("Subs", LabelsOf("plain.mp4"));
+	}
+
+	// === #973: the Select menu ===
+
+	DuplicateItem SeedSized(string name, Guid group, long size, int height = 1080, DuplicateFlags flags = DuplicateFlags.None, bool deleted = false) {
+		var item = Seed(name, group, flags);
+		item.Path = Path.Combine(folder, name);
+		if (!deleted) File.WriteAllText(item.Path, name);
+		item.SizeLong = size;
+		item.FrameSizeInt = height;
+		item.Format = "h264";
+		return item;
+	}
+
+	/// <summary>Picks entries of the Select menu one after the other; returns the names of the selected files.</summary>
+	static string[] Select(IRenderedComponent<VDF.Web.Components.Pages.Results> page, params string[] entries) {
+		foreach (string entry in entries) {
+			page.FindAll(".dropdown-wrap > button").Single(b => b.TextContent.StartsWith("Select")).Click();
+			page.FindAll(".dropdown-menu button").Single(b => b.TextContent == entry).Click();
+		}
+		return page.FindAll(".dup-card.selected").Select(c => c.QuerySelector(".card-filename")!.TextContent.Trim()).Order(StringComparer.Ordinal).ToArray();
+	}
+
+	const string KeepLargest = "Smallest files (keep largest)", KeepSmallest = "Largest files (keep smallest)",
+		IdenticalKeepSmallest = "100% identical except size (keep smallest)";
+
+	[Theory]
+	[InlineData(KeepLargest, "large.mp4")]
+	[InlineData(KeepSmallest, "small.mp4")]
+	public void SelectMenu_BySize_LeavesTheNamedFileOfEveryGroup(string entry, string kept) {
+		Guid a = Guid.NewGuid(), b = Guid.NewGuid();
+		SeedSized("medium.mp4", a, 200);
+		SeedSized("small.mp4", a, 100);
+		SeedSized("large.mp4", a, 300);
+		SeedSized("other-large.mp4", b, 30);
+		SeedSized("other-small.mp4", b, 10);
+
+		string[] selected = Select(RenderPage(), entry);
+
+		string[] all = ["large.mp4", "medium.mp4", "other-large.mp4", "other-small.mp4", "small.mp4"];
+		Assert.Equal(all.Except([kept, "other-" + kept]), selected);
+	}
+
+	[Fact]
+	public void SelectMenu_KeepLargestThenKeepSmallest_NeverSelectsAWholePair() {
+		Guid group = Guid.NewGuid();
+		SeedSized("small.mp4", group, 100);
+		SeedSized("large.mp4", group, 300);
+
+		Assert.Equal(["large.mp4"], Select(RenderPage(), KeepLargest, KeepSmallest));
+	}
+
+	[Fact]
+	public void SelectMenu_IdenticalExceptSize_LeavesFilesOfOtherQualityAlone() {
+		Guid group = Guid.NewGuid();
+		SeedSized("original-4k.mp4", group, 900, height: 2160);
+		SeedSized("copy.mp4", group, 200);
+		SeedSized("copy-smaller.mp4", group, 190);
+		SeedSized("tiny-480p.mp4", group, 50, height: 480);
+		Guid different = Guid.NewGuid();
+		SeedSized("x-1080p.mp4", different, 200);
+		SeedSized("x-480p.mp4", different, 50, height: 480);
+
+		Assert.Equal(["copy.mp4"], Select(RenderPage(), IdenticalKeepSmallest));
+	}
+
+	[Fact]
+	public void SelectMenu_KeepSmallest_KeepsNoExcerptAndNoEmptyFile() {
+		Guid clips = Guid.NewGuid(), broken = Guid.NewGuid();
+		SeedSized("film.mp4", clips, 900);
+		SeedSized("excerpt.mp4", clips, 50, flags: DuplicateFlags.PartialClip);
+		SeedSized("empty.mp4", broken, 0);
+		SeedSized("good.mp4", broken, 100);
+		SeedSized("bigger.mp4", broken, 200);
+
+		Assert.Equal(["bigger.mp4", "empty.mp4"], Select(RenderPage(), KeepSmallest));
+	}
+
+	[Theory]
+	[InlineData(KeepSmallest)]
+	[InlineData(IdenticalKeepSmallest)]
+	public void SelectMenu_KeepSmallest_NeverCountsOnADeletedFile(string entry) {
+		Guid group = Guid.NewGuid();
+		SeedSized("deleted.mp4", group, 10, deleted: true);
+		SeedSized("last-copy.mp4", group, 200);
+
+		Assert.DoesNotContain("last-copy.mp4", Select(RenderPage(), entry));
 	}
 
 	// === #926: Compare metadata ===

@@ -174,6 +174,21 @@ namespace VDF.Core.ViewModels {
 			codec.Equals("webp", StringComparison.OrdinalIgnoreCase) ||
 			codec.Equals("tiff", StringComparison.OrdinalIgnoreCase));
 
+		/// <summary>
+		/// Whether both files are in one group and agree in everything shown about them but the
+		/// size: what "100% identical except size" means wherever it is offered.
+		/// </summary>
+		public bool IsIdenticalExceptSize(DuplicateItem other) =>
+			GroupId.Equals(other.GroupId) &&
+			Duration.Equals(other.Duration) &&
+			FrameSizeInt == other.FrameSizeInt &&
+			string.Equals(Format, other.Format) &&
+			string.Equals(AudioFormat, other.AudioFormat) &&
+			string.Equals(AudioChannel, other.AudioChannel) &&
+			AudioSampleRate == other.AudioSampleRate &&
+			BitRateKbs == other.BitRateKbs &&
+			Fps.Equals(other.Fps);
+
 		public Guid GroupId { get; set; }
 		/// <summary>Encoded thumbnails (JPEG bytes; or the shared placeholder bytes when extraction failed).</summary>
 		[JsonIgnore]

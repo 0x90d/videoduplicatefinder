@@ -148,14 +148,36 @@ namespace VDF.GUI.ViewModels {
 
 		public ReactiveCommand<Unit, Unit> CheckWhenIdenticalButSizeCommand => ReactiveCommand.Create(() => {
 			using var undoBatch = BeginSelectionUndoBatch();
-			ForEachGroupCluster(ScopedDuplicates(), (d, first) => d.EqualsButQuality(first), (first, cluster) => {
-				cluster.Add(first);
-				cluster = cluster.OrderBy(s => s.ItemInfo.SizeLong).ToList();
-				cluster[0].Checked = false;
-				for (int i = 1; i < cluster.Count; i++)
-					cluster[i].Checked = true;
-			});
+			CheckAllButSmallest(ScopedDuplicates(), identicalOnly: true, d => d.IsTombstone);
 		});
+
+		public ReactiveCommand<Unit, Unit> CheckLargestCommand => ReactiveCommand.Create(() => {
+			using var undoBatch = BeginSelectionUndoBatch();
+			CheckAllButSmallest(ScopedDuplicates(), identicalOnly: false, d => d.IsTombstone);
+		});
+
+		/// <summary>
+		/// Checks every file of a group but the smallest. With <paramref name="identicalOnly"/> only
+		/// among files that differ in nothing but their size: from 4.0 to 4.2.0 the command that
+		/// promises this compared the group alone and checked a 4K original next to a 480p copy (#973).
+		/// Without it, groups with a partial clip are left alone, since there the smallest file is an
+		/// excerpt and the rest of the video would be lost. "Already deleted" entries are never the
+		/// file that is kept, or the last real copy would be checked for deletion.
+		/// </summary>
+		internal static void CheckAllButSmallest(IEnumerable<DuplicateItemVM> scoped, bool identicalOnly, Func<DuplicateItemVM, bool> isTombstone) {
+			if (!identicalOnly)
+				scoped = scoped.GroupBy(d => d.ItemInfo.GroupId)
+					.Where(g => !g.Any(d => d.ItemInfo.Flags.HasFlag(DuplicateFlags.PartialClip)))
+					.SelectMany(g => g);
+			ForEachGroupCluster(scoped, (d, first) => identicalOnly ? d.EqualsButSize(first) : d.EqualsButQuality(first), (first, cluster) => {
+				cluster.Insert(0, first);
+				// A file of unknown or zero size is no copy worth keeping.
+				var keep = cluster.OrderBy(d => d.ItemInfo.SizeLong <= 0).ThenBy(d => d.ItemInfo.SizeLong).FirstOrDefault(d => !isTombstone(d));
+				if (keep == null) return;
+				foreach (var dup in cluster)
+					dup.Checked = !ReferenceEquals(dup, keep);
+			});
+		}
 
 		public ReactiveCommand<Unit, Unit> CheckOldestCommand => ReactiveCommand.Create(() => {
 			using var undoBatch = BeginSelectionUndoBatch();

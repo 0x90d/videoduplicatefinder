@@ -70,6 +70,34 @@ public sealed class ResultsGroupActionTests : IDisposable {
 		Assert.False(a.Checked || b.Checked || c.Checked);
 	});
 
+	/// <summary>#973: the entry exists in the Auto-select menu, with a text, and does what it says.</summary>
+	[Fact]
+	public Task AutoSelectMenu_CheckLargest_LeavesTheSmallestFile() => HeadlessUi.Run(() => {
+		var vm = new MainWindowVM();
+		Guid group = Guid.NewGuid();
+		var small = Add(vm, group, "small.mp4");
+		var large = Add(vm, group, "large.mp4");
+		large.ItemInfo.SizeLong = 1000;
+		vm.RebuildResultsList();
+		var view = new VDF.GUI.Views.DuplicateResultsView { DataContext = vm };
+		var window = HeadlessUi.Show(view);
+		try {
+			var button = view.FindControl<Button>("AutoSelectButton")!;
+			button.Flyout!.ShowAt(button);
+			Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+			var item = Assert.Single(((MenuFlyout)button.Flyout).Items.OfType<MenuItem>(), i => i.Header as string == App.Lang["MainWindow.Selection.CheckLargest"]);
+
+			item.Command!.Execute(null);
+
+			Assert.Equal("Check Largest (Keep Smallest)", item.Header);
+			Assert.True(large.Checked);
+			Assert.False(small.Checked);
+		}
+		finally {
+			window.Close();
+		}
+	});
+
 	[Fact]
 	public Task HideGroupsWithOneFileLeft_HidesGroupsOfOneFileAndItsDeletedTwins() => HeadlessUi.Run(() => {
 		var vm = new MainWindowVM();

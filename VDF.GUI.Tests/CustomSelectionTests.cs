@@ -51,6 +51,59 @@ namespace VDF.GUI.Tests {
 			return data;
 		}
 
+		// ---- keep the smallest (#973) ----
+
+		static string[] CheckedAfterKeepSmallest(bool identicalOnly, params DuplicateItemVM[] items) {
+			MainWindowVM.CheckAllButSmallest(items, identicalOnly, d => d.ItemInfo.Path.StartsWith("deleted"));
+			return items.Where(i => i.Checked).Select(i => i.ItemInfo.Path).ToArray();
+		}
+
+		/// <summary>The menu promises "100% identical except size", but checked the 4K original of a 480p copy.</summary>
+		[Fact]
+		public void KeepSmallest_IdenticalOnly_LeavesFilesOfOtherQualityAlone() {
+			var g = Guid.NewGuid();
+			var other = Guid.NewGuid();
+
+			Assert.Equal(new[] { "copy" }, CheckedAfterKeepSmallest(true,
+				Item(g, "4k", size: 900, frameSizeInt: 6000),
+				Item(g, "copy", size: 200, frameSizeInt: 3000),
+				Item(g, "copy-smaller", size: 190, frameSizeInt: 3000),
+				Item(g, "480p", size: 50, frameSizeInt: 1334),
+				Item(other, "x-1080p", size: 200, frameSizeInt: 3000),
+				Item(other, "x-480p", size: 50, frameSizeInt: 1334)));
+		}
+
+		[Fact]
+		public void KeepSmallest_ChecksEverythingElse_AndUnchecksTheKeptFile() {
+			var g = Guid.NewGuid();
+
+			Assert.Equal(new[] { "4k", "1080p", "empty" }, CheckedAfterKeepSmallest(false,
+				Item(g, "4k", size: 900, frameSizeInt: 6000),
+				Item(g, "480p", size: 50, frameSizeInt: 1334, @checked: true),
+				Item(g, "1080p", size: 200, frameSizeInt: 3000),
+				Item(g, "empty", size: 0)));
+		}
+
+		[Fact]
+		public void KeepSmallest_LeavesAGroupWithAPartialClipAlone() {
+			var g = Guid.NewGuid();
+			var clip = Item(g, "excerpt", size: 50);
+			clip.ItemInfo.Flags = VDF.Core.DuplicateFlags.PartialClip;
+
+			Assert.Empty(CheckedAfterKeepSmallest(false, Item(g, "film", size: 900), clip));
+		}
+
+		[Theory]
+		[InlineData(true)]
+		[InlineData(false)]
+		public void KeepSmallest_NeverCountsOnADeletedFile(bool identicalOnly) {
+			var g = Guid.NewGuid();
+
+			Assert.DoesNotContain("last-copy", CheckedAfterKeepSmallest(identicalOnly,
+				Item(g, "deleted", size: 10), Item(g, "last-copy", size: 200)));
+			Assert.Empty(CheckedAfterKeepSmallest(identicalOnly, Item(g, "deleted1", size: 10), Item(g, "deleted2", size: 200)));
+		}
+
 		// ---- keeper regression (the reference item used to end up checked too) ----
 
 		[Fact]
