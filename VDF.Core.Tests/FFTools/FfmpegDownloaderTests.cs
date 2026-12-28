@@ -14,6 +14,8 @@
 // */
 //
 
+using System.Net;
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using VDF.Core.FFTools;
 using VDF.Core.Utils;
@@ -35,22 +37,21 @@ public class FfmpegDownloaderTests {
 		Assert.Equal(expected, FfmpegDownloader.MapToFfmpegMajor(avcodec, avformat, avutil));
 
 	[Fact]
-	public void TheBindingIsFfmpeg9_AndDownloadsAPublishedTag() {
+	public void TheBindingIsFfmpeg9() {
 		// FFmpeg.AutoGen 9 loads avcodec-63 & co.; the downloader must fetch the matching build.
 		int major = FfmpegDownloader.MapToFfmpegMajor(
 			FFmpeg.AutoGen.ffmpeg.LIBAVCODEC_VERSION_MAJOR, FFmpeg.AutoGen.ffmpeg.LIBAVFORMAT_VERSION_MAJOR, FFmpeg.AutoGen.ffmpeg.LIBAVUTIL_VERSION_MAJOR);
 		Assert.Equal(9, major);
-		Assert.Equal("9.0", FfmpegDownloader.VersionTagForMajor(major));
 	}
 
 	[Theory]
-	[InlineData(9, "9.0")]
+	[InlineData(9, "9.1")]
 	[InlineData(8, "8.1")]
 	[InlineData(7, "7.1")]
 	[InlineData(6, "6.1")]
 	[InlineData(5, "5.1")]
 	[InlineData(0, "7.1")] // unknown headers fall back to a tag that exists
-	public void VersionTagForMajor_MapsToPublishedBtbNTags(int major, string expected) =>
+	public void VersionTagForMajor_IsTheFallbackWithoutAFileList(int major, string expected) =>
 		Assert.Equal(expected, FfmpegDownloader.VersionTagForMajor(major));
 
 	static FfmpegDownloader.DownloadOS ParseOs(string os) => Enum.Parse<FfmpegDownloader.DownloadOS>(os);
@@ -79,6 +80,80 @@ public class FfmpegDownloaderTests {
 	[InlineData("Windows", Architecture.Arm)]
 	public void GetDownloadPlans_ReturnsEmptyWhereNoBuildIsPublished(string os, Architecture arch) =>
 		Assert.Empty(FfmpegDownloader.GetDownloadPlans(ParseOs(os), arch, "9.0"));
+
+	/// <summary>BtbN's file list with the given versions; "9.1!win64" leaves the win64 build out.</summary>
+	static string Listing(params string[] versions) => string.Concat(versions.SelectMany(v => {
+		string[] parts = v.Split('!');
+		return new[] { ("win64", "zip"), ("winarm64", "zip"), ("linux64", "tar.xz"), ("linuxarm64", "tar.xz") }
+			.Where(b => parts.Length == 1 || b.Item1 != parts[1])
+			.SelectMany(b => new[] { "gpl", "lgpl" }.Select(l => parts[0] == "master"
+				? $"{new string('a', 64)}  ffmpeg-master-latest-{b.Item1}-{l}-shared.{b.Item2}\n"
+				: $"{new string('a', 64)}  ffmpeg-n{parts[0]}-latest-{b.Item1}-{l}-shared-{parts[0]}.{b.Item2}\n"));
+	}));
+
+	sealed class Server(Func<HttpResponseMessage> answer) : HttpMessageHandler {
+		public Uri? Asked;
+		protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) {
+			Asked = request.RequestUri;
+			token.ThrowIfCancellationRequested();
+			return Task.FromResult(answer());
+		}
+	}
+
+	static async Task<string> FileToDownload(string listing, string os = "Windows", Architecture arch = Architecture.X64, int major = 9) {
+		var server = new Server(() => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(listing) });
+		using var http = new HttpClient(server);
+		var plan = Assert.Single(await FfmpegDownloader.FindDownloadPlansAsync(http, ParseOs(os), arch, major, CancellationToken.None));
+		Assert.Equal("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/checksums.sha256", server.Asked!.AbsoluteUri);
+		Assert.EndsWith("/" + plan.ArchiveFileName, plan.DownloadUrl.AbsoluteUri);
+		return plan.ArchiveFileName;
+	}
+
+	// 9.0 was replaced by 9.1 and every download by VDF 4.2.0 failed with 404.
+	[Theory]
+	[InlineData("Windows", Architecture.X64, "ffmpeg-n9.4-latest-win64-gpl-shared-9.4.zip")]
+	[InlineData("Windows", Architecture.Arm64, "ffmpeg-n9.4-latest-winarm64-gpl-shared-9.4.zip")]
+	[InlineData("Linux", Architecture.X64, "ffmpeg-n9.4-latest-linux64-gpl-shared-9.4.tar.xz")]
+	[InlineData("Linux", Architecture.Arm64, "ffmpeg-n9.4-latest-linuxarm64-gpl-shared-9.4.tar.xz")]
+	public async Task ANewerMinorVersion_IsFoundInTheFileList(string os, Architecture arch, string expected) =>
+		Assert.Equal(expected, await FileToDownload(Listing("master", "8.1", "9.4", "10.0"), os, arch));
+
+	[Fact]
+	public async Task OfSeveralMinorVersions_TheNewestIsTaken() =>
+		Assert.Equal("ffmpeg-n9.10-latest-win64-gpl-shared-9.10.zip", await FileToDownload(Listing("9.2", "9.10", "9.9")));
+
+	[Fact]
+	public async Task AVersionNotYetBuiltForThisSystem_IsPassedOver() =>
+		Assert.Equal("ffmpeg-n9.2-latest-win64-gpl-shared-9.2.zip", await FileToDownload(Listing("9.2", "9.3!win64")));
+
+	// The binding cannot load the libraries of another major version.
+	[Fact]
+	public async Task AnotherMajorVersion_IsNeverTaken() =>
+		Assert.Equal("ffmpeg-n9.1-latest-win64-gpl-shared-9.1.zip", await FileToDownload(Listing("master", "8.1", "10.0", "99.5")));
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task WithoutAFileList_TheKnownVersionIsTried(bool timeout) {
+		using var http = new HttpClient(new Server(() => timeout ? throw new TaskCanceledException() : new HttpResponseMessage(HttpStatusCode.NotFound)));
+		var plan = Assert.Single(await FfmpegDownloader.FindDownloadPlansAsync(http, ParseOs("Windows"), Architecture.X64, 9, CancellationToken.None));
+		Assert.Equal("ffmpeg-n9.1-latest-win64-gpl-shared-9.1.zip", plan.ArchiveFileName);
+	}
+
+	[Fact]
+	public async Task Cancelling_IsNotMistakenForAMissingFileList() {
+		using var http = new HttpClient(new Server(() => throw new InvalidOperationException("not reached")));
+		await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+			FfmpegDownloader.FindDownloadPlansAsync(http, ParseOs("Windows"), Architecture.X64, 9, new CancellationToken(true)));
+	}
+
+	[Fact]
+	public async Task WhereNothingIsPublished_NothingIsAsked() {
+		var server = new Server(() => throw new InvalidOperationException("not reached"));
+		using var http = new HttpClient(server);
+		Assert.Empty(await FfmpegDownloader.FindDownloadPlansAsync(http, ParseOs("OSX"), Architecture.Arm64, 9, CancellationToken.None));
+		Assert.Null(server.Asked);
+	}
 
 	[Fact]
 	public void GetDownloadPlans_ForCurrentPlatformMatchesWhatIsPublished() {

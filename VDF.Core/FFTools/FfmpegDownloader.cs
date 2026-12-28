@@ -14,10 +14,12 @@
 // */
 //
 
+using System.Globalization;
 using System.Linq;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using FFmpeg.AutoGen;
 using VDF.Core.FFTools.FFmpegNative;
 using VDF.Core.Utils;
@@ -35,12 +37,14 @@ namespace VDF.Core.FFTools {
 	/// and the Web UI previously each carried a full copy of this logic, and only the
 	/// AI component downloader had the mid-transfer stall guard.
 	/// </summary>
-	internal static class FfmpegDownloader {
+	internal static partial class FfmpegDownloader {
 		internal const long MaxDownloadBytes = 500 * 1024 * 1024; // 500 MB safety cap
 
 		internal enum DownloadOS { Windows, Linux, OSX }
 
 		const string BtbNRepo = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/";
+		/// <summary>Names every file of the release with its hash, so it also tells which versions there are.</summary>
+		const string ChecksumFileName = "checksums.sha256";
 
 		/// <summary>The FFmpeg major version the compiled FFmpeg.AutoGen binding expects, or 0 when unknown.</summary>
 		internal static int MapToFfmpegMajor(int avcodecMajor, int avformatMajor, int avutilMajor) {
@@ -62,10 +66,11 @@ namespace VDF.Core.FFTools {
 		}
 
 		internal static string VersionTagForMajor(int ffMajor) => ffMajor switch {
-			// BtbN/yt-dlp builds publish only the latest minor per major; the n8.0 tag
-			// was retired when 8.1 landed, so a hardcoded "8.0" 404s on every fresh
-			// install. Keep this aligned with whatever minor BtbN currently ships.
-			9 => "9.0",
+			// Only the fallback for when BtbN's file list cannot be read: they publish the
+			// latest minor per major and drop the one before, so any version written down
+			// here stops existing sooner or later (8.0 did, then 9.0).
+			// FindDownloadPlansAsync asks the list.
+			9 => "9.1",
 			8 => "8.1",
 			7 => "7.1",
 			6 => "6.1",
@@ -73,19 +78,53 @@ namespace VDF.Core.FFTools {
 			_ => "7.1"
 		};
 
-		static string GetVersionTag() => VersionTagForMajor(
-			MapToFfmpegMajor(ffmpeg.LIBAVCODEC_VERSION_MAJOR, ffmpeg.LIBAVFORMAT_VERSION_MAJOR, ffmpeg.LIBAVUTIL_VERSION_MAJOR));
+		static int BindingMajor => MapToFfmpegMajor(
+			ffmpeg.LIBAVCODEC_VERSION_MAJOR, ffmpeg.LIBAVFORMAT_VERSION_MAJOR, ffmpeg.LIBAVUTIL_VERSION_MAJOR);
 
-		internal static List<FfmpegDownloadPlan> GetDownloadPlans() {
-			DownloadOS? os =
-				RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? DownloadOS.Windows :
-				RuntimeInformation.IsOSPlatform(OSPlatform.Linux) ? DownloadOS.Linux :
-				RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? DownloadOS.OSX :
-				null;
-			if (os == null)
-				return new List<FfmpegDownloadPlan>();
-			return GetDownloadPlans(os.Value, RuntimeInformation.ProcessArchitecture, GetVersionTag());
+		static DownloadOS? CurrentOS =>
+			RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? DownloadOS.Windows :
+			RuntimeInformation.IsOSPlatform(OSPlatform.Linux) ? DownloadOS.Linux :
+			RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? DownloadOS.OSX :
+			null;
+
+		/// <summary>Whether there is a download for this system at all, without asking the network which version it is.</summary>
+		internal static List<FfmpegDownloadPlan> GetDownloadPlans() =>
+			CurrentOS is { } os
+				? GetDownloadPlans(os, RuntimeInformation.ProcessArchitecture, VersionTagForMajor(BindingMajor))
+				: new List<FfmpegDownloadPlan>();
+
+		/// <summary>
+		/// What to download, for the newest minor version published of <paramref name="ffMajor"/>.
+		/// Every minor of a major has the same library versions, so the binding loads any of them.
+		/// </summary>
+		internal static async Task<List<FfmpegDownloadPlan>> FindDownloadPlansAsync(HttpClient http, DownloadOS os, Architecture arch, int ffMajor, CancellationToken token) {
+			List<FfmpegDownloadPlan> fallback = GetDownloadPlans(os, arch, VersionTagForMajor(ffMajor));
+			if (fallback.Count == 0)
+				return fallback;
+			string listing;
+			try {
+				listing = await GetChecksumListingAsync(http, new Uri(BtbNRepo + ChecksumFileName), token);
+			}
+			catch (Exception ex) when (ex is HttpRequestException || ex is OperationCanceledException && !token.IsCancellationRequested) {
+				Logger.Instance.Warn($"FFmpeg download: could not read which versions are available ({ex.Message}), trying {fallback[0].DisplayName}");
+				return fallback;
+			}
+			var published = PublishedVersion().Matches(listing)
+				.Where(m => m.Groups["major"].Value == ffMajor.ToString(CultureInfo.InvariantCulture))
+				.Select(m => int.Parse(m.Groups["minor"].Value, CultureInfo.InvariantCulture))
+				.Distinct()
+				.OrderDescending()
+				.Select(minor => GetDownloadPlans(os, arch, string.Create(CultureInfo.InvariantCulture, $"{ffMajor}.{minor}")))
+				// A version can be there for some systems only while its builds are being uploaded.
+				.FirstOrDefault(plans => TryParseExpectedChecksum(listing, plans[0].ArchiveFileName) != null);
+			if (published != null)
+				return published;
+			Logger.Instance.Warn($"FFmpeg download: no FFmpeg {ffMajor} build for this system is listed, trying {fallback[0].DisplayName}");
+			return fallback;
 		}
+
+		[GeneratedRegex(@"ffmpeg-n(?<major>[0-9]{1,3})\.(?<minor>[0-9]{1,3})-latest-")]
+		private static partial Regex PublishedVersion();
 
 		/// <summary>
 		/// What BtbN publishes as shared builds: win64, winarm64, linux64 and linuxarm64 (the
@@ -126,11 +165,11 @@ namespace VDF.Core.FFTools {
 		/// mismatch) propagate — callers map those onto their own user messaging.
 		/// </summary>
 		internal static async Task<string> DownloadAndInstallAsync(IProgress<FfmpegDownloadProgress>? progress, CancellationToken token) {
-			List<FfmpegDownloadPlan> plans = GetDownloadPlans();
-			if (plans.Count == 0)
+			if (GetDownloadPlans().Count == 0)
 				throw new PlatformNotSupportedException("No FFmpeg download is available for this platform/architecture.");
 
 			using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+			List<FfmpegDownloadPlan> plans = await FindDownloadPlansAsync(http, CurrentOS!.Value, RuntimeInformation.ProcessArchitecture, BindingMajor, token);
 			HttpRequestException? lastHttpError = null;
 			foreach (FfmpegDownloadPlan plan in plans) {
 				// Per-attempt temp dir: a fixed shared path let two VDF processes clobber
@@ -232,6 +271,12 @@ namespace VDF.Core.FFTools {
 			return null;
 		}
 
+		static async Task<string> GetChecksumListingAsync(HttpClient http, Uri url, CancellationToken token) {
+			using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+			cts.CancelAfter(TimeSpan.FromSeconds(30));
+			return await http.GetStringAsync(url, cts.Token);
+		}
+
 		/// <summary>
 		/// Best-effort integrity check: an unreachable or slow checksums.sha256 only logs
 		/// a warning (the install must not depend on a second endpoint being up), but a
@@ -239,11 +284,9 @@ namespace VDF.Core.FFTools {
 		/// </summary>
 		static async Task VerifyChecksumAsync(HttpClient http, Uri downloadUrl, string filePath, string archiveFileName, CancellationToken token) {
 			// Derive checksums URL from download URL (same directory, different file)
-			var checksumUrl = new Uri(downloadUrl, "checksums.sha256");
+			var checksumUrl = new Uri(downloadUrl, ChecksumFileName);
 			try {
-				using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
-				cts.CancelAfter(TimeSpan.FromSeconds(30));
-				string checksumText = await http.GetStringAsync(checksumUrl, cts.Token);
+				string checksumText = await GetChecksumListingAsync(http, checksumUrl, token);
 
 				string? expectedHash = TryParseExpectedChecksum(checksumText, archiveFileName);
 				if (expectedHash == null) {
