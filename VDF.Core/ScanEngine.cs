@@ -2681,6 +2681,8 @@ namespace VDF.Core {
 
 						double sourceSec = (videos[i].mediaInfo?.Duration ?? TimeSpan.Zero).TotalSeconds;
 						if (sourceSec >= 1.0) {
+							// Added once per row: bumped for every cached pair, the shared counter is what limits the loop.
+							long rowPairs = 0;
 							for (int j = i + 1; j < videos.Count; j++) {
 								if (cancelationTokenSource.IsCancellationRequested) break;
 								double clipSec = (videos[j].mediaInfo?.Duration ?? TimeSpan.Zero).TotalSeconds;
@@ -2689,10 +2691,11 @@ namespace VDF.Core {
 								// Centrally, so the audio AND the AI partial pass honor it (#870).
 								if (!PassesFolderMatchGate(videos[i], videos[j])) continue;
 								if (pairPrefilter != null && !pairPrefilter(i, j)) continue;
-								Interlocked.Increment(ref pairsChecked);
+								rowPairs++;
 								if (tryMatchPair(i, j) is { } match)
 									matches.Add((i, j, match.sim, match.offsetSec));
 							}
+							Interlocked.Add(ref pairsChecked, rowPairs);
 						}
 						IncrementProgress(Path.GetFileName(videos[i].Path), rowWork?.Invoke(i) ?? 0);
 					});

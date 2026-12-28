@@ -123,6 +123,30 @@ public class PartialClipCacheTests : IDisposable {
 	}
 
 	[Fact]
+	public void SummaryLog_CountsEveryPair_ComputedOrReused() {
+		AddBasicLibrary();
+		var messages = new List<string>();
+		void Collect(LogEntry entry) {
+			lock (messages)
+				messages.Add(entry.Message);
+		}
+
+		Run();
+		Logger.Instance.LogEntryAdded += Collect;
+		try {
+			Run();
+		}
+		finally {
+			Logger.Instance.LogEntryAdded -= Collect;
+		}
+
+		lock (messages) {
+			Assert.Contains(messages, m => m.Contains("reused 3 of 3 pair result(s)"));
+			Assert.Contains(messages, m => m.Contains("checked 3 pair(s)"));
+		}
+	}
+
+	[Fact]
 	public void NewEntry_OnlyComparesPairsInvolvingIt() {
 		AddBasicLibrary();
 		Run();
