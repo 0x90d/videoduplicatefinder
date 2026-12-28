@@ -436,6 +436,7 @@ namespace VDF.GUI.ViewModels {
 
 			Duplicates.CollectionChanged += Duplicates_CollectionChanged;
 			InitAnnouncements();
+			InitReviewAutosave();
 
 			scheduledScanTimer.Interval = TimeSpan.FromMinutes(1);
 			scheduledScanTimer.Tick += (_, __) => CheckScheduledScan();
@@ -501,6 +502,7 @@ namespace VDF.GUI.ViewModels {
 				checkedCountByGroup.Clear();
 				selectionUndoStack.Clear();
 			}
+			reviewAutosave.MarkChanged();
 			RaiseScannerStateChanged();
 		}
 
@@ -536,11 +538,13 @@ namespace VDF.GUI.ViewModels {
 				DuplicatesCheckedCounter += addedChecked;
 				DuplicatesCheckedSizeInternal += addedCheckedSize;
 			}
+			reviewAutosave.MarkChanged();
 			RaiseScannerStateChanged();
 		}
 
 		void DuplicateItemVM_PropertyChanged(object? sender, PropertyChangedEventArgs e) {
 			if (e.PropertyName != nameof(DuplicateItemVM.Checked) || sender == null) return;
+			reviewAutosave.MarkChanged();
 			RecordCheckedChangeForUndo((DuplicateItemVM)sender);
 			if (((DuplicateItemVM)sender).Checked) {
 				DuplicatesCheckedCounter++;
@@ -593,6 +597,7 @@ namespace VDF.GUI.ViewModels {
 			ThumbnailProgressCurrent = 0;
 			ThumbnailProgressMax = 0;
 			ShowThumbnailRetrievalProgressBar = false;
+			reviewAutosave.MarkChanged(); // the rows now refer to their previews
 #pragma warning disable CS4014
 			if (SettingsFile.Instance.BackupAfterListChanged)
 				ExportScanResults(BackupScanResultsFile);
@@ -606,27 +611,44 @@ namespace VDF.GUI.ViewModels {
 			await MessageBoxService.Show(App.Lang["Message.DatabaseCleaned"]);
 		}
 
+		/// <summary>
+		/// Asks whether to keep the results, and returns false when the user would rather not
+		/// close. The backup on disk goes only once the answer is known: it used to be deleted
+		/// before the question, so Cancel, or Windows ending VDF while it was open, lost it.
+		/// </summary>
 		public async Task<bool> SaveScanResults() {
-			if (Duplicates.Count == 0 || !SettingsFile.Instance.AskToSaveResultsOnExit) {
-				try { Utils.ThumbCacheHelpers.Provider?.FlushIndex(); } catch { }
+			closing = true; // a timed save must not bring back a backup that is deleted here
+			try {
+				MessageBoxButtons? answer = MessageBoxButtons.No;
+				if (Duplicates.Count == 0 || !SettingsFile.Instance.AskToSaveResultsOnExit)
+					try { Utils.ThumbCacheHelpers.Provider?.FlushIndex(); } catch { }
+				else
+					answer = await MessageBoxService.Show(App.Lang["Message.SaveResultsPrompt"],
+						MessageBoxButtons.Yes | MessageBoxButtons.No | MessageBoxButtons.Cancel);
+
+				if (answer == MessageBoxButtons.Yes)
+					await ExportScanResults(BackupScanResultsFile);
+				else if (answer == MessageBoxButtons.No) {
+					await scanResultsExportGate.WaitAsync(); // a save already running would write it again
+					try { DeleteResultBackups(); }
+					finally { scanResultsExportGate.Release(); }
+				}
+				else {
+					closing = false;
+					return false;
+				}
 				return true;
 			}
-			MessageBoxButtons? result = await MessageBoxService.Show(App.Lang["Message.SaveResultsPrompt"],
-				MessageBoxButtons.Yes | MessageBoxButtons.No | MessageBoxButtons.Cancel);
-			if (result == null || result == MessageBoxButtons.Cancel) {
-				return false;
+			catch {
+				closing = false;
+				throw;
 			}
-			if (result != MessageBoxButtons.Yes) {
-				return true;
-			}
-			await ExportScanResults(BackupScanResultsFile);
-			return true;
 		}
 
-		public void RestoreBackupScanResults() {
-			if (File.Exists(BackupScanResultsFile))
-				ImportScanResultsIncludingThumbnails(BackupScanResultsFile);
-		}
+		public Task RestoreBackupScanResults() =>
+			File.Exists(BackupScanResultsFile) || File.Exists(ReviewProgressFile)
+				? ImportScanResultsIncludingThumbnails(BackupScanResultsFile)
+				: Task.CompletedTask;
 
 		/// <summary>
 		/// Tells the user when startup had to fall back to default settings because the
@@ -1032,10 +1054,9 @@ namespace VDF.GUI.ViewModels {
 			await scanResultsExportGate.WaitAsync();
 			IsBusy = true;
 			IsBusyOverlayText = App.Lang["Busy.SavingScanResults"];
-			var dir = Path.GetDirectoryName(path)!;
-			var tmp = Path.Combine(dir, Path.GetFileName(path) + ".tmp");
 
 			try {
+				long version = reviewAutosave.Version;
 				var snapshot = Duplicates.ToList();
 				var envelope = new ScanResultsEnvelope { Version = ScanResultsEnvelope.CurrentVersion, Items = snapshot };
 				var typeInfo = envelopeTypeInfo ?? GuiJsonFieldsContext.Default.ScanResultsEnvelope;
@@ -1045,33 +1066,14 @@ namespace VDF.GUI.ViewModels {
 				// the automatic backup used to freeze the GUI for its entire duration
 				// (it runs on the UI thread right after "Thumbnail loading complete" and
 				// after every deletion batch).
+				bool isBackup = path == BackupScanResultsFile;
 				await Task.Run(() => {
-					using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 128 * 1024)) {
-						if (!includeThumbnails) {
-							JsonSerializer.Serialize(fs, envelope, typeInfo);
-						}
-						else {
-							using var zip = new ZipArchive(fs, ZipArchiveMode.Create, leaveOpen: false);
-							var jsonEntry = zip.CreateEntry("scan.json", CompressionLevel.NoCompression);
-							using (var es = jsonEntry.Open())
-								JsonSerializer.Serialize(es, envelope, typeInfo);
-
-							if (pack != null) {
-								// Snapshot under the pack lock is cheap (length + index); the
-								// multi-GB copy itself runs lock-free so thumbnail loads in
-								// the UI stay responsive during a backup.
-								var (packLength, indexJson) = pack.SnapshotForExport();
-								var packEntry = zip.CreateEntry("thumbs.pack", CompressionLevel.NoCompression);
-								using (var es = packEntry.Open())
-									pack.CopyPackTo(es, packLength);
-								var idxEntry = zip.CreateEntry("thumbs.idx", CompressionLevel.NoCompression);
-								using (var es = idxEntry.Open())
-									es.Write(indexJson, 0, indexJson.Length);
-							}
-						}
-					}
-					File.Move(tmp, path, overwrite: true);
+					long packLength = WriteScanResults(path, envelope, typeInfo, includeThumbnails, pack);
+					if (isBackup)
+						FullBackupWritten(path, packLength);
 				});
+				if (isBackup)
+					reviewAutosave.MarkSaved(version);
 			}
 			catch (Exception ex) {
 				string error = string.Format(App.Lang["Message.ExportScanResultsFailed"], ex);
@@ -1079,9 +1081,49 @@ namespace VDF.GUI.ViewModels {
 				await MessageBoxService.Show(error);
 			}
 			finally {
-				try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* ignore */ }
 				IsBusy = false;
 				scanResultsExportGate.Release();
+			}
+		}
+
+		/// <summary>
+		/// Writes the results to a temporary file and then replaces <paramref name="path"/> with
+		/// it. Returns the size of the preview pack that went in.
+		/// </summary>
+		static long WriteScanResults(string path, ScanResultsEnvelope envelope,
+				System.Text.Json.Serialization.Metadata.JsonTypeInfo<ScanResultsEnvelope> typeInfo, bool includeThumbnails, Utils.ThumbPack? pack) {
+			long packLength = 0;
+			string tmp = path + ".tmp";
+			try {
+				using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None, 128 * 1024)) {
+					if (!includeThumbnails) {
+						JsonSerializer.Serialize(fs, envelope, typeInfo);
+					}
+					else {
+						using var zip = new ZipArchive(fs, ZipArchiveMode.Create, leaveOpen: false);
+						var jsonEntry = zip.CreateEntry("scan.json", CompressionLevel.NoCompression);
+						using (var es = jsonEntry.Open())
+							JsonSerializer.Serialize(es, envelope, typeInfo);
+
+						if (pack != null) {
+							// Snapshot under the pack lock is cheap (length + index); the
+							// multi-GB copy itself runs lock-free so thumbnail loads in
+							// the UI stay responsive during a backup.
+							(packLength, byte[] indexJson) = pack.SnapshotForExport();
+							var packEntry = zip.CreateEntry("thumbs.pack", CompressionLevel.NoCompression);
+							using (var es = packEntry.Open())
+								pack.CopyPackTo(es, packLength);
+							var idxEntry = zip.CreateEntry("thumbs.idx", CompressionLevel.NoCompression);
+							using (var es = idxEntry.Open())
+								es.Write(indexJson, 0, indexJson.Length);
+						}
+					}
+				}
+				File.Move(tmp, path, overwrite: true);
+				return packLength;
+			}
+			finally {
+				try { if (File.Exists(tmp)) File.Delete(tmp); } catch { /* ignore */ }
 			}
 		}
 
@@ -1091,10 +1133,10 @@ namespace VDF.GUI.ViewModels {
 				FileTypeFilter = [new FilePickerFileType("Scan Results") { Patterns = ["*.zip"] }]
 			});
 			if (string.IsNullOrEmpty(result)) return;
-			ImportScanResultsIncludingThumbnails(result);
+			await ImportScanResultsIncludingThumbnails(result);
 		});
 
-		async void ImportScanResultsIncludingThumbnails(string? path = null) {
+		internal async Task ImportScanResultsIncludingThumbnails(string? path = null) {
 			if (Duplicates.Count > 0) {
 				MessageBoxButtons? result = await MessageBoxService.Show(App.Lang["Message.ImportScanResultsClearConfirm"], MessageBoxButtons.Yes | MessageBoxButtons.No);
 				if (result != MessageBoxButtons.Yes) return;
@@ -1109,14 +1151,16 @@ namespace VDF.GUI.ViewModels {
 			if (string.IsNullOrEmpty(path)) return;
 
 			try {
-				using var stream = File.OpenRead(path);
+				bool isBackup = path == BackupScanResultsFile;
 				IsBusy = true;
 				IsBusyOverlayText = App.Lang["Busy.ImportScanResults"];
 
-				using var zip = ZipFile.OpenRead(path);
-				var json = zip.GetEntry("scan.json") ?? throw new Exception("scan.json missing");
+				// Our own backup can have a newer list next to it, and right after a scan only that.
+				var newerItems = isBackup ? await Task.Run(() => ReadReviewProgress(path)) : null;
+				using var zip = newerItems != null && !File.Exists(path) ? null : ZipFile.OpenRead(path);
 				// Parse and deserialize on a worker thread — large backups froze the UI (#789).
-				List<DuplicateItemVM> items = await Task.Run(() => {
+				List<DuplicateItemVM> items = newerItems ?? await Task.Run(() => {
+					var json = zip!.GetEntry("scan.json") ?? throw new Exception("scan.json missing");
 					using var js = json.Open();
 					using var doc = JsonDocument.Parse(js);
 					return ReadScanResultsItems(doc.RootElement);
@@ -1141,7 +1185,7 @@ namespace VDF.GUI.ViewModels {
 
 				// Validate ZIP entry paths to prevent path traversal (Zip Slip)
 				foreach (var entryName in new[] { "thumbs.pack", "thumbs.idx" }) {
-					var entry = zip.GetEntry(entryName);
+					var entry = zip?.GetEntry(entryName);
 					if (entry == null) continue;
 					string dest = Path.GetFullPath(Path.Combine(TempDirectory.Path, entryName));
 					if (!dest.StartsWith(Path.GetFullPath(TempDirectory.Path) + Path.DirectorySeparatorChar, StringComparison.Ordinal))
@@ -1156,8 +1200,12 @@ namespace VDF.GUI.ViewModels {
 
 				BuildActiveResultsView();
 				RefreshGroupStats();
+				if (isBackup) {
+					if (zip != null)
+						fullBackup = (path, Utils.ThumbCacheHelpers.Provider?.PackLength ?? 0);
+					reviewAutosave.MarkSaved(reviewAutosave.Version); // it just came from disk
+				}
 				IsBusy = false;
-				stream.Close();
 
 				await PromptLoadMissingThumbnails();
 			}
@@ -1477,6 +1525,7 @@ namespace VDF.GUI.ViewModels {
 				fi.MoveTo(newName, true);
 				ScanEngine.UpdateFilePathInDatabase(newName, dbEntry!);
 				currentItem.ItemInfo.Path = newName;
+				reviewAutosave.MarkChanged();
 				ScanEngine.SaveDatabase();
 			}
 			catch (Exception e) {

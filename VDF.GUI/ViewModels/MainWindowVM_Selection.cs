@@ -358,6 +358,7 @@ namespace VDF.GUI.ViewModels {
 			}
 			foreach (var (item, newPath) in renames)
 				item.ItemInfo.Path = newPath;
+			reviewAutosave.MarkChanged();
 			if (errorCounter > 0)
 				await MessageBoxService.Show(App.Lang["Message.CopyFailed"]);
 		});
@@ -417,6 +418,7 @@ namespace VDF.GUI.ViewModels {
 			}
 			foreach (var (item, newPath) in renames)
 				item.ItemInfo.Path = newPath;
+			reviewAutosave.MarkChanged();
 			if (errorCounter > 0)
 				await MessageBoxService.Show(App.Lang["Message.MoveFailed"]);
 		}

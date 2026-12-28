@@ -110,6 +110,11 @@ namespace VDF.GUI.Utils {
 			return new ThumbPack(fs, idxPath, idx, packPath, folder);
 		}
 
+		/// <summary>Size of the pack; it only grows, so the same size means the same previews.</summary>
+		internal long PackLength {
+			get { lock (_gate) return _fs.Length; }
+		}
+
 		public bool Contains(string key) {
 			lock (_gate) return _idx.ContainsKey(key);
 		}
