@@ -131,12 +131,24 @@ namespace VDF.GUI.ViewModels {
 			SubtitlesLine = App.Lang["Results.Details.SubtitlesLine"],
 		};
 
+		/// <summary>Files the latest build took as existing without looking, still to be checked.</summary>
+		List<(DuplicateItemVM Item, string Path)>? filesToCheck;
+		/// <summary>The running background check of those files; completed when none is running.</summary>
+		internal Task RememberedFilesCheck { get; private set; } = Task.CompletedTask;
+		/// <summary>Test seam for the background check.</summary>
+		internal Func<string, bool> RememberedFileExists = File.Exists;
+
 		/// <summary>Rebuilds the flattened list from the current duplicates, filter and sort.</summary>
-		internal void RebuildResultsList() {
+		/// <param name="checkRememberedFiles">False for the rebuild that applies a check, so it cannot loop.</param>
+		internal void RebuildResultsList(bool checkRememberedFiles = true) {
 			ResultsScrollAnchor.Capture? anchor = ResultsAnchorProvider?.Invoke();
 			List<Guid> oldGroupOrder = resultsGroups.ConvertAll(g => g.GroupId);
 			object? focusedRow = ResultsFocusedRowProvider?.Invoke();
 			int focusedIndex = focusedRow == null ? -1 : ResultsRows.IndexOf(focusedRow);
+			// Taken before anything below probes: those answers are fresh.
+			var remembered = checkRememberedFiles
+				? Duplicates.Where(d => d.IsSeenOnDisk).Select(d => (d, d.ItemInfo.Path)).ToList()
+				: null;
 			RebuildGroupsWithOneFileLeft();
 			RebuildGroupsWithAiMatch();
 			ApplySizePreferenceIfChanged();
@@ -169,6 +181,45 @@ namespace VDF.GUI.ViewModels {
 				ResultsScrollToRow?.Invoke(target, a.ViewportOffsetY);
 			if (ResultsFocusKeeper.FindFocusTarget(focusedRow, focusedIndex, result.Rows) is { } focusTarget)
 				ResultsFocusRow?.Invoke(focusTarget);
+			if (remembered?.Count > 0) {
+				filesToCheck = remembered;
+				if (RememberedFilesCheck.IsCompleted)
+					RememberedFilesCheck = CheckRememberedFilesAsync();
+			}
+		}
+
+		/// <summary>
+		/// Notices files that disappeared outside the app without the UI thread waiting for the
+		/// disk, which can take very long on a network share (#952). Rebuilds during a check
+		/// only replace <see cref="filesToCheck"/>, so they add one more pass at most.
+		/// </summary>
+		async Task CheckRememberedFilesAsync() {
+			while (filesToCheck is { } files) {
+				filesToCheck = null;
+				var exists = RememberedFileExists;
+				var missing = await Task.Run(() => files.Where(f => !exists(f.Path)).ToList());
+				if (missing.Count == 0) continue;
+				// A delete, move or rename is under way: rebuilding now could catch its file half-way.
+				while (IsBusy) {
+					var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+					void OnChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) {
+						if (e.PropertyName == nameof(IsBusy) && !IsBusy) idle.TrySetResult();
+					}
+					PropertyChanged += OnChanged;
+					await idle.Task;
+					PropertyChanged -= OnChanged;
+				}
+				// The results may have been replaced, or the file renamed or moved, meanwhile.
+				var current = new HashSet<DuplicateItemVM>(Duplicates, ReferenceEqualityComparer<DuplicateItemVM>.Instance);
+				bool dropped = false;
+				foreach (var (item, path) in missing)
+					if (item.IsSeenOnDisk && item.ItemInfo.Path == path && current.Contains(item)) {
+						item.ForgetSeenOnDisk();
+						dropped = true;
+					}
+				if (dropped)
+					RebuildResultsList(checkRememberedFiles: false);
+			}
 		}
 
 		/// <summary>Refreshes the results list after filter/sort/list changes.</summary>

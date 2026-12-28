@@ -194,8 +194,10 @@ namespace VDF.GUI.ViewModels {
 				header.Summary = BuildSummary(header, request.Formats);
 				flat.Add(header);
 				foreach (var row in header.Rows) {
+					row.IsTombstone = isTombstone(row.Item);
+					row.IsOffline = isOffline(row.Item);
 					row.AccessibleName = ResultsAccessibleText.DescribeItem(row.Item.ItemInfo, row.IsBest,
-						isTombstone(row.Item), isOffline(row.Item), request.SpeechWords, System.Globalization.CultureInfo.CurrentCulture);
+						row.IsTombstone, row.IsOffline, request.SpeechWords, System.Globalization.CultureInfo.CurrentCulture);
 					hasPartialClips |= row.Item.ItemInfo.Flags.HasFlag(Core.DuplicateFlags.PartialClip);
 					if (!header.IsCollapsed) {
 						flat.Add(row);
@@ -211,16 +213,21 @@ namespace VDF.GUI.ViewModels {
 		/// <summary>
 		/// Tombstone/offline classification with per-build caching: one existence probe
 		/// per path and one drive-readiness probe per volume root, shared by both
-		/// predicates. Same classification as <see cref="VDF.Core.ScanEngine.PathIsTombstone"/>
-		/// / PathIsOffline, minus the redundant filesystem hits.
+		/// predicates. Files already seen on disk are not probed again, see
+		/// <see cref="DuplicateItemVM.IsSeenOnDisk"/>. Same classification as
+		/// <see cref="VDF.Core.ScanEngine.PathIsTombstone"/> / PathIsOffline, minus the redundant
+		/// filesystem hits.
 		/// </summary>
 		internal static (Func<DuplicateItemVM, bool> IsTombstone, Func<DuplicateItemVM, bool> IsOffline) CreateCachedPathStatus(
 			Func<string, bool> fileExists, Func<string, bool> driveReady) {
 			var existsCache = new Dictionary<string, bool>(StringComparer.Ordinal);
 			var readyCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-			bool Exists(string path) {
+			bool Exists(DuplicateItemVM d) {
+				if (d.IsSeenOnDisk) return true;
+				string path = d.ItemInfo.Path;
 				if (!existsCache.TryGetValue(path, out bool v))
 					existsCache[path] = v = fileExists(path);
+				if (v) d.RememberSeenOnDisk();
 				return v;
 			}
 			bool Ready(string path) {
@@ -230,8 +237,8 @@ namespace VDF.GUI.ViewModels {
 				return v;
 			}
 			return (
-				d => !Exists(d.ItemInfo.Path) && Ready(d.ItemInfo.Path),
-				d => !Exists(d.ItemInfo.Path) && !Ready(d.ItemInfo.Path));
+				d => !Exists(d) && Ready(d.ItemInfo.Path),
+				d => !Exists(d) && !Ready(d.ItemInfo.Path));
 		}
 
 		/// <summary>

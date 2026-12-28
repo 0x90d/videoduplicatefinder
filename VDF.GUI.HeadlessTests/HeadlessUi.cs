@@ -113,6 +113,15 @@ public static class HeadlessUi {
 		return window;
 	}
 
+	/// <summary>Pumps until work handed to another thread has come back, failing after a few seconds.</summary>
+	public static async Task Until(Func<bool> condition) {
+		for (int i = 0; i < 200 && !condition(); i++) {
+			await Task.Delay(25);
+			Pump();
+		}
+		Assert.True(condition());
+	}
+
 	public static void Pump() {
 		for (int i = 0; i < 8; i++)
 			Dispatcher.UIThread.RunJobs();

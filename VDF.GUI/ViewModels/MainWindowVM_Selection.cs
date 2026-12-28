@@ -463,6 +463,8 @@ namespace VDF.GUI.ViewModels {
 			}
 			finally {
 				IsBusy = false;
+				foreach (var item in selectedItems)
+					item.ForgetSeenOnDisk();
 			}
 			foreach (var (item, newPath) in renames)
 				item.ItemInfo.Path = newPath;

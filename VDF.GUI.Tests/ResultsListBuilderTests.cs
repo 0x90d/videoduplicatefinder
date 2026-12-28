@@ -443,6 +443,88 @@ namespace VDF.GUI.Tests {
 			Assert.Equal(1, driveCalls); // all paths share one volume root
 		}
 
+		// #952: File.Exists for every result on every rebuild made each delete, sort,
+		// filter and collapse slow on network shares. Only "exists" is remembered.
+		static List<string> ProbesOfOneBuild(IReadOnlyList<DuplicateItemVM> items,
+			Func<string, bool> exists, bool driveReady = true) {
+			var probes = new List<string>();
+			var (tomb, off) = ResultsListBuilder.CreateCachedPathStatus(
+				p => { probes.Add(p); return exists(p); }, _ => driveReady);
+			ResultsListBuilder.Build(new ResultsBuildRequest { Items = items, IsTombstone = tomb, IsOffline = off });
+			return probes;
+		}
+
+		static DuplicateItemVM[] Pair(params string[] names) {
+			var group = Guid.NewGuid();
+			return names.Select(n => Item(group, Path.GetFullPath(n))).ToArray();
+		}
+
+		[Fact]
+		public void PathStatus_ExistingFiles_AreNotProbedByLaterBuilds() {
+			var items = Pair("a.mp4", "b.mp4", "c.mp4");
+
+			Assert.Equal(3, ProbesOfOneBuild(items, _ => true).Count);
+			Assert.Empty(ProbesOfOneBuild(items, _ => true));
+			// The list after a delete: the survivors are already known.
+			Assert.Empty(ProbesOfOneBuild(items[..2], _ => true));
+		}
+
+		[Theory]
+		[InlineData(true)]  // "Already deleted"
+		[InlineData(false)] // offline
+		public void PathStatus_MissingFiles_AreProbedAgain(bool driveReady) {
+			var items = Pair("here.mp4", "gone.mp4");
+			bool Exists(string p) => p.EndsWith("here.mp4");
+
+			ProbesOfOneBuild(items, Exists, driveReady);
+
+			Assert.Equal(new[] { items[1].ItemInfo.Path }, ProbesOfOneBuild(items, Exists, driveReady));
+			// The drive came back: found once, then remembered.
+			Assert.Single(ProbesOfOneBuild(items, _ => true));
+			Assert.Empty(ProbesOfOneBuild(items, _ => true));
+		}
+
+		[Fact]
+		public void PathStatus_NewResultSet_IsProbedAgain() {
+			ProbesOfOneBuild(Pair("a.mp4", "b.mp4"), _ => true);
+
+			// A scan, import or restore creates new items, even for the same paths.
+			Assert.Equal(2, ProbesOfOneBuild(Pair("a.mp4", "b.mp4"), _ => true).Count);
+		}
+
+		[Fact]
+		public void PathStatus_ChangedPath_IsProbedAgain() {
+			var items = Pair("a.mp4", "b.mp4");
+			ProbesOfOneBuild(items, _ => true);
+
+			items[0].ItemInfo.Path = Path.GetFullPath("renamed.mp4");
+
+			Assert.Equal(new[] { items[0].ItemInfo.Path }, ProbesOfOneBuild(items, _ => true));
+		}
+
+		[Theory]
+		[InlineData(true)]
+		[InlineData(false)]
+		public void Build_RowBadges_AgreeWithTheGroupHeader(bool driveReady) {
+			var items = Pair("here.mp4", "gone.mp4");
+			var (tomb, off) = ResultsListBuilder.CreateCachedPathStatus(
+				p => p == items[0].ItemInfo.Path, _ => driveReady);
+
+			var result = ResultsListBuilder.Build(new ResultsBuildRequest {
+				Items = items, IsTombstone = tomb, IsOffline = off,
+			});
+
+			var header = Assert.Single(result.Groups);
+			Assert.Equal(1, header.OnDiskCount);
+			var here = header.Rows.Single(r => ReferenceEquals(r.Item, items[0]));
+			var gone = header.Rows.Single(r => ReferenceEquals(r.Item, items[1]));
+			Assert.False(here.IsTombstone || here.IsOffline);
+			Assert.Equal(driveReady, gone.IsTombstone);
+			Assert.Equal(!driveReady, gone.IsOffline);
+			Assert.Equal(driveReady, header.HasTombstone);
+			Assert.Equal(!driveReady, header.HasOffline);
+		}
+
 		// #846: resolution sort came back from v4.0. Same metric as the quality
 		// criterion: FrameSizeInt (width + height).
 		[Fact]

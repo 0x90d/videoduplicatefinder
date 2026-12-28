@@ -1552,6 +1552,7 @@ namespace VDF.GUI.ViewModels {
 		internal async Task RenameItem(DuplicateItemVM item, string newPath) {
 			string oldPath = item.ItemInfo.Path;
 			if (newPath == oldPath) return;
+			item.ForgetSeenOnDisk(); // a running check would show the file as deleted once it has moved
 			try {
 				await Task.Run(() => File.Move(oldPath, newPath, true));
 				if (ScanEngine.FindDatabaseEntry(oldPath) is { } dbEntry)
@@ -2123,6 +2124,7 @@ Non-Windows setup:
 			long freedBytes = 0;
 			int missingOnDisk = 0;
 			int total = toDelete.Count;
+			Task? databaseSave = null;
 			IsBusy = true;
 			IsBusyOverlayText = string.Format(App.Lang["Busy.Deleting"], 0, total);
 
@@ -2228,17 +2230,22 @@ Non-Windows setup:
 					if (missingOnDisk > 0)
 						Logger.Instance.Warn($"{missingOnDisk} of {total} selected files were not found on disk; their entries were removed from the results, but no data was deleted for them.");
 
-					// Persist the database changes while still off the UI thread. This used
-					// to run last, after the results refresh, on the UI thread - where an
-					// exception in the refresh (dispatcher exceptions are swallowed to keep
-					// the app alive) could silently skip the save.
+					// Requested before the results refresh: an exception there (dispatcher
+					// exceptions are swallowed to keep the app alive) could silently skip it.
+					// Not waited for: writing a large database takes seconds (#952).
 					if (actuallyDeleted.Count > 0)
-						ScanEngine.SaveDatabase();
+						databaseSave = ScanEngine.SaveDatabaseInBackground();
 				});
 			}
 			finally {
 				IsBusy = false;
+				// Also for failed items: whether such a file is still there is not known.
+				if (fromDisk || createLinks)
+					foreach (var item in toDelete)
+						item.ForgetSeenOnDisk();
 			}
+			if (databaseSave != null)
+				ReportFailedSave(databaseSave);
 
 			if (freedBytes > 0)
 				TotalSizeRemovedInternal += freedBytes;

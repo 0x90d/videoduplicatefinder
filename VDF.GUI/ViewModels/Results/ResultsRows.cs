@@ -76,6 +76,9 @@ namespace VDF.GUI.ViewModels {
 		public bool IsBest { get; internal set; }
 		/// <summary>BEST badge tooltip: which quality criterion decided (#839).</summary>
 		public string? BestTooltip { get; internal set; }
+		/// <summary>"Already deleted" and offline badges, set by the builder so they agree with the group header.</summary>
+		public bool IsTombstone { get; internal set; }
+		public bool IsOffline { get; internal set; }
 		/// <summary>
 		/// This member's HDR format beats at least one other member of the group — only
 		/// then does the HDR chip turn green. In uniform groups (all HDR10, or all SDR)

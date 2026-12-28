@@ -309,7 +309,9 @@ namespace VDF.Core.Utils {
 			Logger.Instance.Info($"Save scanned files to disk ({snapshot.Entries.Length:N0} files).");
 
 			string tempPath = FileUtils.SafePathCombine(snapshot.Folder, TempDatabaseName);
-			using (FileStream stream = new(tempPath, FileMode.Create))
+			// The entries are written one by one; the default 4 KB buffer made every save
+			// several times slower for a large database (#952).
+			using (FileStream stream = new(tempPath, FileMode.Create, FileAccess.Write, FileShare.Read, 128 * 1024))
 				SerializeDatabaseStreaming(stream, snapshot);
 			//Reason: https://github.com/0x90d/videoduplicatefinder/issues/247
 			File.Move(tempPath, FileUtils.SafePathCombine(snapshot.Folder, DatabaseName), true);

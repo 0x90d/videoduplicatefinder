@@ -99,7 +99,7 @@ public sealed class ResultsGroupActionTests : IDisposable {
 	});
 
 	[Fact]
-	public Task HideGroupsWithOneFileLeft_HidesGroupsOfOneFileAndItsDeletedTwins() => HeadlessUi.Run(() => {
+	public Task HideGroupsWithOneFileLeft_HidesGroupsOfOneFileAndItsDeletedTwins() => HeadlessUi.Run(async () => {
 		var vm = new MainWindowVM();
 		Guid survivor = Guid.NewGuid(), twoLeft = Guid.NewGuid();
 		var live = Add(vm, survivor, "page001.jpg");
@@ -121,6 +121,7 @@ public sealed class ResultsGroupActionTests : IDisposable {
 		// Deleting a file while the chip is on takes effect on the next rebuild.
 		File.Delete(Path.Combine(folder, "movie_copy.mkv"));
 		vm.RebuildResultsList();
+		await HeadlessUi.Until(() => !vm.ResultsRows.OfType<ResultsGroupHeader>().Any());
 		Assert.Empty(vm.ResultsRows.OfType<ResultsGroupHeader>());
 
 		vm.FilterHideGroupsWithOneFileLeft = false;
