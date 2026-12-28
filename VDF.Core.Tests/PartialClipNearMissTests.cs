@@ -301,6 +301,34 @@ public class PartialClipNearMissTests : IDisposable {
 	}
 
 	[Fact]
+	public void KilledDuringTheRecheck_KeepsWhatTheLastCheckpointHad() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		Add("a.mp4", Excerpt(source, 10, NearMissBits, 20));
+		Add("b.mp4", Excerpt(source, 30, NearMissBits, 21));
+		uint[][] ReadClip(FileEntry e) => ShiftedByHalfASecond(source, Path.GetFileName(e.Path) == "a.mp4" ? 11 : 31);
+		byte[]? atTheKill = null;
+		ScanEngine killed = null!;
+		killed = NewEngine(e => {
+			if (reads.Count == 1)
+				killed.lastCheckpointTime = DateTime.UtcNow - TimeSpan.FromHours(1);
+			else
+				atTheKill = File.ReadAllBytes(PartialClipCache.FilePath);
+			return ReadClip(e);
+		});
+		killed.Settings.MaxDegreeOfParallelism = 1;
+		killed.ScanForPartialDuplicates();
+		string done = reads.First();
+		File.WriteAllBytes(PartialClipCache.FilePath, atTheKill!);
+
+		var (engine, read) = Scan(ReadClip);
+
+		Assert.Equal(0, engine.PartialPairsComputed);
+		Assert.Equal(done == "a.mp4" ? "b.mp4" : "a.mp4", Assert.Single(read));
+		Assert.Equal(new[] { "a.mp4", "b.mp4", "source.mp4" }, engine.Duplicates.Select(d => Path.GetFileName(d.Path)).Order());
+	}
+
+	[Fact]
 	public void StopDuringThePairComparison_SavesNothing() {
 		uint[] source = RandomBlocks(60);
 		Add("source.mp4", source);
@@ -310,6 +338,7 @@ public class PartialClipNearMissTests : IDisposable {
 		stopped.ScanForPartialDuplicates();
 
 		Assert.False(File.Exists(PartialClipCache.FilePath));
+		Assert.False(File.Exists(PartialClipCache.InterruptedFilePath));
 		Assert.Equal(2, Scan(_ => ShiftedByHalfASecond(source, 11)).engine.Duplicates.Count);
 	}
 

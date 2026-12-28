@@ -19,6 +19,7 @@ using VDF.Core.Utils;
 
 namespace VDF.Core.Tests.AI;
 
+[Collection("DatabaseUtils")] // shares the store's path override with ScanProgressSavingTests
 public class UnionEmbeddingStoreTests : IDisposable {
 	readonly string tempDir;
 

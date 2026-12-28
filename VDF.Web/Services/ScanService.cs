@@ -194,6 +194,9 @@ namespace VDF.Web.Services {
 			Notify();
 		}
 
+		/// <summary>For the end of the server: keeps what a running scan has finished so far.</summary>
+		internal void SaveProgress() => _engine.SaveProgress();
+
 		public void Stop() {
 			_engine.Stop();
 			_cts.Cancel();

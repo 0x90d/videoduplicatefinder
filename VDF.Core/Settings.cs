@@ -187,8 +187,8 @@ namespace VDF.Core {
 
 		// ── Database checkpoints ────────────────────────────────────────────
 		/// <summary>
-		/// Interval in minutes between automatic database saves during scanning.
-		/// 0 = disabled (only save at phase boundaries). Default 5.
+		/// Interval in minutes between automatic saves of a scan's progress (database and caches).
+		/// 0 = disabled (only save at phase boundaries, on pause and on stop). Default 5.
 		/// </summary>
 		public int DatabaseCheckpointIntervalMinutes = 5;
 

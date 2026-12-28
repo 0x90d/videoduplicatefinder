@@ -140,6 +140,9 @@ app.MapGet("/thumbnail/full", (HttpContext ctx, ScanService scan) =>
 app.MapRazorComponents<VDF.Web.Components.App>()
 	.AddInteractiveServerRenderMode();
 
+// Not when the services are disposed: that waits for open connections, and "docker stop" kills after ten seconds.
+app.Lifetime.ApplicationStopping.Register(scanService.SaveProgress);
+
 // The results of the last run, in the background: looking for the files can take a while on a network share.
 _ = scanService.RestoreResultsAsync();
 

@@ -355,6 +355,7 @@ namespace VDF.GUI.Views {
 			if (hasExited) return;
 			hasExited = true;
 			SettingsFile.SaveSettings();
+			(DataContext as MainWindowVM)?.Scanner.SaveProgress(); // a scan may still be running or paused
 			Core.ScanEngine.FinishPendingSave();
 		}
 

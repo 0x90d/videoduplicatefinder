@@ -22,8 +22,9 @@ using VDF.Core.Utils;
 namespace VDF.CLI.Tests.Commands;
 
 // The end-to-end tests invoke the command actions, which mutate the process-wide
-// DatabaseUtils state. They live in one class so xUnit runs them serially, and
+// DatabaseUtils state. They live in one collection so xUnit runs them serially, and
 // each one resets that state in a finally block.
+[Collection("DatabaseUtils")]
 public class DatabaseCommandTests {
 	[Fact]
 	public void DbCommand_Registers_Export_Subcommand() {
