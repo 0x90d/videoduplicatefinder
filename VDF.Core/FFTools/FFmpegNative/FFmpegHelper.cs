@@ -40,60 +40,57 @@ namespace VDF.Core.FFTools.FFmpegNative {
 			return error;
 		}
 
+		/// <summary>
+		/// The folders the shared libraries are expected in, in the order they are tried: next to
+		/// the FFmpeg executable VDF uses (null when there is none), then VDF's own folders, then
+		/// Homebrew's.
+		/// </summary>
+		static IEnumerable<string> KnownFolders(string? ffmpegPath, string appFolder) {
+			if (Path.GetDirectoryName(ffmpegPath) is { Length: > 0 } exeDir) {
+				yield return exeDir;
+				// FFmpeg "shared" builds, the auto-downloader and system installs use a bin/ +
+				// sibling lib/ layout: the executable lives in bin/, the libraries in ../lib (#800).
+				if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
+					Directory.GetParent(exeDir)?.FullName is { } prefix)
+					yield return Path.Combine(prefix, "lib");
+			}
+
+			// Also when an executable was found elsewhere: whoever puts matching libraries here,
+			// as the message about missing ones suggests, usually does so because the installed
+			// FFmpeg is another version (#932).
+			yield return Path.Combine(appFolder, "bin");
+			yield return appFolder;
+
+			// Linux auto-download target: the executables land in <app>/bin and the shared
+			// libraries in <app>/lib (see the FFmpeg downloader). Probe it explicitly so a
+			// freshly downloaded native binding works even when the resolved ffmpeg executable
+			// is a system one elsewhere on PATH (#800).
+			if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux))
+				yield return Path.Combine(appFolder, "lib");
+
+			// macOS: Homebrew installs the FFmpeg dylibs under its prefix, which a
+			// Finder-launched app does not have on its dyld search path. Probe the
+			// default Homebrew lib folders explicitly. See issue #764.
+			if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) {
+				yield return "/opt/homebrew/lib";
+				yield return "/usr/local/lib";
+			}
+		}
+
+		/// <summary>The first of the <see cref="KnownFolders"/> that holds every library the binding loads, or null.</summary>
+		internal static string? FindKnownFolder(string? ffmpegPath, string appFolder) =>
+			KnownFolders(ffmpegPath, appFolder).FirstOrDefault(HasAllLibraries);
+
+		static bool HasAllLibraries(string folder) =>
+			GenerateLibraryFileNames().All(file => File.Exists(Path.Combine(folder, file)));
+
 		static bool FindFFmpegLibraryFiles() {
 			try {
-
-				string? path = FFToolsUtils.GetPath(FFToolsUtils.FFTool.FFmpeg);
-				if (path != null) {
-
-					if (CheckForFfmpegLibraryFilesInFolder(Path.GetDirectoryName(path)!))
-						return true;
-					if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) {
-						if (CheckForFfmpegLibraryFilesInFolder(Path.Combine(Directory.GetParent(Directory.GetParent(path)!.FullName)!.FullName, "lib")))
-							return true;
-					}
-					// FFmpeg "shared" builds (and the auto-downloader) use a bin/ + sibling lib/
-					// layout: the executable lives in bin/, the .so files in ../lib. Probe it so the
-					// libraries the downloader fetches are actually found — otherwise VDF re-downloaded
-					// every run and still reported the shared libraries missing (#800). This also
-					// matches the common /usr/local/bin + /usr/local/lib system install.
-					if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux)) {
-						string? exeDir = Path.GetDirectoryName(path);
-						string? prefix = exeDir != null ? Directory.GetParent(exeDir)?.FullName : null;
-						if (prefix != null && CheckForFfmpegLibraryFilesInFolder(Path.Combine(prefix, "lib")))
-							return true;
-					}
-
-				}
-				else if (path == null) {
-					//Case where ffmpeg(.exe) does not exist but libraries files could exist
-					path = Path.Combine(Utils.CoreUtils.CurrentFolder, "bin");
-					if (CheckForFfmpegLibraryFilesInFolder(path))
-						return true;
-				}
-
-				path = Utils.CoreUtils.CurrentFolder;
-				if (CheckForFfmpegLibraryFilesInFolder(path))
+				string? known = FindKnownFolder(FFToolsUtils.GetPath(FFToolsUtils.FFTool.FFmpeg), Utils.CoreUtils.CurrentFolder);
+				if (known != null) {
+					ffmpeg.RootPath = known;
 					return true;
-
-				// Linux auto-download target: the executables land in <app>/bin and the shared
-				// libraries in <app>/lib (see the FFmpeg downloader). Probe it explicitly so a
-				// freshly downloaded native binding works even when the resolved ffmpeg executable
-				// is a system one elsewhere on PATH (#800).
-				if (RuntimeInformation.IsOSPlatform(OSPlatform.Linux) &&
-					CheckForFfmpegLibraryFilesInFolder(Path.Combine(Utils.CoreUtils.CurrentFolder, "lib")))
-					return true;
-
-				// macOS: Homebrew installs the FFmpeg dylibs under its prefix, which a
-				// Finder-launched app does not have on its dyld search path. Probe the
-				// default Homebrew lib folders explicitly. See issue #764.
-				if (RuntimeInformation.IsOSPlatform(OSPlatform.OSX)) {
-					foreach (var homebrewLib in new[] { "/opt/homebrew/lib", "/usr/local/lib" }) {
-						if (CheckForFfmpegLibraryFilesInFolder(homebrewLib))
-							return true;
-					}
 				}
-
 
 				//Try fast lookup first, credits: @Maltragor
 				try {
@@ -223,11 +220,8 @@ namespace VDF.Core.FFTools.FFmpegNative {
 			$"The FFmpeg libraries in '{m.Folder}' are {m.Found}, but the native binding needs {m.Needed}.";
 
 		static bool CheckForFfmpegLibraryFilesInFolder(string path) {
-			foreach (var file in GenerateLibraryFileNames()) {
-				if (!File.Exists(Path.Combine(path, file))) {
-					return false;
-				}
-			}
+			if (!HasAllLibraries(path))
+				return false;
 			ffmpeg.RootPath = path;
 			return true;
 		}

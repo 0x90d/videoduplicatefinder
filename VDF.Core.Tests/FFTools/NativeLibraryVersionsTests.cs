@@ -130,6 +130,42 @@ public class NativeLibraryVersionsTests : IDisposable {
 			Directory.EnumerateFiles(dir).Select(Path.GetFileName).Order());
 	}
 
+	// #932: Homebrew's FFmpeg is on PATH, the libraries VDF needs are in its bin folder.
+	[Fact]
+	public void LibrariesInVdfsBinFolder_AreFound_AlthoughFfmpegIsInstalledElsewhere() {
+		string installed = Folder(Path.Combine("brew", "bin"), "ffmpeg");
+		Folder(Path.Combine("brew", "lib"), Ffmpeg8.Select(l => Name(l.Lib, l.Major)).ToArray());
+		string bin = Folder(Path.Combine("app", "bin"), FFmpegHelper.GenerateLibraryFileNames());
+
+		Assert.Equal(bin, FFmpegHelper.FindKnownFolder(Path.Combine(installed, "ffmpeg"), Path.Combine(root, "app")));
+	}
+
+	[Fact]
+	public void LibrariesInVdfsBinFolder_AreFound_WithoutAnyFfmpegExecutable() {
+		string bin = Folder(Path.Combine("app", "bin"), FFmpegHelper.GenerateLibraryFileNames());
+
+		Assert.Equal(bin, FFmpegHelper.FindKnownFolder(null, Path.Combine(root, "app")));
+	}
+
+	[Fact]
+	public void LibrariesOfTheInstalledFfmpeg_ComeBeforeVdfsBinFolder() {
+		string[] libraries = FFmpegHelper.GenerateLibraryFileNames();
+		string exeDir = Folder(Path.Combine("installed", "bin"), "ffmpeg");
+		// Windows builds keep the DLLs next to the executable, the others in the lib folder beside it.
+		string expected = Folder(Path.Combine("installed", OperatingSystem.IsWindows() ? "bin" : "lib"), libraries);
+		Folder(Path.Combine("app", "bin"), libraries);
+
+		Assert.Equal(expected, FFmpegHelper.FindKnownFolder(Path.Combine(exeDir, "ffmpeg"), Path.Combine(root, "app")));
+	}
+
+	[Fact]
+	public void AnIncompleteBinFolder_IsNotTaken() {
+		string app = Folder("app", FFmpegHelper.GenerateLibraryFileNames());
+		Folder(Path.Combine("app", "bin"), FFmpegHelper.GenerateLibraryFileNames().Skip(1).ToArray());
+
+		Assert.Equal(app, FFmpegHelper.FindKnownFolder(Path.Combine(root, "elsewhere", "ffmpeg"), app));
+	}
+
 	[Fact]
 	public void AfterTheDownload_OnlyTheBindingsFfmpegIsLeft() {
 		// What a successful FFmpeg 9 install leaves in VDF's folder that held FFmpeg 8 before.
