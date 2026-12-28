@@ -165,8 +165,8 @@ namespace VDF.GUI.ViewModels {
 				this.RaisePropertyChanged(nameof(FilterByPath));
 			}
 		}
-		int _FilterSimilarityFrom = 0;
-		public int FilterSimilarityFrom {
+		float _FilterSimilarityFrom = 0;
+		public float FilterSimilarityFrom {
 			get => _FilterSimilarityFrom;
 			set {
 				if (value == _FilterSimilarityFrom) return;
@@ -174,8 +174,8 @@ namespace VDF.GUI.ViewModels {
 				RefreshResultsView();
 			}
 		}
-		int _FilterSimilarityTo = 100;
-		public int FilterSimilarityTo {
+		float _FilterSimilarityTo = 100;
+		public float FilterSimilarityTo {
 			get => _FilterSimilarityTo;
 			set {
 				if (value == _FilterSimilarityTo) return;

@@ -61,13 +61,13 @@ namespace VDF.GUI.Data {
 		public ObservableCollection<string> PathContains { get; } = new();
 		[JsonObjectCreationHandling(JsonObjectCreationHandling.Populate)]
 		public ObservableCollection<string> PathNotContains { get; } = new();
-		int _SimilarityFrom = 0;
-		public int SimilarityFrom {
+		float _SimilarityFrom = 0;
+		public float SimilarityFrom {
 			get => _SimilarityFrom;
 			set => this.RaiseAndSetIfChanged(ref _SimilarityFrom, value);
 		}
-		int _SimilarityTo = 100;
-		public int SimilarityTo {
+		float _SimilarityTo = 100;
+		public float SimilarityTo {
 			get => _SimilarityTo;
 			set => this.RaiseAndSetIfChanged(ref _SimilarityTo, value);
 		}

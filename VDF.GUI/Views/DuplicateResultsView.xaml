@@ -284,14 +284,14 @@
         <NumericUpDown
             Width="110" FontSize="12"
             AutomationProperties.Name="{Binding Source={x:Static local:App.Lang}, Path=[A11y.Results.SimilarityFrom]}"
-            FormatString="\{0\}%" Maximum="100" Minimum="0"
+            TextConverter="{x:Static mvvm:FractionTextConverter.Percent}" Maximum="100" Minimum="0"
             Value="{Binding FilterSimilarityFrom}" />
         <TextBlock Margin="4,0" VerticalAlignment="Center" FontSize="12"
                    Text="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Filter.To]}" />
         <NumericUpDown
             Width="110" FontSize="12"
             AutomationProperties.Name="{Binding Source={x:Static local:App.Lang}, Path=[A11y.Results.SimilarityTo]}"
-            FormatString="\{0\}%" Maximum="100" Minimum="0"
+            TextConverter="{x:Static mvvm:FractionTextConverter.Percent}" Maximum="100" Minimum="0"
             Value="{Binding FilterSimilarityTo}" />
         <ToggleButton
             Classes="chip"

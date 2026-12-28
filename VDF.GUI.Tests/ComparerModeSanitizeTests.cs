@@ -53,5 +53,19 @@ namespace VDF.GUI.Tests {
 				SettingsFile.Instance.ThumbnailComparerMode = previous;
 			}
 		}
+
+		// #933: 99.6% was shown as "100 %" here, next to "99.6 %" in the list.
+		[Fact]
+		public void Similarity_IsShownAsInTheList_NotRoundedToWholePercent() {
+			LargeThumbnailDuplicateItem Item(string name, float similarity) => new(new DuplicateItemVM(new DuplicateItem {
+				Path = @"Z:\does\not\exist\" + name, GroupId = Guid.Empty, IsImage = false, Similarity = similarity,
+			}));
+			var vm = new ThumbnailComparerVM(new List<LargeThumbnailDuplicateItem> { Item("a.mp4", 100f), Item("b.mp4", 99.6f) });
+
+			vm.SelectedItemB = vm.Items[1];
+
+			Assert.Equal(ResultsBadgeRules.FormatSimilarity(99.6f, System.Globalization.CultureInfo.CurrentCulture), vm.SimilarityText);
+			Assert.DoesNotContain("100", vm.SimilarityText);
+		}
 	}
 }

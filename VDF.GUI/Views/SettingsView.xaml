@@ -5,6 +5,7 @@
     xmlns:Settings="clr-namespace:VDF.GUI.Data;assembly=VDF.GUI"
     xmlns:actipro="http://schemas.actiprosoftware.com/avaloniaui"
     xmlns:local="clr-namespace:VDF.GUI;assembly=VDF.GUI"
+    xmlns:mvvm="clr-namespace:VDF.GUI.Mvvm;assembly=VDF.GUI"
     xmlns:views="clr-namespace:VDF.GUI.Views;assembly=VDF.GUI"
     xmlns:vm="clr-namespace:VDF.GUI.ViewModels;assembly=VDF.GUI"
     x:DataType="vm:MainWindowVM">
@@ -267,7 +268,7 @@
               <views:SettingRow
                   Title="{Binding Source={x:Static local:App.Lang}, Path=[Settings.Row.Percent.Title]}"
                   Description="{Binding Source={x:Static local:App.Lang}, Path=[Settings.Row.Percent.Desc]}">
-                <NumericUpDown Classes="stepper" FormatString="\{0\}%" Increment="0.1" Maximum="100" Minimum="1"
+                <NumericUpDown Classes="stepper" TextConverter="{x:Static mvvm:FractionTextConverter.Percent}" Increment="0.1" Maximum="100" Minimum="1"
                                Value="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=Percent}" />
               </views:SettingRow>
 
@@ -294,7 +295,7 @@
                   Description="{Binding Source={x:Static local:App.Lang}, Path=[Settings.Row.PHashSampleRatio.Desc]}"
                   SearchTags="phash samples quorum frames false positives"
                   IsEnabled="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=PHashComparisonActive}">
-                <NumericUpDown Classes="stepper" FormatString="\{0\}%" Increment="1" Maximum="100" Minimum="1"
+                <NumericUpDown Classes="stepper" TextConverter="{x:Static mvvm:FractionTextConverter.Percent}" Increment="1" Maximum="100" Minimum="1"
                                Value="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=PHashSampleRatioPercent}" />
               </views:SettingRow>
 
@@ -311,7 +312,7 @@
                   Description="{Binding Source={x:Static local:App.Lang}, Path=[Settings.Row.AiPercent.Desc]}"
                   SearchTags="ai threshold similarity"
                   IsEnabled="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=UseAiMatching}">
-                <NumericUpDown Classes="stepper" FormatString="\{0\}%" Increment="0.5" Maximum="100" Minimum="50"
+                <NumericUpDown Classes="stepper" TextConverter="{x:Static mvvm:FractionTextConverter.Percent}" Increment="0.5" Maximum="100" Minimum="50"
                                Value="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=AiPercent}" />
               </views:SettingRow>
 
@@ -375,7 +376,7 @@
                   Description="{Binding Source={x:Static local:App.Lang}, Path=[Settings.Row.DurationDiff.Desc]}"
                   SearchTags="duration difference tolerance">
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                  <NumericUpDown Classes="stepper" FormatString="\{0\}%" Increment="0.1" Maximum="100" Minimum="0"
+                  <NumericUpDown Classes="stepper" TextConverter="{x:Static mvvm:FractionTextConverter.Percent}" Increment="0.1" Maximum="100" Minimum="0"
                                  Value="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=PercentDurationDifference}" />
                   <Button x:Name="DurationMoreLink" Classes="hyperlink" FontSize="13" VerticalAlignment="Center"
                           Click="OnDurationMoreClick"
@@ -448,7 +449,7 @@
                   Title="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.PartialClipMinRatio]}"
                   Description="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.PartialClipMinRatioTooltip]}"
                   IsEnabled="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=EnablePartialClipDetection}">
-                <NumericUpDown Classes="stepper" Increment="0.1" Minimum="1" Maximum="94"
+                <NumericUpDown Classes="stepper" TextConverter="{x:Static mvvm:FractionTextConverter.Plain}" Increment="0.1" Minimum="1" Maximum="94"
                                Value="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=PartialClipMinRatioPercent}" />
               </views:SettingRow>
 
@@ -456,7 +457,7 @@
                   Title="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.PartialClipSimilarityThreshold]}"
                   Description="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.PartialClipSimilarityThresholdTooltip]}"
                   IsEnabled="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=EnablePartialClipDetection}">
-                <NumericUpDown Classes="stepper" Increment="0.1" Minimum="1" Maximum="100"
+                <NumericUpDown Classes="stepper" TextConverter="{x:Static mvvm:FractionTextConverter.Plain}" Increment="0.1" Minimum="1" Maximum="100"
                                Value="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=PartialClipSimilarityThresholdPercent}" />
               </views:SettingRow>
 
@@ -472,7 +473,7 @@
                   Title="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.PartialClipVisualThreshold]}"
                   Description="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.PartialClipVisualThresholdTooltip]}"
                   IsEnabled="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=PartialClipRequireVisualMatch}">
-                <NumericUpDown Classes="stepper" Increment="0.1" Minimum="1" Maximum="100"
+                <NumericUpDown Classes="stepper" TextConverter="{x:Static mvvm:FractionTextConverter.Plain}" Increment="0.1" Minimum="1" Maximum="100"
                                Value="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=PartialClipVisualThresholdPercent}" />
               </views:SettingRow>
 
@@ -489,7 +490,7 @@
                   Description="{Binding Source={x:Static local:App.Lang}, Path=[Settings.Row.AiPartialHit.Desc]}"
                   SearchTags="ai partial threshold frame hit"
                   IsEnabled="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=EnableAiPartialDetection}">
-                <NumericUpDown Classes="stepper" FormatString="\{0\}%" Increment="1" Maximum="99" Minimum="70"
+                <NumericUpDown Classes="stepper" TextConverter="{x:Static mvvm:FractionTextConverter.Percent}" Increment="1" Maximum="99" Minimum="70"
                                Value="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=AiPartialHitPercent}" />
               </views:SettingRow>
             </StackPanel>

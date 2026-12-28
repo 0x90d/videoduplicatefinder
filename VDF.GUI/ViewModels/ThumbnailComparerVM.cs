@@ -15,6 +15,7 @@
 //
 
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Linq;
 using System.Reactive;
 using System.Reactive.Concurrency;
@@ -524,7 +525,7 @@ namespace VDF.GUI.ViewModels {
 				PairInfoText = string.Empty;
 
 			var sim = SelectedItemB?.Item.ItemInfo.Similarity;
-			SimilarityText = sim is float s and > 0 ? $"{s:0} %" : string.Empty;
+			SimilarityText = sim is float s and > 0 ? ResultsBadgeRules.FormatSimilarity(s, CultureInfo.CurrentCulture) : string.Empty;
 			this.RaisePropertyChanged(nameof(HasSimilarity));
 
 			IsLeftBest = SelectedItemA?.IsGroupBest == true;

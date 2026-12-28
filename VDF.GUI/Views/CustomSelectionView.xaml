@@ -7,6 +7,7 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     xmlns:app="clr-namespace:VDF.GUI"
     xmlns:data="using:VDF.GUI.Data"
+    xmlns:mvvm="using:VDF.GUI.Mvvm"
     xmlns:vm="using:VDF.GUI.ViewModels"
     x:DataType="vm:CustomSelectionVM"
     Title="{Binding Source={x:Static app:App.Lang}, Path=[CustomSelection.Title]}"
@@ -192,6 +193,7 @@
                                 HorizontalAlignment="Stretch"
                                 Maximum="100"
                                 Minimum="0"
+                                TextConverter="{x:Static mvvm:FractionTextConverter.Plain}"
                                 Value="{Binding Data.SimilarityFrom}" />
                             <TextBlock
                                 Grid.Row="1"
@@ -206,6 +208,7 @@
                                 HorizontalAlignment="Stretch"
                                 Maximum="100"
                                 Minimum="0"
+                                TextConverter="{x:Static mvvm:FractionTextConverter.Plain}"
                                 Value="{Binding Data.SimilarityTo}" />
                         </Grid>
                     </StackPanel>

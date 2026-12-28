@@ -15,6 +15,7 @@
 //
 
 using System.Globalization;
+using System.Linq;
 using System.Text;
 using ActiproSoftware.UI.Avalonia.Themes;
 using Avalonia.Data.Converters;
@@ -41,6 +42,35 @@ namespace VDF.GUI.Mvvm {
 			FormatString = $"{{0:{FormatString}}}";
 		}
 	}
+	/// <summary>
+	/// Text of the number boxes that take fractions (NumericUpDown.TextConverter). Avalonia's own
+	/// parser removes every character that is no digit when the box shows a unit: "99.6%" became
+	/// 996, was out of range and dropped, and "9.6%" became 96. A decimal separator other than the
+	/// system's is dropped the same way, as a thousands separator. These values are far below 1000,
+	/// so both separators mean the decimal one here.
+	/// </summary>
+	public sealed class FractionTextConverter : IValueConverter {
+		public static readonly FractionTextConverter Percent = new("%");
+		public static readonly FractionTextConverter Plain = new(string.Empty);
+
+		readonly string unit;
+		FractionTextConverter(string unit) => this.unit = unit;
+
+		/// <summary>The typed text to the value; throws for anything else, which leaves the value as it is.</summary>
+		public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture) {
+			string number = string.Concat(((value as string) ?? string.Empty)
+				.Where(c => c != '%' && !char.IsWhiteSpace(c) && char.GetUnicodeCategory(c) != UnicodeCategory.Format)
+				.Select(c => c == ',' ? '.' : c));
+			return decimal.TryParse(number, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out decimal result)
+				? result
+				: throw new FormatException($"'{value}' is not a number.");
+		}
+
+		/// <summary>The value to the text shown.</summary>
+		public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+			string.Format(culture, "{0}" + unit, value);
+	}
+
 	/// <summary>
 	/// Feeds the similarity chip's Classes.mid / Classes.low bindings; the actual
 	/// colors live in theme-variant styles (Vdf* brushes) so they follow the theme.
