@@ -25,7 +25,10 @@
         totalSize += groupTotal;
         potentialSavings += groupTotal - largest;
     }
-    long selectedSize = _selected.Sum(i => Math.Max(0, i.SizeLong));
+    // The buttons act on this, never on what the path filter hides.
+    var shownSelection = ShownSelection(filteredGroups);
+    long selectedSize = shownSelection.Sum(i => Math.Max(0, i.SizeLong));
+    int hiddenSelected = _selected.Count(allDuplicates.Contains) - shownSelection.Count;
     int renderIndex = 0;
 }
 
@@ -41,7 +44,8 @@ else {
         }
         <span class="result-count">
             @filteredGroups.Count group(s), @totalFiles file(s), @FormatSize(totalSize) — potential savings @FormatSize(potentialSavings)
-            @if (_selected.Count > 0) { <text> — @_selected.Count selected (@FormatSize(selectedSize))</text> }
+            @if (shownSelection.Count > 0 || hiddenSelected > 0) { <text> — @shownSelection.Count selected (@FormatSize(selectedSize))</text> }
+            @if (hiddenSelected > 0) { <span class="hidden-selection" title="Selected files in groups the path filter hides. Deleting, moving, linking and removing leave them alone.">+ @hiddenSelected hidden by the filter</span> }
         </span>
 
         @* Auto-select dropdown *@
@@ -69,7 +73,7 @@ else {
         <button @onclick="ExpandAll" title="Expand all groups">Expand all</button>
         <button @onclick="ExportCsv" title="Download the results list as CSV">Export CSV</button>
 
-        @if (_selected.Count > 0) {
+        @if (shownSelection.Count > 0) {
             <div class="action-group">
                 <button @onclick="RemoveSelected">Remove from list</button>
                 <button @onclick="() => _confirmDelete = true" class="danger-outline" disabled="@Scan.FileOpRunning">Delete (trash)</button>
@@ -98,7 +102,7 @@ else {
             <label>Destination folder:
                 <input @bind="_moveDestination" placeholder="/path/to/destination" class="@(Directory.Exists(_moveDestination) ? "input-valid" : "")" />
             </label>
-            <button class="primary" @onclick="MoveSelected" disabled="@(string.IsNullOrWhiteSpace(_moveDestination) || Scan.FileOpRunning)">Move @_selected.Count file(s)</button>
+            <button class="primary" @onclick="MoveSelected" disabled="@(string.IsNullOrWhiteSpace(_moveDestination) || Scan.FileOpRunning)">Move @shownSelection.Count file(s)</button>
             <button @onclick="() => _showMovePanel = false">Cancel</button>
         </div>
     }
@@ -109,7 +113,7 @@ else {
             <span>Replace each selected file with a link to the best remaining file of its group:</span>
             <label><input type="radio" name="linktype" checked="@(!_linkHard)" @onchange="() => _linkHard = false" /> Symlink</label>
             <label><input type="radio" name="linktype" checked="@_linkHard" @onchange="() => _linkHard = true" /> Hardlink (same volume only)</label>
-            <button class="primary" @onclick="CreateLinksSelected" disabled="@Scan.FileOpRunning">Create links for @_selected.Count file(s)</button>
+            <button class="primary" @onclick="CreateLinksSelected" disabled="@Scan.FileOpRunning">Create links for @shownSelection.Count file(s)</button>
             <button @onclick="() => _showLinkPanel = false">Cancel</button>
         </div>
     }
@@ -118,7 +122,7 @@ else {
     @if (_confirmDelete || _confirmDeletePermanent) {
         bool perm = _confirmDeletePermanent;
         <div class="confirm-panel">
-            <strong>&#x26A0; @(perm ? "Permanently delete" : "Move to trash")  @_selected.Count file(s)?</strong>
+            <strong>&#x26A0; @(perm ? "Permanently delete" : "Move to trash")  @shownSelection.Count file(s)?</strong>
             @if (perm) { <span class="warn-text">This cannot be undone.</span> }
             <button class="danger" @onclick="() => ExecuteDelete(perm)">Confirm</button>
             <button @onclick="() => { _confirmDelete = false; _confirmDeletePermanent = false; }">Cancel</button>
@@ -615,21 +619,34 @@ else {
 
     void InvertSelection() {
         _autoSelectOpen = false;
-        foreach (var item in Scan.Duplicates.ToList()) {
-            if (!_selected.Remove(item))
-                _selected.Add(item);
-        }
+        foreach (var item in ShownItems())
+            ToggleItem(item);
     }
 
     void ClearSelection() {
         _autoSelectOpen = false;
-        _selected.Clear();
+        _selected.ExceptWith(ShownItems());
+    }
+
+    /// <summary>
+    /// The files of the groups the path filter shows. Whatever acts on many files at once works
+    /// on these only, as in the desktop app: nobody can check what is not on the page.
+    /// </summary>
+    List<DuplicateItem> ShownItems() => GetFilteredGroups().SelectMany(g => g).ToList();
+
+    List<DuplicateItem> ShownSelection(IEnumerable<IEnumerable<DuplicateItem>> groups) =>
+        groups.SelectMany(g => g).Where(_selected.Contains).ToList();
+
+    /// <summary>The files a button acts on. They leave the selection; selected files the filter hides stay in it.</summary>
+    List<DuplicateItem> TakeShownSelection() {
+        var items = ShownSelection(GetFilteredGroups());
+        _selected.ExceptWith(items);
+        return items;
     }
 
     // === Remove / Delete / Move ===
     void RemoveSelected() {
-        Scan.RemoveFromResults(_selected.ToList());
-        _selected.Clear();
+        Scan.RemoveFromResults(TakeShownSelection());
         ShowMsg("Removed from results list.", false);
     }
 
@@ -642,24 +659,21 @@ else {
     async Task ExecuteDelete(bool permanent) {
         _confirmDelete = false;
         _confirmDeletePermanent = false;
-        var toDelete = _selected.ToList();
-        _selected.Clear();
+        var toDelete = TakeShownSelection();
         var result = await Scan.DeleteItemsAsync(toDelete, permanent);
         ShowOpResult($"{result.Done} file(s) {(permanent ? "permanently deleted" : "moved to trash")}", result);
     }
 
     async Task MoveSelected() {
         _showMovePanel = false;
-        var toMove = _selected.ToList();
-        _selected.Clear();
+        var toMove = TakeShownSelection();
         var result = await Scan.MoveItemsAsync(toMove, _moveDestination);
         ShowOpResult($"{result.Done} file(s) moved to '{_moveDestination}'", result);
     }
 
     async Task CreateLinksSelected() {
         _showLinkPanel = false;
-        var toLink = _selected.ToList();
-        _selected.Clear();
+        var toLink = TakeShownSelection();
         var result = await Scan.CreateLinksAsync(toLink, _linkHard);
         ShowOpResult($"{result.Done} file(s) replaced with {(_linkHard ? "hardlinks" : "symlinks")}", result);
     }
@@ -1021,7 +1035,7 @@ else {
     // === Auto-select ===
     void AutoSelect(AutoSelectMode mode) {
         _autoSelectOpen = false;
-        AutoSelection.Apply(Scan.Duplicates.ToList(), mode, PickHighestQuality, _selected);
+        AutoSelection.Apply(ShownItems(), mode, PickHighestQuality, _selected);
     }
 
     static readonly VDF.Core.Utils.QualityRanker.Criterion<DuplicateItem>[] WebCriteria = {

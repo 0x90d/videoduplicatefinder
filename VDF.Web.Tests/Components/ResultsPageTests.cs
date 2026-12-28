@@ -209,6 +209,143 @@ public sealed class ResultsPageTests : BunitContext {
 		Assert.DoesNotContain("last-copy.mp4", Select(RenderPage(), entry));
 	}
 
+	// === The path filter limits everything that acts on many files at once ===
+
+	/// <summary>Two groups; the filter "holiday" shows only the first one.</summary>
+	(Guid Shown, Guid Hidden) SeedShownAndHiddenGroup() {
+		Guid shown = Guid.NewGuid(), hidden = Guid.NewGuid();
+		SeedSized("holiday-large.mp4", shown, 300, height: 2160);
+		SeedSized("holiday-small.mp4", shown, 100);
+		SeedSized("work-large.mp4", hidden, 300, height: 2160);
+		SeedSized("work-small.mp4", hidden, 100);
+		return (shown, hidden);
+	}
+
+	static void UseDatabaseFolder(string? path) {
+		VDF.Core.Utils.DatabaseUtils.CustomDatabaseFolder = path;
+		VDF.Core.Utils.DatabaseUtils.InvalidateDatabaseFolder(); // it is remembered after the first use
+	}
+
+	static void Filter(IRenderedComponent<VDF.Web.Components.Pages.Results> page, string text) =>
+		page.Find(".search-box").Input(text);
+
+	static void ClickButton(IRenderedComponent<VDF.Web.Components.Pages.Results> page, string text) =>
+		page.FindAll("button").First(b => b.TextContent.Trim() == text).Click();
+
+	[Theory]
+	[InlineData("Lowest quality", 1)]
+	[InlineData(KeepLargest, 1)]
+	[InlineData(KeepSmallest, 1)]
+	[InlineData("Oldest (keep newest)", 1)]
+	[InlineData("Newest (keep oldest)", 1)]
+	[InlineData("100% equal groups", 1)]
+	[InlineData(IdenticalKeepSmallest, 1)]
+	[InlineData("Invert selection", 2)]
+	public void SelectMenu_LeavesGroupsHiddenByThePathFilterAlone(string entry, int expected) {
+		SeedShownAndHiddenGroup();
+		foreach (var item in scan.Duplicates) {
+			item.Similarity = 100f; // or "100% equal groups" has nothing to select
+			item.FrameSizeInt = 1080; // the same for "identical except size"
+		}
+		var page = RenderPage();
+
+		Filter(page, "holiday");
+		Assert.Equal(expected, Select(page, entry).Length);
+		Filter(page, "");
+
+		// Same call without an entry: what is selected now that everything shows again.
+		string[] selected = Select(page);
+		Assert.Equal(expected, selected.Length);
+		Assert.All(selected, name => Assert.StartsWith("holiday", name));
+	}
+
+	[Fact]
+	public void SelectMenu_FilterMatchingOneFile_StillJudgesItsWholeGroup() {
+		SeedShownAndHiddenGroup();
+		var page = RenderPage();
+
+		Filter(page, "holiday-large");
+
+		Assert.Equal(["holiday-small.mp4"], Select(page, KeepLargest));
+	}
+
+	[Fact]
+	public void DeselectAll_KeepsTheSelectionTheFilterHides() {
+		SeedShownAndHiddenGroup();
+		var page = RenderPage();
+		Select(page, KeepLargest);
+
+		Filter(page, "holiday");
+		Assert.Empty(Select(page, "Deselect all"));
+		Assert.Contains("0 selected (0 B)", page.Find(".result-count").TextContent);
+		Assert.Contains("+ 1 hidden by the filter", page.Find(".result-count").TextContent);
+		Assert.Empty(page.FindAll(".action-group")); // nothing on the page to act on
+		Filter(page, "");
+
+		Assert.Equal(["work-small.mp4"], Select(page));
+		Assert.Empty(page.FindAll(".hidden-selection"));
+	}
+
+	[Fact]
+	public void RemoveFromList_LeavesSelectedFilesHiddenByTheFilterAlone() {
+		var (shown, hidden) = SeedShownAndHiddenGroup();
+		var page = RenderPage();
+		Select(page, KeepLargest);
+
+		Filter(page, "holiday");
+		ClickButton(page, "Remove from list");
+		Filter(page, "");
+
+		Assert.DoesNotContain(scan.Duplicates, d => d.GroupId == shown);
+		Assert.Equal(2, scan.Duplicates.Count(d => d.GroupId == hidden));
+		Assert.Equal(["work-small.mp4"], Select(page));
+	}
+
+	[Theory]
+	[InlineData("delete")]
+	[InlineData("move")]
+	[InlineData("link")]
+	public void FileOperations_LeaveSelectedFilesHiddenByTheFilterAlone(string operation) {
+		// These write the scan database: never the developer's own.
+		UseDatabaseFolder(Directory.CreateDirectory(Path.Combine(folder, "db")).FullName);
+		try {
+			SeedShownAndHiddenGroup();
+			string shownFile = Path.Combine(folder, "holiday-small.mp4"), hiddenFile = Path.Combine(folder, "work-small.mp4");
+			string target = Path.Combine(folder, "moved");
+			var page = RenderPage();
+			Select(page, KeepLargest);
+			Filter(page, "holiday");
+
+			switch (operation) {
+				case "delete":
+					ClickButton(page, "Delete permanently");
+					Assert.Contains("Permanently delete 1 file(s)?", string.Join(' ', page.Find(".confirm-panel").TextContent.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
+					ClickButton(page, "Confirm");
+					break;
+				case "move":
+					ClickButton(page, "Move to folder…");
+					page.Find(".action-panel input").Change(target);
+					ClickButton(page, "Move 1 file(s)");
+					break;
+				case "link":
+					ClickButton(page, "Replace with links…");
+					page.FindAll(".action-panel input[type=radio]")[1].Change(true); // symlinks need extra rights on Windows
+					ClickButton(page, "Create links for 1 file(s)");
+					break;
+			}
+			page.WaitForAssertion(() => Assert.Contains("1 file(s)", page.Find(".info-box").TextContent), TimeSpan.FromSeconds(20));
+
+			// The file on the page was handled...
+			if (operation == "link") Assert.Equal("holiday-large.mp4", File.ReadAllText(shownFile));
+			else Assert.False(File.Exists(shownFile));
+			// ...the one the filter hides was not, and is still selected.
+			Assert.Equal("work-small.mp4", File.ReadAllText(hiddenFile));
+			Filter(page, "");
+			Assert.Equal(["work-small.mp4"], Select(page));
+		}
+		finally { UseDatabaseFolder(null); }
+	}
+
 	// === #926: Compare metadata ===
 
 	static readonly Func<string, IReadOnlyList<VDF.Core.Utils.MetadataField>?> FakeTags = path => {
