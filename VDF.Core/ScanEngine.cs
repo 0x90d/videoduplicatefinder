@@ -430,7 +430,7 @@ namespace VDF.Core {
 				BuildingHashesDone?.Invoke(this, new EventArgs());
 				if (!cancelationTokenSource.IsCancellationRequested) {
 					if (searchAndCompare)
-						StartCompare();
+						RunCompare(continuesSearch: true);
 					else
 						isScanning = false; // search-only: no StartCompare to clear it
 				}
@@ -445,16 +445,20 @@ namespace VDF.Core {
 			}
 		}
 
-		public async void StartCompare() {
+		public void StartCompare() => RunCompare(continuesSearch: false);
+
+		async void RunCompare(bool continuesSearch) {
 			try {
 				// Standalone compare runs (GUI compare-only rescan, CLI compare command) get
 				// their own log session; a compare chained to StartSearch stays in the scan's.
 				if (!compareIsChainedToSearch)
 					Logger.Instance.BeginSession(T("Log.SessionCompare"));
 				compareIsChainedToSearch = false;
-				PrepareCompare();
-				SearchTimer.Start();
-				ElapsedTimer.Start();
+				PrepareCompare(continuesSearch);
+				if (!pauseTokenSource.IsPaused) { // otherwise Resume starts them
+					SearchTimer.Start();
+					ElapsedTimer.Start();
+				}
 				await Task.Run(PrepareCompareEntries);
 				Logger.Instance.Info(T("Log.ScanForDuplicates"));
 				if (!cancelationTokenSource.IsCancellationRequested)
@@ -632,7 +636,12 @@ namespace VDF.Core {
 			DatabaseUtils.Database.Select(e => e.Path).ToHashSet(
 				CoreUtils.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
-		internal void PrepareCompare() {
+		/// <param name="continuesSearch">
+		/// The compare is the second half of a running scan. That scan's pause and stop state stays
+		/// in force: a pause clicked while the last files were read used to be dropped here, and the
+		/// comparison ran although the window said "Paused" (#937).
+		/// </param>
+		internal void PrepareCompare(bool continuesSearch = false) {
 			// Fail fast like PrepareSearch: the visual partial pass constructs the ONNX
 			// session at the END of a compare run — without this gate a compare-only run
 			// with missing components dies hours in with a raw DllNotFoundException. The
@@ -649,11 +658,12 @@ namespace VDF.Core {
 			}
 			NormalizeScanPaths();
 
-			CancelAllTasks();
+			if (!continuesSearch)
+				CancelAllTasks();
 
 			Duplicates.Clear();
 			SearchTimer.Reset();
-			if (!ElapsedTimer.IsRunning)
+			if (!ElapsedTimer.IsRunning && !continuesSearch)
 				ElapsedTimer.Reset();
 
 			isScanning = true;
@@ -2157,6 +2167,9 @@ namespace VDF.Core {
 			// Images are always compared linearly; bucketing is only applied to videos.
 			void CompareImages() {
 				Action<int> compareAction = i => {
+					if (!pauseTokenSource.TryWaitWhilePaused(cancelationTokenSource.Token))
+						return; // canceled while paused — the loop guards below end the iteration
+
 					var entry = imageEntries[i];
 					byte[]?[]? flippedGrayBytes = null;
 					if (Settings.CompareHorizontallyFlipped)
@@ -2175,7 +2188,7 @@ namespace VDF.Core {
 						Parallel.For(0, imageEntries.Count, new ParallelOptions { CancellationToken = cancelationTokenSource.Token, MaxDegreeOfParallelism = matchingParallelism }, compareAction);
 					}
 					else {
-						for (int i = 0; i < imageEntries.Count; i++)
+						for (int i = 0; i < imageEntries.Count && !cancelationTokenSource.IsCancellationRequested; i++)
 							compareAction(i);
 					}
 				}
@@ -3143,7 +3156,12 @@ namespace VDF.Core {
 						parallelism,
 						daisyChainMatrixBudgetBytes,
 						cancellationToken,
-						onRowDone: () => IncrementProgress(progressPath));
+						onRowDone: () => {
+							IncrementProgress(progressPath);
+							// Per row, not per pair: a row is short, and the pair check is the hot path.
+							// Canceled while paused: the matrix build's own token ends the loop.
+							pauseTokenSource.TryWaitWhilePaused(cancellationToken);
+						});
 
 					if (result.Skipped) {
 						groupsSkipped++;

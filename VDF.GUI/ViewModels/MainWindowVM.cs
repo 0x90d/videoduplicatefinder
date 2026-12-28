@@ -120,6 +120,9 @@ namespace VDF.GUI.ViewModels {
 			get => _IsScanning;
 			set {
 				if (value == _IsScanning) return;
+				// A pause ends with its scan, or the next one opens as paused while it runs.
+				if (!value)
+					IsPaused = false;
 				this.RaiseAndSetIfChanged(ref _IsScanning, value);
 				RaiseScannerStateChanged();
 				// Back on the Setup screen (scan aborted/stopped with no results):

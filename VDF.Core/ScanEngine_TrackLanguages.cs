@@ -101,6 +101,9 @@ namespace VDF.Core {
 			int probed = 0;
 			try {
 				Parallel.ForEach(itemsByEntry, new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = ParallelDegree }, pair => {
+					if (!pauseTokenSource.TryWaitWhilePaused(cancellationToken))
+						return; // canceled while paused — the loop's token ends the remaining iterations
+
 					var (entry, items) = (pair.Key, pair.Value);
 					MediaInfo? info = probe(entry.Path);
 					if (info != null) {
