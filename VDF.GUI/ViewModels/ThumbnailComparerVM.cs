@@ -14,6 +14,7 @@
 // */
 //
 
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Linq;
@@ -553,9 +554,9 @@ namespace VDF.GUI.ViewModels {
 		}
 
 		void FillStrip(ObservableCollection<FrameStripEntry> strip, LargeThumbnailDuplicateItem? item) {
-			if (item == null || item.Item.ItemInfo.IsImage || item.Frames.Count < 2) return;
-			for (int i = 0; i < item.Frames.Count; i++)
-				strip.Add(new FrameStripEntry(item.Frames[i], i) { IsCurrent = i == BaseThumbnailIndex });
+			if (item == null || item.Item.ItemInfo.IsImage || item.Frames is not { Count: >= 2 } frames) return;
+			for (int i = 0; i < frames.Count; i++)
+				strip.Add(new FrameStripEntry(frames[i], i) { IsCurrent = i == BaseThumbnailIndex });
 		}
 
 		void UpdateStripCurrent() {
@@ -925,9 +926,11 @@ namespace VDF.GUI.ViewModels {
 		public bool IsGroupBest { get; set; }
 
 		public Bitmap? Thumbnail { get; set; }
+		/// <summary>A snapshot: a worker that is still loading replaces the list, it never changes one already handed out.</summary>
 		public IReadOnlyList<Bitmap> Frames => _frames;
-		readonly List<Bitmap> _frames = new();
-		readonly Dictionary<(int, int), Bitmap?> _offsetFrameCache = new();
+		volatile Bitmap[] _frames = [];
+		// Filled by workers while the UI thread looks frames up.
+		readonly ConcurrentDictionary<(int, int), Bitmap?> _offsetFrameCache = new();
 
 		public string FileName => System.IO.Path.GetFileName(Item.ItemInfo.Path);
 
@@ -941,7 +944,7 @@ namespace VDF.GUI.ViewModels {
 		}
 
 		/// <summary>
-		/// Extracts the full-size frames and joins them into the pane strip. The token
+		/// Extracts the full-size frames; the first one doubles as the pane's picture. The token
 		/// is checked between frame grabs — a single FFmpeg call can't be aborted, but
 		/// a cancel stops the item at the next frame boundary instead of grinding
 		/// through the rest; whatever was already grabbed still gets shown.
@@ -950,36 +953,23 @@ namespace VDF.GUI.ViewModels {
 		/// </summary>
 		public virtual void LoadThumbnail(CancellationToken ct = default, Action? frameLoaded = null) {
 			try {
-				List<Bitmap> l = new(Item.ItemInfo.IsImage ? 1 : Item.ItemInfo.ThumbnailTimestamps.Count);
-				_frames.Clear();
+				_frames = [];
 
 				if (Item.ItemInfo.IsImage) {
-					var bmp = new Bitmap(Item.ItemInfo.Path);
-					l.Add(bmp);
-					_frames.Add(bmp);
+					_frames = [new Bitmap(Item.ItemInfo.Path)];
 					frameLoaded?.Invoke();
 				}
 				else {
 					for (int i = 0; i < Item.ItemInfo.ThumbnailTimestamps.Count; i++) {
 						if (ct.IsCancellationRequested) break;
-						var b = FfmpegEngine.GetThumbnail(new FfmpegSettings {
-							File = Item.ItemInfo.Path,
-							Position = Item.ItemInfo.ThumbnailTimestamps[i],
-							GrayScale = 0,
-							Fullsize = 1
-						}, SettingsFile.Instance.ExtendedFFToolsLogging);
-						if (b != null && b.Length > 0) {
-							using var byteStream = new MemoryStream(b);
-							var bmp = new Bitmap(byteStream);
-							l.Add(bmp);
-							_frames.Add(bmp);
-						}
+						if (GrabFrame(Item.ItemInfo.ThumbnailTimestamps[i]) is { } bmp)
+							_frames = [.. _frames, bmp];
 						frameLoaded?.Invoke();
 					}
 				}
 
-				if (l.Count > 0)
-					Thumbnail = ImageUtils.JoinImages(l);
+				if (_frames is [var first, ..])
+					Thumbnail = first;
 			}
 			catch { }
 			finally {
@@ -988,16 +978,25 @@ namespace VDF.GUI.ViewModels {
 			}
 		}
 
-		/// <summary>For <see cref="LoadThumbnail"/> overrides whose frames do not come from FFmpeg.</summary>
-		protected void SetFrames(IEnumerable<Bitmap> frames) {
-			_frames.Clear();
-			_frames.AddRange(frames);
+		/// <summary>One full-size frame of the video, or null when it could not be read. Virtual for tests.</summary>
+		protected virtual Bitmap? GrabFrame(TimeSpan position) {
+			var b = FfmpegEngine.GetThumbnail(new FfmpegSettings {
+				File = Item.ItemInfo.Path,
+				Position = position,
+				GrayScale = 0,
+				Fullsize = 1
+			}, SettingsFile.Instance.ExtendedFFToolsLogging);
+			if (b == null || b.Length == 0) return null;
+			using var byteStream = new MemoryStream(b);
+			return new Bitmap(byteStream);
 		}
 
+		/// <summary>For <see cref="LoadThumbnail"/> overrides whose frames do not come from FFmpeg.</summary>
+		protected void SetFrames(IEnumerable<Bitmap> frames) => _frames = [.. frames];
+
 		public Bitmap? GetFrame(int index) {
-			if (index < 0 || index >= _frames.Count)
-				return null;
-			return _frames[index];
+			var frames = _frames;
+			return index >= 0 && index < frames.Length ? frames[index] : null;
 		}
 
 		public Bitmap? GetCachedOffsetFrame(int thumbnailIndex, int offset) {
@@ -1010,10 +1009,8 @@ namespace VDF.GUI.ViewModels {
 			if (offset == 0) return GetFrame(thumbnailIndex);
 
 			var key = (thumbnailIndex, offset);
-			lock (_offsetFrameCache) {
-				if (_offsetFrameCache.TryGetValue(key, out var cached))
-					return cached;
-			}
+			if (_offsetFrameCache.TryGetValue(key, out var cached))
+				return cached;
 
 			if (Item.ItemInfo.IsImage) return GetFrame(thumbnailIndex);
 			if (thumbnailIndex < 0 || thumbnailIndex >= Item.ItemInfo.ThumbnailTimestamps.Count)
@@ -1028,23 +1025,7 @@ namespace VDF.GUI.ViewModels {
 			if (Item.ItemInfo.Duration > TimeSpan.Zero && targetTimestamp > Item.ItemInfo.Duration)
 				targetTimestamp = Item.ItemInfo.Duration;
 
-			var b = FfmpegEngine.GetThumbnail(new FfmpegSettings {
-				File = Item.ItemInfo.Path,
-				Position = targetTimestamp,
-				GrayScale = 0,
-				Fullsize = 1
-			}, SettingsFile.Instance.ExtendedFFToolsLogging);
-
-			Bitmap? bmp = null;
-			if (b != null && b.Length > 0) {
-				using var byteStream = new MemoryStream(b);
-				bmp = new Bitmap(byteStream);
-			}
-
-			lock (_offsetFrameCache) {
-				_offsetFrameCache[key] = bmp;
-			}
-			return bmp;
+			return _offsetFrameCache[key] = GrabFrame(targetTimestamp);
 		}
 	}
 }

@@ -185,6 +185,7 @@ namespace VDF.Core.FFTools.FFmpegNative {
 						_ = ffmpeg.avformat_version();
 						_ = ffmpeg.swscale_version();
 						_ = ffmpeg.swresample_version();
+						GlibcHeap.ReturnFreedFrames();
 						ok = true;
 					}
 				}
