@@ -383,6 +383,12 @@ namespace VDF.Core.Utils {
 			return false;
 		}
 
+		/// <summary>
+		/// Windows has no recycle bin on network drives: the shell deletes files there for good and
+		/// reports success, so a file that must not be lost has to be asked about before.
+		/// </summary>
+		internal static bool HasNoRecycleBin(string path) => DriveScanPlanner.IsNetworkRoot(Path.GetPathRoot(Path.GetFullPath(path)) ?? path);
+
 		/// <summary>True for the folders Linux keeps a drive's trashed files in: .Trash and .Trash-$uid.</summary>
 		internal static bool IsDriveTrashFolder(ReadOnlySpan<char> name) => OperatingSystem.IsLinux() &&
 			(name is ".Trash" || (name.StartsWith(".Trash-") && uint.TryParse(name[7..], NumberStyles.None, null, out _)));

@@ -199,7 +199,7 @@ vdf-cli scan-and-compare \
 # Dry run — shows what would be deleted, no changes made (default)
 vdf-cli scan-and-compare --include /mnt/media --action lowest-quality --dry-run
 
-# Move duplicates to trash (safer)
+# Move duplicates to trash (safer). Files without a trash, e.g. on a network share, are kept and the exit code is 1
 vdf-cli scan-and-compare --include /mnt/media --action lowest-quality --delete
 
 # Permanently delete (use with care)

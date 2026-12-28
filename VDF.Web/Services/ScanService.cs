@@ -218,11 +218,7 @@ namespace VDF.Web.Services {
 		// Test seams: what the operating system does with trashed files.
 		internal bool RecycleInBatches = OperatingSystem.IsWindows();
 		internal Func<string, bool> MoveToTrash = FileUtils.MoveToTrash;
-		/// <summary>
-		/// Windows has no recycle bin on network drives: the shell deletes files there for good and
-		/// reports success, so they must not be handed to it.
-		/// </summary>
-		internal Func<string, bool> HasNoRecycleBin = path => DriveScanPlanner.IsNetworkRoot(Path.GetPathRoot(path) ?? path);
+		internal Func<string, bool> HasNoRecycleBin = FileUtils.HasNoRecycleBin;
 
 		/// <summary>
 		/// Deletes files from disk and removes them from results and the scan database. Without

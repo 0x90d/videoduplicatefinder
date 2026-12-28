@@ -40,7 +40,7 @@ namespace VDF.CLI.Commands {
 				DefaultValueFactory = _ => true
 			};
 			var deleteOpt = new Option<bool>("--delete") {
-				Description = "Move files to the system recycle bin / trash."
+				Description = "Move files to the system recycle bin / trash. Files on a drive without one, such as a network share, are kept."
 			};
 			var deletePermanentOpt = new Option<bool>("--delete-permanent") {
 				Description = "Permanently delete files. WARNING: irreversible."
@@ -91,8 +91,16 @@ namespace VDF.CLI.Commands {
 			return cmd;
 		}
 
-		/// <summary>Returns the number of files that failed to delete (0 in dry-run).</summary>
-		internal static async Task<int> ExecuteDeletion(IReadOnlyList<DuplicateItem> marked, bool dryRun, bool permanent) {
+		/// <summary>
+		/// Returns the number of files that are still there although they should be gone (0 in dry-run).
+		/// Without <paramref name="permanent"/> a file that has no trash to go to is one of them: it is
+		/// never deleted for good instead.
+		/// </summary>
+		/// <param name="moveToTrash">Test seam: false means there is no trash for the file.</param>
+		/// <param name="delay">Test seam: the time to press Ctrl+C.</param>
+		internal static async Task<int> ExecuteDeletion(IReadOnlyList<DuplicateItem> marked, bool dryRun, bool permanent,
+			Func<string, bool>? moveToTrash = null, TimeSpan? delay = null) {
+			moveToTrash ??= TryMoveToTrash;
 			if (marked.Count == 0) {
 				Console.Error.WriteLine("No files selected for deletion by the chosen strategy.");
 				return 0;
@@ -103,7 +111,7 @@ namespace VDF.CLI.Commands {
 				Console.Error.WriteLine("WARNING: Automatic deletion is not recommended.");
 				Console.Error.WriteLine($"         {marked.Count} file(s) will be {(permanent ? "permanently deleted" : "moved to trash")}.");
 				Console.Error.WriteLine("         This action cannot be undone. Proceeding in 3 seconds... (Ctrl+C to abort)");
-				await Task.Delay(3000);
+				await Task.Delay(delay ?? TimeSpan.FromSeconds(3));
 			}
 
 			int deleted = 0, failed = 0;
@@ -118,9 +126,12 @@ namespace VDF.CLI.Commands {
 						File.Delete(item.Path);
 					}
 					else {
-						MoveToTrash(item.Path);
+						if (!File.Exists(item.Path))
+							throw new FileNotFoundException("the file does not exist");
+						if (!moveToTrash(item.Path))
+							throw new IOException("it could not be moved to the trash and was kept, its drive may have none (network shares do not). Use --delete-permanent to delete it for good");
 					}
-					Console.Error.WriteLine($"Deleted: {item.Path}");
+					Console.Error.WriteLine($"{(permanent ? "Deleted" : "Moved to trash")}: {item.Path}");
 					deleted++;
 				}
 				catch (Exception ex) {
@@ -138,50 +149,19 @@ namespace VDF.CLI.Commands {
 			return failed;
 		}
 
-		static void MoveToTrash(string path) {
-			// Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile with recycle option is Windows-only.
-			// For cross-platform trash support we use a best-effort approach.
-			if (OperatingSystem.IsWindows()) {
-				Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
-					path,
-					Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
-					Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
-			}
-			else if (OperatingSystem.IsLinux()) {
-				if (VDF.Core.Utils.FileUtils.MoveToTrash(path))
-					return;
-				string trashDir = Path.Combine(
-					Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-					".local", "share", "Trash", "files");
-				Directory.CreateDirectory(trashDir); // throws, and so keeps the file, when home is unusable
-				if (VDF.Core.Utils.FileUtils.IsOnSameFileSystem(path, trashDir))
-					throw new IOException("the file could not be moved to the trash");
-				// No trash for cross-filesystem files (e.g. network shares): delete permanently
-				File.Delete(path);
-			}
-			else if (OperatingSystem.IsMacOS()) {
-				// macOS: move to ~/.Trash/
-				string trashDir = Path.Combine(
-					Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-					".Trash");
-				Directory.CreateDirectory(trashDir);
-				// Skip trash for cross-volume files to avoid cross-volume copy
-				if (!VDF.Core.Utils.FileUtils.IsOnSameFileSystem(path, trashDir)) {
-					File.Delete(path);
-					return;
-				}
-				string dest = Path.Combine(trashDir, Path.GetFileName(path));
-				int n = 1;
-				while (File.Exists(dest))
-					dest = Path.Combine(trashDir, $"{Path.GetFileNameWithoutExtension(path)}_{n++}{Path.GetExtension(path)}");
-				File.Move(path, dest);
-			}
-			else {
-				// Fallback: permanent delete with a warning
-				Console.Error.WriteLine($"Warning: trash not supported on this OS. Permanently deleting: {path}");
-				File.Delete(path);
-			}
+		/// <summary>False when there is no trash for the file. It is still there then.</summary>
+		static bool TryMoveToTrash(string path) {
+			if (!OperatingSystem.IsWindows())
+				return VDF.Core.Utils.FileUtils.MoveToTrash(path);
+			if (VDF.Core.Utils.FileUtils.HasNoRecycleBin(path))
+				return false;
+			Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
+				path,
+				Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+				Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+			return true;
 		}
+
 
 	}
 }
