@@ -183,6 +183,54 @@ public sealed class PartialClipNearMissScanTests : IDisposable {
 		Assert.Contains("PASS — the shorter video would be detected as a partial clip of the longer one (offset 10.", report);
 	}
 
+	/// <summary>
+	/// #975, a whole scan: once a film had an ordinary copy, a mirrored copy and one that lacks the
+	/// first seconds were not reported any more, and the latter was too long for a partial clip.
+	/// </summary>
+	[SkippableTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task EveryKindOfCopy_EndsUpInOneGroup(bool native) {
+		UseMode(native);
+		string films = Directory.CreateDirectory(Path.Combine(dir, "films")).FullName;
+		short[] melody = Melody(935);
+		string original = MakeVideo("original.mkv", melody, 0, SourceSeconds, "-c:a", "pcm_s16le");
+		File.Move(original, Path.Combine(films, "original.mkv"));
+		original = Path.Combine(films, "original.mkv");
+		string Copy(string name, params string[] args) => RunFfmpeg(Path.Combine("films", name), ["-i", original, .. args, "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac"]);
+		string copy = Copy("copy.mp4");
+		string mirrored = Copy("mirrored.mp4", "-vf", "hflip");
+		string cut = Copy("cut.mp4", "-ss", "3");
+
+		var engine = NewEngine(native);
+		engine.Settings.CustomDatabaseFolder = dir;
+		engine.Settings.IncludeList.Add(films);
+		engine.Settings.HardwareAccelerationMode = FFHardwareAccelerationMode.none;
+		engine.Settings.Percent = 98;
+		engine.Settings.CompareHorizontallyFlipped = true;
+		var finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+		engine.ScanDone += (_, _) => finished.TrySetResult(true);
+		engine.ScanAborted += (_, _) => finished.TrySetResult(false);
+		try {
+			engine.StartSearch(searchAndCompare: true);
+			Assert.True(await finished.Task.WaitAsync(TimeSpan.FromSeconds(60)), "The scan aborted.");
+		}
+		finally {
+			DatabaseUtils.Database.Clear();
+		}
+
+		Assert.Equal(new[] { copy, cut, mirrored, original }, engine.Duplicates.Select(d => d.Path).Order(StringComparer.Ordinal));
+		Assert.Single(engine.Duplicates.Select(d => d.GroupId).Distinct());
+		DuplicateItem clip = engine.Duplicates.Single(d => d.Path == cut);
+		Assert.True(clip.Flags.HasFlag(DuplicateFlags.PartialClip));
+		Assert.InRange(clip.PartialClipOffset.TotalSeconds, 2.8, 3.2);
+
+		// "Test two files" explains the same results: found, and not found where the folder rule forbids it.
+		Assert.Contains("PASS — the shorter video would be detected as a partial clip", await engine.TestFilePairAsync(original, cut));
+		engine.Settings.FolderMatchMode = FolderMatchMode.DifferentFolderOnly;
+		Assert.DoesNotContain("Partial clip detection (audio", await engine.TestFilePairAsync(original, copy));
+	}
+
 	/// <summary>Skipping samples inside the one read gives what cutting the file there would.</summary>
 	[SkippableTheory]
 	[InlineData(false)]

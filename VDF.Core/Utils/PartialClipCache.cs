@@ -40,7 +40,7 @@ namespace VDF.Core.Utils {
 		/// <see cref="ScanEngine.CompareShiftedFingerprints"/>) or the shared candidate loop change
 		/// behaviour: cached results from the old behaviour would otherwise be reused.
 		/// </summary>
-		internal const int FormatVersion = 2;
+		internal const int FormatVersion = 3;
 
 		const int Magic = 0x43435056; // "VPCC"
 		internal const string FileName = "PartialClipCache.bin";

@@ -17,6 +17,7 @@
 using System.Globalization;
 using VDF.Core.AI;
 using VDF.Core.Utils;
+using VDF.Core.ViewModels;
 using VDF.TestSupport;
 
 namespace VDF.Core.Tests.AI;
@@ -73,7 +74,7 @@ public sealed class AiPartialVerificationScanTests : IDisposable {
 		return entry;
 	}
 
-	ScanEngine Scan(bool requireVisualMatch = true) {
+	ScanEngine Scan(bool requireVisualMatch = true, Action<ScanEngine>? prepare = null) {
 		store.Save(keepOnly: null);
 		reads = 0;
 		var engine = new ScanEngine {
@@ -83,6 +84,7 @@ public sealed class AiPartialVerificationScanTests : IDisposable {
 			},
 		};
 		engine.Settings.PartialClipRequireVisualMatch = requireVisualMatch;
+		prepare?.Invoke(engine);
 		engine.ScanForPartialDuplicatesVisual();
 		return engine;
 	}
@@ -109,6 +111,25 @@ public sealed class AiPartialVerificationScanTests : IDisposable {
 		var clip = engine.Duplicates.Single(d => d.Flags.HasFlag(DuplicateFlags.PartialClip));
 		Assert.Equal(71.5, clip.PartialClipOffset.TotalSeconds, 0.5);
 		Assert.True(clip.Flags.HasFlag(DuplicateFlags.AiMatched));
+	}
+
+	/// <summary>#975: a copy that lacks the first seconds, of a recording that has an ordinary copy too.</summary>
+	[Fact]
+	public void NearlyFullLengthCut_JoinsTheGroupItsSourceIsIn() {
+		var source = Add("source.mp4", 180, t => Show(1, t));
+		var copy = Add("copy.mp4", 180, t => Show(1, t));
+		Add("cut.mp4", 175, t => Show(1, 5 + t));
+		var id = Guid.NewGuid();
+
+		var engine = Scan(prepare: e => {
+			e.Duplicates.Add(new DuplicateItem(source, 0f, id, DuplicateFlags.None));
+			e.Duplicates.Add(new DuplicateItem(copy, 0f, id, DuplicateFlags.None));
+		});
+
+		Assert.Equal(new[] { "cut.mp4" }, Clips(engine));
+		Assert.Equal(3, engine.Duplicates.Count);
+		Assert.All(engine.Duplicates, d => Assert.Equal(id, d.GroupId));
+		Assert.Equal(5, engine.Duplicates.Single(d => d.Flags.HasFlag(DuplicateFlags.PartialClip)).PartialClipOffset.TotalSeconds, 0.5);
 	}
 
 	/// <summary>Why the check exists: by its keyframes, the other recording fits as well as the clip.</summary>

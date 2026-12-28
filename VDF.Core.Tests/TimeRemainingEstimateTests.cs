@@ -93,7 +93,6 @@ public class TimeRemainingEstimateTests {
 			double expected = 0;
 			for (int j = i + 1; j < videos.Count; j++) {
 				double ratio = videos[j].mediaInfo!.Duration.TotalSeconds / source;
-				if (ratio >= 0.95) continue;
 				if (ratio < minRatio) break;
 				if (covered[i] && covered[j]) continue; // answered by the cache
 				double lj = videos[j].AudioFingerprint!.Length;

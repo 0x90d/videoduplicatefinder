@@ -42,8 +42,8 @@ namespace VDF.Core {
 		/// Visual partial/time-shift detection: matches dense keyframe embeddings by
 		/// temporal offset consistency, so a trimmed or embedded clip finds its source
 		/// with no audio required (works on silent, muted and re-dubbed copies — the
-		/// cases the Chromaprint pass cannot cover). Runs after the audio pass; videos
-		/// already grouped there (or by the visual duplicate scan) are skipped.
+		/// cases the Chromaprint pass cannot cover). Runs after the audio pass; of a group
+		/// found there (or by the visual duplicate scan) one video is compared.
 		/// </summary>
 		/// <summary>What the last dense sampling phase did, for tests and diagnostics.</summary>
 		internal (int Extracted, int Cached, int Failed, int SkippedFailed) LastDenseSamplingCounts { get; private set; }
@@ -55,14 +55,10 @@ namespace VDF.Core {
 			// finished counters on screen made that read as a hang (#865, same lesson as #831).
 			InitProgress(1, T("Scan.Stage.AiPrepare"));
 
-			var alreadyGrouped = BuildAlreadyGroupedPathSet();
-
-			var videos = DatabaseUtils.Database
+			var videos = KeepOneFilePerGroup(DatabaseUtils.Database
 				.Where(e => !e.invalid && !e.IsImage &&
-						(e.mediaInfo?.Duration.TotalSeconds ?? 0) >= 3 &&
-						!alreadyGrouped.Contains(e.Path))
-				.OrderByDescending(e => e.mediaInfo!.Duration)
-				.ToList();
+						(e.mediaInfo?.Duration.TotalSeconds ?? 0) >= 3)
+				.OrderByDescending(e => e.mediaInfo!.Duration));
 
 			if (videos.Count < 2) {
 				Logger.Instance.Info("AI partial detection: fewer than 2 eligible videos, skipping.");
@@ -217,7 +213,7 @@ namespace VDF.Core {
 
 			// Always, also without "Require visual match": that setting is about audio matches, which
 			// are worth reporting for the sound alone. Keyframes that look alike prove nothing (#947).
-			var confirmed = VerifyAiPartialCandidates(videos, dense, matches.ToList());
+			var confirmed = VerifyAiPartialCandidates(videos, dense, DropKnownPairs(videos, matches));
 			if (cancelationTokenSource.IsCancellationRequested)
 				return;
 			var assignments = AssignPartialClipGroups(confirmed);

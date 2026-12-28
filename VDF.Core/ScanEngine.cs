@@ -465,8 +465,8 @@ namespace VDF.Core {
 					await Task.Run(ScanForDuplicates, cancelationTokenSource.Token);
 				if (!cancelationTokenSource.IsCancellationRequested && Settings.EnablePartialClipDetection)
 					await Task.Run(ScanForPartialDuplicates, cancelationTokenSource.Token);
-				// After the audio pass: videos it already grouped are excluded, the visual
-				// pass only adds pairs audio could not see (no/replaced audio, music-only).
+				// After the audio pass: of what it already grouped only one file is compared, the
+				// visual pass only adds pairs audio could not see (no/replaced audio, music-only).
 				if (!cancelationTokenSource.IsCancellationRequested && Settings.EnableAiPartialDetection)
 					await Task.Run(ScanForPartialDuplicatesVisual, cancelationTokenSource.Token);
 				if (!cancelationTokenSource.IsCancellationRequested)
@@ -1788,6 +1788,22 @@ namespace VDF.Core {
 		internal bool CheckIfDuplicate(FileEntry entry, byte[]?[]? overrideGray, ulong[]? overridePHashes, FileEntry compItem, out float difference, out bool aiMatched) =>
 			CheckIfDuplicate(entry, overrideGray, overridePHashes, compItem, out difference, out aiMatched, out _);
 
+		/// <summary>An entry's sampled frames mirrored, with their pHashes when the scan compares those.</summary>
+		readonly record struct FlippedSnapshot(byte[]?[] Gray, ulong[]? PHashes);
+
+		FlippedSnapshot CreateFlippedSnapshot(FileEntry entry) {
+			byte[]?[] gray = CreateFlippedGrayBytes(entry);
+			return new(gray, Settings.UsePHashing || Settings.CombineGrayscaleAndPHash ? ComputePHashesFromGray(gray) : null);
+		}
+
+		/// <summary>
+		/// The mirrored half of the pair loop's verdict, for the checks a group goes through
+		/// afterwards. They have to accept what the pair loop accepts: checking only the plain
+		/// orientation dropped a mirrored copy again as soon as its original had another copy (#975).
+		/// </summary>
+		bool MatchesMirrored(FileEntry entry, FlippedSnapshot flippedEntry, FileEntry compItem) =>
+			CheckIfDuplicate(entry, flippedEntry.Gray, flippedEntry.PHashes, compItem, out _);
+
 		/// <summary>
 		/// The pair verdict: the classic gray-bytes/pHash check, unioned with the AI
 		/// embedding pass when <see cref="Settings.UseAiMatching"/> is on — a pair the
@@ -1929,6 +1945,9 @@ namespace VDF.Core {
 			// absorbed group's items instead of scanning every duplicate found so far
 			// while holding the lock.
 			Dictionary<Guid, List<DuplicateItem>> groupMembers = new();
+			// The mirrored frames of representatives that needed them, so a group with many
+			// candidates mirrors its representative once. Only touched under the lock.
+			Dictionary<FileEntry, FlippedSnapshot> flippedRepresentatives = new(ReferenceEqualityComparer.Instance);
 			int mergesBlocked = 0;
 			missingPHashFiles.Clear();
 
@@ -2014,6 +2033,16 @@ namespace VDF.Core {
 				bucket.Add(entry);
 			}
 
+			bool MatchesRepresentative(FileEntry representative, FileEntry other) {
+				if (CheckIfDuplicate(representative, null, null, other, out _))
+					return true;
+				if (!Settings.CompareHorizontallyFlipped)
+					return false;
+				if (!flippedRepresentatives.TryGetValue(representative, out var flipped))
+					flippedRepresentatives.Add(representative, flipped = CreateFlippedSnapshot(representative));
+				return MatchesMirrored(representative, flipped, other);
+			}
+
 			void MergeDuplicate(FileEntry entry, FileEntry compItem, float difference, DuplicateFlags flags) {
 				lock (duplicateDict) {
 					bool foundBase = duplicateDict.TryGetValue(entry.Path, out DuplicateItem? existingBase);
@@ -2029,7 +2058,7 @@ namespace VDF.Core {
 							// pair pulls two unrelated groups together.
 							if (groupRepresentatives.TryGetValue(existingBase.GroupId, out var repBase) &&
 								groupRepresentatives.TryGetValue(existingComp.GroupId, out var repComp) &&
-								!CheckIfDuplicate(repBase, null, null, repComp, out _)) {
+								!MatchesRepresentative(repBase, repComp)) {
 								mergesBlocked++;
 								return; // Representatives aren't similar — don't merge.
 							}
@@ -2047,7 +2076,7 @@ namespace VDF.Core {
 					else if (foundBase) {
 						// New item joining an existing group — verify it matches the representative.
 						if (groupRepresentatives.TryGetValue(existingBase!.GroupId, out var rep) &&
-							!CheckIfDuplicate(rep, null, null, compItem, out _)) {
+							!MatchesRepresentative(rep, compItem)) {
 							mergesBlocked++;
 							return;
 						}
@@ -2058,7 +2087,7 @@ namespace VDF.Core {
 					else if (foundComp) {
 						// New item joining an existing group — verify it matches the representative.
 						if (groupRepresentatives.TryGetValue(existingComp!.GroupId, out var rep) &&
-							!CheckIfDuplicate(rep, null, null, entry, out _)) {
+							!MatchesRepresentative(rep, entry)) {
 							mergesBlocked++;
 							return;
 						}
@@ -2324,19 +2353,17 @@ namespace VDF.Core {
 		internal void ScanForPartialDuplicates() {
 			Logger.Instance.Info("Partial clip detection: building fingerprint index...");
 
-			// Collect eligible videos: not an image, has a usable fingerprint, not already grouped.
+			// Collect eligible videos: not an image, has a usable fingerprint; of a group found
+			// before, one file.
 			// Exclude silent/all-zero fingerprints: they Hamming-match any other silent track
 			// at 100% and produce meaningless partial-clip groups. Older scan databases written
 			// before this check may still contain all-zero fingerprints, so filter at read time.
-			var alreadyGrouped = BuildAlreadyGroupedPathSet();
-			var videos = DatabaseUtils.Database
+			var videos = KeepOneFilePerGroup(DatabaseUtils.Database
 				.Where(e => !e.invalid && !e.IsImage &&
 						!e.Flags.Has(EntryFlags.SilentAudioTrack) &&
 						e.AudioFingerprint != null && e.AudioFingerprint.Length >= 2 &&
-						!IsSilentFingerprint(e.AudioFingerprint) &&
-						!alreadyGrouped.Contains(e.Path))
-				.OrderByDescending(e => e.mediaInfo?.Duration ?? TimeSpan.Zero)
-				.ToList();
+						!IsSilentFingerprint(e.AudioFingerprint))
+				.OrderByDescending(e => e.mediaInfo?.Duration ?? TimeSpan.Zero));
 
 			if (videos.Count < 2) {
 				Logger.Instance.Info("Partial clip detection: fewer than 2 eligible videos, skipping.");
@@ -2363,7 +2390,7 @@ namespace VDF.Core {
 					if ((videos[j].mediaInfo?.Duration ?? TimeSpan.Zero).TotalSeconds < 1.0)
 						return false;
 					// Fingerprint block sanity (each block ≈ 1 second)
-					return videos[j].AudioFingerprint!.Length < videos[i].AudioFingerprint!.Length;
+					return videos[j].AudioFingerprint!.Length <= videos[i].AudioFingerprint!.Length;
 				},
 				tryMatchPair: (i, j) => {
 					if (cache.IsCovered(i) && cache.IsCovered(j)) {
@@ -2406,9 +2433,10 @@ namespace VDF.Core {
 			// Optional visual gate: drop pairs that match audio but differ visually at the
 			// matched offset (e.g. videos sharing a backing track but otherwise unrelated).
 			// Uses pHash when Settings.UsePHashing is on, else 32x32 grayscale percentage diff.
+			var newMatches = DropKnownPairs(videos, matches);
 			var assignments = Settings.PartialClipRequireVisualMatch
-				? AssignAndVerifyPartialClipsCached(videos, identities, matches)
-				: AssignPartialClipGroups(matches);
+				? AssignAndVerifyPartialClipsCached(videos, identities, newMatches)
+				: AssignPartialClipGroups(newMatches);
 
 			EmitPartialClipAssignments(videos, assignments, DuplicateFlags.PartialClip,
 				(source, clip, sim, offsetSec) => Logger.Instance.Info(
@@ -2506,10 +2534,60 @@ namespace VDF.Core {
 			return (bestSim, bestOffset);
 		}
 
-		/// <summary>Paths already covered by earlier passes' duplicate groups.</summary>
-		HashSet<string> BuildAlreadyGroupedPathSet() =>
-			new(Duplicates.Select(d => d.Path),
-				CoreUtils.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+		static StringComparer PathComparer => CoreUtils.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+
+		/// <summary>
+		/// Leaves one file of every group an earlier pass formed and drops the group's other
+		/// files: they hold the same footage, so comparing one tells about all of them. Leaving
+		/// all of them out made a copy with an added intro unfindable as soon as its original had
+		/// an ordinary copy too (#975). Expects <paramref name="eligible"/> sorted longest first
+		/// and keeps the longest, so that a file the pass cannot use never stands for its group.
+		/// </summary>
+		internal List<FileEntry> KeepOneFilePerGroup(IEnumerable<FileEntry> eligible) {
+			var groupOf = GroupIdsByPath();
+			var kept = new Dictionary<Guid, List<FileEntry>>();
+			var result = new List<FileEntry>();
+			foreach (FileEntry entry in eligible) {
+				if (groupOf.TryGetValue(entry.Path, out Guid groupId)) {
+					if (!kept.TryGetValue(groupId, out var keptOfGroup))
+						kept[groupId] = keptOfGroup = new List<FileEntry>();
+					// "Different folders only": the kept file may share its folder with the clip while
+					// another copy does not, so one file per folder has to stay.
+					else if (Settings.FolderMatchMode != FolderMatchMode.DifferentFolderOnly ||
+							keptOfGroup.Any(k => !PassesFolderMatchGate(k, entry)))
+						continue;
+					keptOfGroup.Add(entry);
+				}
+				result.Add(entry);
+			}
+			return result;
+		}
+
+		Dictionary<string, Guid> GroupIdsByPath() {
+			var groupOf = new Dictionary<string, Guid>(PathComparer);
+			foreach (DuplicateItem item in Duplicates)
+				groupOf.TryAdd(item.Path, item.GroupId);
+			return groupOf;
+		}
+
+		/// <summary>
+		/// Drops matches that tell nothing new: both files are in one group already, or they are
+		/// hard links of each other and those are excluded. Applied to the finished matches
+		/// rather than to the pairs, because the pair cache must not depend on the groups.
+		/// </summary>
+		internal List<(int sourceIdx, int clipIdx, float sim, double offsetSec)> DropKnownPairs(
+			List<FileEntry> videos, IEnumerable<(int sourceIdx, int clipIdx, float sim, double offsetSec)> matches) {
+			var groupOf = GroupIdsByPath();
+			return matches.Where(m => {
+				FileEntry source = videos[m.sourceIdx], clip = videos[m.clipIdx];
+				if (groupOf.TryGetValue(source.Path, out Guid a) && groupOf.TryGetValue(clip.Path, out Guid b) && a == b)
+					return false;
+				return !(Settings.ExcludeHardLinks &&
+					source.FileSize == clip.FileSize &&
+					source.mediaInfo?.Duration == clip.mediaInfo?.Duration &&
+					HardLinkUtils.AreSameFile(source.Path, clip.Path));
+			}).ToList();
+		}
 
 		/// <summary>
 		/// Each source row's expected cost in the audio partial pass, for the time-remaining
@@ -2552,7 +2630,7 @@ namespace VDF.Core {
 			for (int i = 0; i < n - 1; i++) {
 				if (seconds[i] < 1.0)
 					continue;
-				int start = FirstBelow(i + 1, 0.95 * seconds[i]);
+				int start = i + 1;
 				int end = FirstBelow(start, minRatio * seconds[i]);
 				if (end <= start)
 					continue;
@@ -2569,11 +2647,13 @@ namespace VDF.Core {
 		/// <summary>
 		/// The candidate pair loop both partial passes (audio fingerprint and visual/AI)
 		/// share: an upper-triangular parallel sweep over duration-descending videos with
-		/// the common duration prefilters — the clip must be shorter than 95% of the
-		/// source (near-full-length pairs belong to the visual duplicate scan) and at
-		/// least <see cref="Settings.PartialClipMinRatio"/> of it. The list is sorted by
+		/// the common duration prefilter — the clip must be at least
+		/// <see cref="Settings.PartialClipMinRatio"/> of the source. The list is sorted by
 		/// duration descending, so the ratio only shrinks as j grows: once below the
 		/// minimum nothing further in the row can qualify.
+		/// There is no upper limit: pairs above 95% used to be left to the visual duplicate
+		/// scan, but that one compares the same relative positions, so a copy shifted by a
+		/// short intro was found by neither (#975).
 		/// Progress counts a source as done only once its whole row of pairs has been
 		/// checked (counting at the loop head reported work that had not happened yet).
 		/// <paramref name="pairPrefilter"/> runs before a pair counts as checked;
@@ -2603,7 +2683,6 @@ namespace VDF.Core {
 								if (cancelationTokenSource.IsCancellationRequested) break;
 								double clipSec = (videos[j].mediaInfo?.Duration ?? TimeSpan.Zero).TotalSeconds;
 								double ratio = clipSec / sourceSec;
-								if (ratio >= 0.95) continue;
 								if (ratio < Settings.PartialClipMinRatio) break;
 								// Centrally, so the audio AND the AI partial pass honor it (#870).
 								if (!PassesFolderMatchGate(videos[i], videos[j])) continue;
@@ -2679,29 +2758,65 @@ namespace VDF.Core {
 		}
 
 		/// <summary>
-		/// Adds the verified clip→source assignments to <see cref="Duplicates"/>: one
-		/// shared group per source (added once, difference 0) plus each clip flagged
-		/// with <paramref name="clipFlags"/> and its matched offset.
+		/// Adds the verified clip→source assignments to <see cref="Duplicates"/>: a source and
+		/// its clips share one group, each clip flagged with <paramref name="clipFlags"/> and
+		/// where it starts in the group's longest video. A file that is in a group already brings
+		/// that group along instead of being listed a second time: two groups holding the same
+		/// file could each keep "the other" copy and lose both.
 		/// </summary>
-		void EmitPartialClipAssignments(
+		internal void EmitPartialClipAssignments(
 			List<FileEntry> videos,
 			List<(int sourceIdx, int clipIdx, float sim, double offsetSec, Guid groupId)> assignments,
 			DuplicateFlags clipFlags,
 			Action<FileEntry, FileEntry, float, double> logMatch) {
-			var addedSources = new HashSet<int>();
-			foreach (var (si, ci, sim, offsetSec, groupId) in assignments) {
+			var itemOf = new Dictionary<string, DuplicateItem>(PathComparer);
+			var groupMembers = new Dictionary<Guid, List<DuplicateItem>>();
+			void Register(DuplicateItem item) {
+				itemOf.TryAdd(item.Path, item);
+				if (!groupMembers.TryGetValue(item.GroupId, out var members))
+					groupMembers[item.GroupId] = members = new List<DuplicateItem>();
+				members.Add(item);
+			}
+			foreach (DuplicateItem item in Duplicates)
+				Register(item);
+
+			foreach (var (si, ci, sim, offsetSec, newGroupId) in assignments) {
 				FileEntry source = videos[si];
 				FileEntry clip = videos[ci];
 
 				if (Settings.ExtendedFFToolsLogging)
 					logMatch(source, clip, sim, offsetSec);
 
-				if (addedSources.Add(si))
-					Duplicates.Add(new DuplicateItem(source, 0f, groupId, DuplicateFlags.None));
+				itemOf.TryGetValue(clip.Path, out DuplicateItem? clipItem);
+				if (!itemOf.TryGetValue(source.Path, out DuplicateItem? sourceItem)) {
+					sourceItem = new DuplicateItem(source, 0f, newGroupId, DuplicateFlags.None);
+					Duplicates.Add(sourceItem);
+					Register(sourceItem);
+				}
+				TimeSpan clipStart = sourceItem.PartialClipOffset + TimeSpan.FromSeconds(offsetSec);
 
-				Duplicates.Add(new DuplicateItem(clip, 1f - sim, groupId, clipFlags) {
-					PartialClipOffset = TimeSpan.FromSeconds(offsetSec)
-				});
+				if (clipItem == null) {
+					clipItem = new DuplicateItem(clip, 1f - sim, sourceItem.GroupId, clipFlags) { PartialClipOffset = clipStart };
+					Duplicates.Add(clipItem);
+					Register(clipItem);
+					continue;
+				}
+				if (clipItem.GroupId == sourceItem.GroupId)
+					continue;
+
+				// The clip's whole group moves in. Its files hold the same footage as the clip, so
+				// they are clips of the source just as well, shifted by the same amount, and none
+				// of them resembles the source more than the match that brought them here.
+				TimeSpan shift = clipStart - clipItem.PartialClipOffset;
+				groupMembers.Remove(clipItem.GroupId, out var moving);
+				clipItem.Flags |= clipFlags;
+				foreach (DuplicateItem item in moving!) {
+					item.GroupId = sourceItem.GroupId;
+					item.Flags |= DuplicateFlags.PartialClip;
+					item.PartialClipOffset = item.PartialClipOffset + shift is var start && start > TimeSpan.Zero ? start : TimeSpan.Zero;
+					item.Similarity = Math.Min(item.Similarity, sim * 100);
+					groupMembers[sourceItem.GroupId].Add(item);
+				}
 			}
 		}
 
@@ -3154,9 +3269,20 @@ namespace VDF.Core {
 					if (n >= 1000)
 						Logger.Instance.Info($"Daisy-chain validation: checking a group of {n:N0} items ({(long)n * (n - 1) / 2:N0} pairs, {PairBitMatrix.EstimateBytes(n) / (1024 * 1024):N0} MB pair matrix)");
 
+					// A worker fills one row (one i) after the other, so remembering the last mirrored
+					// member is enough; mirroring all of a six-figure group would cost as much memory
+					// as its frames.
+					using var lastFlipped = new ThreadLocal<(int Index, FlippedSnapshot Snapshot)>(() => (-1, default));
+					FlippedSnapshot Flipped(int i) {
+						if (lastFlipped.Value.Index != i)
+							lastFlipped.Value = (i, CreateFlippedSnapshot(entries[i]));
+						return lastFlipped.Value.Snapshot;
+					}
+
 					var result = DaisyChainSplitter.Split(
 						n,
-						(i, j) => CheckIfDuplicate(entries[i], null, null, entries[j], out _),
+						(i, j) => CheckIfDuplicate(entries[i], null, null, entries[j], out _) ||
+							(Settings.CompareHorizontallyFlipped && MatchesMirrored(entries[i], Flipped(i), entries[j])),
 						parallelism,
 						daisyChainMatrixBudgetBytes,
 						cancellationToken,
