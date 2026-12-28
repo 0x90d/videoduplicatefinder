@@ -1571,6 +1571,13 @@ namespace VDF.GUI.ViewModels {
 			_ => a.ToString()
 		};
 
+		/// <summary>
+		/// The files the lookup wants, all of them and under this platform's exact names: with one
+		/// missing the binding counts as not found (#932).
+		/// </summary>
+		static string RequiredLibraryNames =>
+			string.Join(", ", Core.FFTools.FFmpegNative.FFmpegHelper.GenerateLibraryFileNames());
+
 		public static string GetRequiredFfmpegPackage(string? vdfFolderPath = null) {
 			int avcodec = ffmpeg.LIBAVCODEC_VERSION_MAJOR;
 			int avformat = ffmpeg.LIBAVFORMAT_VERSION_MAJOR;
@@ -1615,20 +1622,19 @@ Windows setup:
        {target}
   2) Download the FFmpeg {versionPart} shared build for {archPart}.
   3) Extract these DLLs into that 'bin' folder:
-       avcodec-*.dll, avformat-*.dll, avutil-*.dll, swresample-*.dll, swscale-*.dll";
+       {RequiredLibraryNames}";
 			}
 			else {
 				msg +=
-	@"
+	$@"
 
 Non-Windows setup:
   • Recommended: Check Github instructions
   • Use the shared libraries matching the required version/architecture.
   • Make sure the dynamic loader can find them (e.g., alongside your app binary,
     via rpath, or environment variables like LD_LIBRARY_PATH/DYLD_LIBRARY_PATH).
-  • Typical library names:
-      - Linux: libavcodec.so.*, libavformat.so.*, libavutil.so.*, libswresample.so.*, libswscale.so.*
-      - macOS: libavcodec.*.dylib, libavformat.*.dylib, libavutil.*.dylib, libswresample.*.dylib, libswscale.*.dylib";
+  • Required libraries:
+      {RequiredLibraryNames}";
 			}
 
 			return msg;
@@ -1645,14 +1651,7 @@ Non-Windows setup:
 			string versionPart = ffMajor == 0 ? "FFmpeg" : $"FFmpeg {ffMajor}.x";
 			string archPart = ArchString(RuntimeInformation.ProcessArchitecture);
 
-			// Library file names are platform-specific but not translatable (filenames).
-			string libNames = OperatingSystem.IsWindows()
-				? "avcodec-*.dll, avformat-*.dll, avutil-*.dll, swresample-*.dll, swscale-*.dll"
-				: OperatingSystem.IsMacOS()
-					? "libavcodec.*.dylib, libavformat.*.dylib, libavutil.*.dylib, libswresample.*.dylib, libswscale.*.dylib"
-					: "libavcodec.so.*, libavformat.so.*, libavutil.so.*, libswresample.so.*, libswscale.so.*";
-
-			return string.Format(App.Lang["Message.NativeFfmpegLibrariesMissing"], versionPart, archPart, libNames);
+			return string.Format(App.Lang["Message.NativeFfmpegLibrariesMissing"], versionPart, archPart, RequiredLibraryNames);
 		}
 
 		public ReactiveCommand<string, Unit> StartScanCommand => ReactiveCommand.CreateFromTask(async (string command) => {

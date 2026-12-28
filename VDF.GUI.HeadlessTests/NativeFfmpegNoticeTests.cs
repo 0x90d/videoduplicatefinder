@@ -76,6 +76,20 @@ public class NativeFfmpegNoticeTests {
 		}
 	});
 
+	/// <summary>
+	/// The lookup wants every library the binding maps. The messages named five of the seven, so
+	/// copying exactly the files they asked for ended in the same message again (#932).
+	/// </summary>
+	[Fact]
+	public Task TheMessagesNameEveryLibraryTheLookupWants() => HeadlessUi.Run(() => {
+		string[] required = VDF.Core.FFTools.FFmpegNative.FFmpegHelper.GenerateLibraryFileNames();
+		Assert.Contains(required, f => f.Contains("avdevice"));
+		Assert.Contains(required, f => f.Contains("avfilter"));
+
+		foreach (string message in new[] { MainWindowVM.GetNativeLibrariesMissingMessage(), MainWindowVM.GetRequiredFfmpegPackage() })
+			Assert.All(required, file => Assert.Contains(file, message));
+	});
+
 	[Fact]
 	public Task WhereADownloadExists_ItIsOffered() => HeadlessUi.Run(() => {
 		string text = MainWindowVM.NativeMismatchText(Folder, "FFmpeg 8", "FFmpeg 9", canDownload: true);
