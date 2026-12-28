@@ -122,6 +122,44 @@ public class PartialClipCacheTests : IDisposable {
 		Assert.Equal(0, second.computed);
 	}
 
+	/// <summary>A HashSet hands freed slots out last-in first-out, so this swaps the order the pass sees.</summary>
+	static void SwapInDatabase(FileEntry a, FileEntry b) {
+		var before = DatabaseUtils.Database.Where(e => e == a || e == b).ToList();
+		foreach (var e in before)
+			DatabaseUtils.Database.Remove(e);
+		foreach (var e in before)
+			DatabaseUtils.Database.Add(e);
+		Assert.NotEqual(before, DatabaseUtils.Database.Where(e => e == a || e == b).ToList());
+	}
+
+	/// <summary>Equally long videos have no natural order, but the cache stores pairs by direction.</summary>
+	[Fact]
+	public void EqualDurations_KeepTheCachedMatchWhenTheDatabaseOrderChanges() {
+		var a = Add("a", "a.mp4", 100, SourceFp);
+		var b = Add("b", "b.mp4", 100, SourceFp[..]);
+		var first = Run();
+		Assert.Equal(2, first.result.Count);
+
+		SwapInDatabase(a, b);
+
+		var second = Run();
+		Assert.Equal(0, second.computed);
+		Assert.Equal(first.result, second.result);
+	}
+
+	/// <summary>Only the longer fingerprint can be the source, whichever file the database lists first.</summary>
+	[Fact]
+	public void EqualDurations_WithFingerprintsABlockApart_AreComparedInAnyOrder() {
+		var a = Add("a", "a.mp4", 100, SourceFp);
+		var b = Add("b", "b.mp4", 100, SourceFp[..^1]);
+		var first = RunWithoutCache();
+
+		SwapInDatabase(a, b);
+
+		Assert.Equal(2, first.result.Count);
+		Assert.Equal(first.result, RunWithoutCache().result);
+	}
+
 	[Fact]
 	public void NewEntry_OnlyComparesPairsInvolvingIt() {
 		AddBasicLibrary();
