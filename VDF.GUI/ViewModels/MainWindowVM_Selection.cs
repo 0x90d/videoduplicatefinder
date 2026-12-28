@@ -351,7 +351,21 @@ namespace VDF.GUI.ViewModels {
 			await MessageBoxService.Show(App.Lang["Message.CleanupDryRunSaved"]);
 		});
 
+		/// <summary>
+		/// What "Move checked" and "Copy checked" act on. Checked files the results filter hides
+		/// stay where they are, as they do when deleting.
+		/// </summary>
+		List<DuplicateItemVM> CheckedItemsShown => Duplicates.Where(d => d.Checked && d.IsVisibleInFilter).ToList();
+
+		/// <summary>Says so before asking for a folder, instead of doing nothing afterwards.</summary>
+		async Task<bool> AnyCheckedItemShown() {
+			if (CheckedItemsShown.Count > 0) return true;
+			await MessageBoxService.Show(App.Lang["Message.NoMatchingDuplicates"]);
+			return false;
+		}
+
 		public ReactiveCommand<Unit, Unit> CopyCheckedItemsCommand => ReactiveCommand.CreateFromTask(async () => {
+			if (!await AnyCheckedItemShown()) return;
 			var result = await Utils.PickerDialogUtils.OpenDialogPicker(
 				new FolderPickerOpenOptions() {
 					Title = App.Lang["Dialog.SelectFolder"]
@@ -359,7 +373,7 @@ namespace VDF.GUI.ViewModels {
 
 			if (result == null || result.Count == 0) return;
 
-			var selectedItems = Duplicates.Where(s => s.Checked).ToList();
+			var selectedItems = CheckedItemsShown;
 			if (selectedItems.Count == 0) return;
 
 			IsBusy = true;
@@ -385,8 +399,10 @@ namespace VDF.GUI.ViewModels {
 				await MessageBoxService.Show(App.Lang["Message.CopyFailed"]);
 		});
 
-		public ReactiveCommand<Unit, Unit> MoveCheckedItemsCommand => ReactiveCommand.CreateFromTask(
-			() => MoveItemsToPickedFolderAsync(() => Duplicates.Where(s => s.Checked).ToList()));
+		public ReactiveCommand<Unit, Unit> MoveCheckedItemsCommand => ReactiveCommand.CreateFromTask(async () => {
+			if (await AnyCheckedItemShown())
+				await MoveItemsToPickedFolderAsync(() => CheckedItemsShown);
+		});
 
 		// Row context menu: moves the highlighted row(s), independent of the checkboxes.
 		// The file being relocated is typically the KEEPER - exactly the one you would

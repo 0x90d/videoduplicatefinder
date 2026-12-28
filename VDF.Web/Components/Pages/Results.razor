@@ -137,19 +137,20 @@ else {
     @foreach (var group in filteredGroups) {
         var groupId = group.Key;
         var sortedItems = SortItems(group.ToList());
-        bool allGroupSelected = sortedItems.All(i => _selected.Contains(i));
+        var cards = VisibleCards(sortedItems);
+        bool allGroupSelected = cards.Count > 0 && cards.All(i => _selected.Contains(i));
         bool isCollapsed = _collapsedGroups.Contains(groupId);
         float maxSimilarity = sortedItems.Max(i => i.Similarity);
         long groupSize = sortedItems.Sum(i => Math.Max(0, i.SizeLong));
         int groupIndex = renderIndex++;
-        int hiddenCount = sortedItems.Count(i => _hiddenItems.Contains(i.Path));
+        int hiddenCount = sortedItems.Count - cards.Count;
         var hoveredMetric = _hoveredMetrics.GetValueOrDefault(groupId);
 
         <div class="dup-group @(groupIndex == _focusedGroup ? "focused" : "")" @key="groupId">
             <div class="dup-group-header">
                 <label class="group-select-all">
                     <input type="checkbox" checked="@allGroupSelected"
-                           @onchange="() => ToggleGroup(sortedItems, !allGroupSelected)" />
+                           @onchange="() => ToggleGroup(cards, !allGroupSelected)" />
                     @sortedItems.Count file(s) &#183; @FormatSize(groupSize)
                 </label>
                 <span class="similarity-badge @SimilarityClass(maxSimilarity)">
@@ -178,8 +179,7 @@ else {
 
             @if (!isCollapsed) {
                 <div class="dup-cards">
-                    @foreach (var item in sortedItems) {
-                        if (_hiddenItems.Contains(item.Path)) continue;
+                    @foreach (var item in cards) {
                         bool sel = _selected.Contains(item);
                         bool isBest = item.IsBestBitRateKbs || item.IsBestFrameSize;
 
@@ -195,7 +195,7 @@ else {
                                            @onchange="() => ToggleItem(item)" />
                                 </label>
                                 <div style="display:flex;gap:0.2rem;">
-                                    <button class="card-hide" @onclick="() => HideItem(item.Path)" title="Hide card">&#x1F441;</button>
+                                    <button class="card-hide" @onclick="() => HideItem(item)" title="Hide card">&#x1F441;</button>
                                     <button class="card-remove" @onclick="() => RemoveSingle(item)" title="Remove from list">&#x2715;</button>
                                 </div>
                             </div>
@@ -506,8 +506,9 @@ else {
             @(_selected.Contains(_menuItem) ? "Deselect" : "Select")
         </button>
         @if (_menuGroup != null) {
-            bool allSel = _menuGroup.All(i => _selected.Contains(i));
-            <button @onclick="() => { ToggleGroup(_menuGroup, !allSel); HideContextMenu(); }">
+            var menuCards = VisibleCards(_menuGroup);
+            bool allSel = menuCards.All(i => _selected.Contains(i));
+            <button @onclick="() => { ToggleGroup(menuCards, !allSel); HideContextMenu(); }">
                 @(allSel ? "Deselect group" : "Select group")
             </button>
         }
@@ -515,7 +516,7 @@ else {
             <button @onclick="() => { _ = OpenMetadata(_menuGroup); HideContextMenu(); }">Compare metadata</button>
         }
         <hr />
-        <button @onclick="() => { HideItem(_menuItem.Path); HideContextMenu(); }">Hide card</button>
+        <button @onclick="() => { HideItem(_menuItem); HideContextMenu(); }">Hide card</button>
         <button @onclick="() => RemoveSingle(_menuItem)">Remove from list</button>
     </div>
 }
@@ -605,9 +606,13 @@ else {
     }
 
     // === Selection ===
+    // A hidden card is never selected: hiding deselects, and selecting (possible in the metadata
+    // window, which lists the whole group) brings the card back. So nothing the user cannot see
+    // is deleted, and no link points to a file that is still marked for deletion.
     void ToggleItem(DuplicateItem item) {
-        if (!_selected.Remove(item))
-            _selected.Add(item);
+        if (_selected.Remove(item)) return;
+        _selected.Add(item);
+        _hiddenItems.Remove(item.Path);
     }
 
     void ToggleGroup(IEnumerable<DuplicateItem> items, bool select) {
@@ -629,10 +634,10 @@ else {
     }
 
     /// <summary>
-    /// The files of the groups the path filter shows. Whatever acts on many files at once works
+    /// The cards on the page: the groups the path filter shows, without hidden cards. Whatever acts on many files at once works
     /// on these only, as in the desktop app: nobody can check what is not on the page.
     /// </summary>
-    List<DuplicateItem> ShownItems() => GetFilteredGroups().SelectMany(g => g).ToList();
+    List<DuplicateItem> ShownItems() => VisibleCards(GetFilteredGroups().SelectMany(g => g));
 
     List<DuplicateItem> ShownSelection(IEnumerable<IEnumerable<DuplicateItem>> groups) =>
         groups.SelectMany(g => g).Where(_selected.Contains).ToList();
@@ -751,7 +756,13 @@ else {
     void ExpandAll() => _collapsedGroups.Clear();
 
     // === QoL: Hide Cards ===
-    void HideItem(string path) => _hiddenItems.Add(path);
+    void HideItem(DuplicateItem item) {
+        _hiddenItems.Add(item.Path);
+        _selected.Remove(item);
+    }
+
+    List<DuplicateItem> VisibleCards(IEnumerable<DuplicateItem> items) =>
+        items.Where(i => !_hiddenItems.Contains(i.Path)).ToList();
 
     void ShowAllInGroup(List<DuplicateItem> items) {
         foreach (var item in items)
@@ -879,6 +890,7 @@ else {
 
     // === QoL: Keep Best ===
     void KeepBest(List<DuplicateItem> items) {
+        items = VisibleCards(items);
         if (items.Count < 2) return;
         AutoSelection.SelectAllBut(PickHighestQuality(items), items, _selected);
     }
@@ -1023,7 +1035,8 @@ else {
             default:
                 if (int.TryParse(e.Key, out int num) && num >= 1 && num <= 9) {
                     if (_focusedGroup >= 0 && _focusedGroup < groups.Count) {
-                        var items = groups[_focusedGroup].ToList();
+                        // In the order the cards are shown in.
+                        var items = VisibleCards(SortItems(groups[_focusedGroup].ToList()));
                         if (num <= items.Count)
                             ToggleItem(items[num - 1]);
                     }

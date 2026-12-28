@@ -340,10 +340,114 @@ public sealed class ResultsPageTests : BunitContext {
 			else Assert.False(File.Exists(shownFile));
 			// ...the one the filter hides was not, and is still selected.
 			Assert.Equal("work-small.mp4", File.ReadAllText(hiddenFile));
+			// Waits: the operation ends on another thread, whose last render can still be running,
+			// and then the filter is only applied after it.
 			Filter(page, "");
-			Assert.Equal(["work-small.mp4"], Select(page));
+			page.WaitForAssertion(() => Assert.Equal(["work-small.mp4"], Select(page)), TimeSpan.FromSeconds(20));
 		}
 		finally { UseDatabaseFolder(null); }
+	}
+
+	// === Hidden cards (the eye button) are out of reach as well ===
+
+	static AngleSharp.Dom.IElement Card(IRenderedComponent<VDF.Web.Components.Pages.Results> page, string name) =>
+		page.FindAll(".dup-card").Single(c => c.QuerySelector(".card-filename")!.TextContent.Trim() == name);
+
+	static void HideCard(IRenderedComponent<VDF.Web.Components.Pages.Results> page, string name) =>
+		Card(page, name).QuerySelector(".card-hide")!.Click();
+
+	void SeedThree() {
+		Guid group = Guid.NewGuid();
+		SeedSized("a-best.mp4", group, 300, height: 2160);
+		SeedSized("b-middle.mp4", group, 200);
+		SeedSized("c-small.mp4", group, 100, height: 480);
+	}
+
+	[Theory]
+	[InlineData("menu", 1)]
+	[InlineData("invert", 2)]
+	[InlineData("group checkbox", 2)]
+	[InlineData("card menu", 2)]
+	[InlineData("Keep Best", 1)]
+	[InlineData("x key", 1)]
+	public void HiddenCard_IsNeverSelectedWithItsGroup(string how, int expected) {
+		SeedThree();
+		var page = RenderPage();
+		HideCard(page, "c-small.mp4");
+
+		switch (how) {
+			case "menu": Select(page, "Lowest quality"); break;
+			case "invert": Select(page, "Invert selection"); break;
+			case "group checkbox": page.Find(".group-select-all input").Change(true); break;
+			case "card menu":
+				Card(page, "a-best.mp4").ContextMenu();
+				page.FindAll(".ctx-menu button").Single(b => b.TextContent.Trim() == "Select group").Click();
+				break;
+			case "Keep Best": ClickButton(page, "Keep Best"); break;
+			case "x key":
+				page.Find(".results-toolbar").KeyDown("j");
+				page.Find(".results-toolbar").KeyDown("x");
+				break;
+		}
+
+		Assert.Contains(expected + " selected", page.Find(".result-count").TextContent);
+		page.Find(".hidden-indicator").Click();
+		Assert.Equal(new[] { "a-best.mp4", "b-middle.mp4" }.TakeLast(expected), Select(page));
+	}
+
+	[Fact]
+	public void HidingASelectedCard_DeselectsIt() {
+		SeedThree();
+		var page = RenderPage();
+		Select(page, "Lowest quality");
+
+		HideCard(page, "c-small.mp4");
+		Assert.Contains("1 selected", page.Find(".result-count").TextContent);
+		ClickButton(page, "Remove from list");
+
+		Assert.Equal(["a-best.mp4", "c-small.mp4"], scan.Duplicates.Select(d => Path.GetFileName(d.Path)).Order());
+	}
+
+	[Fact]
+	public void AllCardsHidden_TheGroupCheckboxIsNotTicked() {
+		SeedThree();
+		var page = RenderPage();
+		foreach (string name in new[] { "a-best.mp4", "b-middle.mp4", "c-small.mp4" }) HideCard(page, name);
+
+		Assert.False(page.Find(".group-select-all input").HasAttribute("checked"));
+		Assert.Contains("+3 hidden", page.Find(".hidden-indicator").TextContent);
+	}
+
+	[Fact]
+	public async Task SelectingAHiddenCardInTheMetadataWindow_BringsItBack() {
+		// A tag that differs, or the window shows no table.
+		MetadataLookup.Reader = path => FakeTags(path.Replace("c-small", "right"));
+		try {
+			SeedThree();
+			var page = RenderPage();
+			HideCard(page, "c-small.mp4");
+
+			await page.Find(".metadata-btn").ClickAsync(new());
+			page.FindAll(".metadata-table thead input").Single(i => i.GetAttribute("aria-label") == "Select c-small.mp4").Change(true);
+
+			Assert.Contains("selected", Card(page, "c-small.mp4").ClassName);
+			Assert.Empty(page.FindAll(".hidden-indicator"));
+		}
+		finally { MetadataLookup.Reader = VDF.Core.Utils.FileMetadata.Read; }
+	}
+
+	[Fact]
+	public void NumberKeys_FollowTheOrderOfTheCards() {
+		SeedThree();
+		scan.Duplicates.Single(d => d.Path.EndsWith("a-best.mp4")).SizeLong = 1;
+		var page = RenderPage();
+		page.Find(".group-sort").Change("size"); // b, c, a
+		HideCard(page, "b-middle.mp4");
+		page.Find(".results-toolbar").KeyDown("j");
+
+		page.Find(".results-toolbar").KeyDown("1");
+
+		Assert.Equal(["c-small.mp4"], Select(page));
 	}
 
 	// === #926: Compare metadata ===

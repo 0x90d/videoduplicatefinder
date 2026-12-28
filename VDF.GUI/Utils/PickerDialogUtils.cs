@@ -60,7 +60,12 @@ namespace VDF.GUI.Utils {
 
 			return null;
 		}
+		/// <summary>Answers instead of the system's folder dialog, which a headless test cannot operate.</summary>
+		internal static Func<List<string>?>? TestFolderPicker;
+
 		internal static async Task<List<string>?> OpenDialogPicker(FolderPickerOpenOptions options) {
+			if (TestFolderPicker != null)
+				return TestFolderPicker();
 			var paths = await ApplicationHelpers.MainWindow.StorageProvider.OpenFolderPickerAsync(options);
 
 			if (paths == null || paths.Count == 0)
