@@ -2450,12 +2450,17 @@ namespace VDF.Core {
 					finally {
 						ScanCrashJournal.End();
 					}
-					if (shifted != null && shifted.Any(fingerprint => fingerprint.Length > 0)) {
+					if (shifted != null) {
+						// A read cut short (a share that drops) still returns the blocks it got; only one about
+						// as long as the stored fingerprint settles the clip. The shift and the block left out
+						// at the end cost up to two.
+						bool complete = shifted.All(fingerprint => fingerprint.Length >= clip.AudioFingerprint!.Length - 2);
 						foreach (int sourceIdx in sources) {
 							var (sim, offsetSec) = CompareShiftedFingerprints(shifted, videos[sourceIdx].AudioFingerprint!, simThreshold);
 							if (sim >= simThreshold)
 								found.Add((sourceIdx, sources.Key, sim, offsetSec));
-							checkedPairs.Add((sourceIdx, sources.Key));
+							if (complete)
+								checkedPairs.Add((sourceIdx, sources.Key));
 						}
 					}
 					IncrementProgress(Path.GetFileName(clip.Path));

@@ -257,14 +257,15 @@ public class PartialClipNearMissTests : IDisposable {
 	}
 
 	[Theory]
-	[InlineData(false)] // could not be read (share offline)
-	[InlineData(true)]  // read, but without any audio
-	public void ClipThatCouldNotBeRead_GetsItsSecondLookOnTheNextScan(bool empty) {
+	[InlineData(null)] // could not be read (share offline)
+	[InlineData(0)]    // read, but without any audio
+	[InlineData(3)]    // the share went away a little later
+	public void ClipThatCouldNotBeRead_GetsItsSecondLookOnTheNextScan(int? blocksRead) {
 		uint[] source = RandomBlocks(60);
 		Add("source.mp4", source);
 		Add("clip.mp4", Excerpt(source, 10, NearMissBits));
-		uint[][]? nothing = empty ? Enumerable.Repeat(Array.Empty<uint>(), 7).ToArray() : null;
-		Assert.Empty(Scan(_ => nothing).engine.Duplicates);
+		uint[][]? incomplete = blocksRead is { } blocks ? Enumerable.Range(1, 7).Select(_ => RandomBlocks(blocks)).ToArray() : null;
+		Assert.Empty(Scan(_ => incomplete).engine.Duplicates);
 
 		var (engine, read) = Scan(_ => ShiftedByHalfASecond(source, 11));
 

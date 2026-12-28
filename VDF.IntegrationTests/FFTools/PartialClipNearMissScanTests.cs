@@ -42,11 +42,16 @@ public sealed class PartialClipNearMissScanTests : IDisposable {
 	public PartialClipNearMissScanTests(FfmpegFixture fixture) {
 		_fixture = fixture;
 		Directory.CreateDirectory(dir);
+		// The pass saves its caches in the database folder; keep them out of the real one.
+		DatabaseUtils.CustomDatabaseFolder = dir;
+		DatabaseUtils.InvalidateDatabaseFolder();
 	}
 
 	public void Dispose() {
 		foreach (var e in added)
 			DatabaseUtils.Database.Remove(e);
+		DatabaseUtils.CustomDatabaseFolder = null;
+		DatabaseUtils.InvalidateDatabaseFolder();
 		_stateGuard.Dispose();
 		try { Directory.Delete(dir, true); } catch { }
 	}
@@ -143,6 +148,13 @@ public sealed class PartialClipNearMissScanTests : IDisposable {
 		DuplicateItem found = Assert.Single(engine.Duplicates, d => d.Path == clip.Path);
 		Assert.True(found.Similarity > 85, $"similarity {found.Similarity}");
 		Assert.InRange(found.PartialClipOffset.TotalSeconds, CutAt - 0.15, CutAt + 0.15);
+
+		// The same scan again answers the re-check and the visual confirmation from the caches.
+		var rescan = NewEngine(native);
+		rescan.extractShiftedFingerprints = (_, _) => throw new InvalidOperationException("audio read again");
+		rescan.DecodeGrayFrames = (string _, IReadOnlyList<double> _, bool _, out FfmpegEngine.GrayFrameSource _) => throw new InvalidOperationException("frames decoded again");
+		rescan.ScanForPartialDuplicates();
+		Assert.Equal(found.PartialClipOffset, Assert.Single(rescan.Duplicates, d => d.Path == clip.Path).PartialClipOffset);
 	}
 
 	[SkippableFact]
