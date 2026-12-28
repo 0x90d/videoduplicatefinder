@@ -287,6 +287,8 @@
                                             <MultiBinding Converter="{x:Static BoolConverters.And}">
                                                 <Binding Path="IsBusy" />
                                                 <Binding Path="BusyProgressIsIndeterminate" />
+                                                <!-- hidden during scans, see the curtain above (#976) -->
+                                                <Binding Path="!IsScanning" />
                                             </MultiBinding>
                                         </ProgressBar.IsIndeterminate>
                                     </ProgressBar>

@@ -151,7 +151,26 @@ namespace VDF.GUI.ViewModels {
 		bool _ShowThumbnailRetrievalProgressBar;
 		public bool ShowThumbnailRetrievalProgressBar {
 			get => _ShowThumbnailRetrievalProgressBar;
-			set => this.RaiseAndSetIfChanged(ref _ShowThumbnailRetrievalProgressBar, value);
+			set {
+				this.RaiseAndSetIfChanged(ref _ShowThumbnailRetrievalProgressBar, value);
+				this.RaisePropertyChanged(nameof(IsLoadingThumbnails));
+			}
+		}
+		int explicitThumbnailLoads;
+		/// <summary>Thumbnails are on their way, after a scan or on request: placeholders pulse only then.</summary>
+		public bool IsLoadingThumbnails => ShowThumbnailRetrievalProgressBar || explicitThumbnailLoads > 0;
+
+		/// <summary>Loads thumbnails the user asked for. Call on the UI thread.</summary>
+		async Task LoadThumbnailsAsync(IEnumerable<DuplicateItem> items) {
+			explicitThumbnailLoads++;
+			this.RaisePropertyChanged(nameof(IsLoadingThumbnails));
+			try {
+				await Scanner.RetrieveThumbnailsForItems(items);
+			}
+			finally {
+				explicitThumbnailLoads--;
+				this.RaisePropertyChanged(nameof(IsLoadingThumbnails));
+			}
 		}
 		public bool ShowThumbnailRetrievalProgress => !string.IsNullOrEmpty(ThumbnailRetrievalProgressText);
 		string _ThumbnailRetrievalProgressText = string.Empty;
@@ -1252,7 +1271,7 @@ namespace VDF.GUI.ViewModels {
 			IsBusyOverlayText = App.Lang["Busy.LoadMissingThumbnails"];
 			try {
 				SyncCoreSettings();
-				await Scanner.RetrieveThumbnailsForItems(missing.Select(d => d.ItemInfo));
+				await LoadThumbnailsAsync(missing.Select(d => d.ItemInfo));
 			}
 			finally {
 				IsBusy = false;
@@ -1987,14 +2006,14 @@ Non-Windows setup:
 			var items = Duplicates.Where(d => d.Checked).Select(vm => vm.ItemInfo).ToList();
 			if (items.Count == 0) return;
 			SyncCoreSettings();
-			await Scanner.RetrieveThumbnailsForItems(items);
+			await LoadThumbnailsAsync(items);
 		});
 
 		public ReactiveCommand<Unit, Unit> LoadThumbnailsForGroupCommand => ReactiveCommand.CreateFromTask(async () => {
 			if (GetSelectedDuplicateItem() is not DuplicateItemVM currentItem) return;
 			var items = Duplicates.Where(d => d.ItemInfo.GroupId == currentItem.ItemInfo.GroupId).Select(d => d.ItemInfo).ToList();
 			SyncCoreSettings();
-			await Scanner.RetrieveThumbnailsForItems(items);
+			await LoadThumbnailsAsync(items);
 		});
 
 		List<DuplicateItemVM> CheckedItemsToDelete => ScopedDuplicates().Where(d => d.Checked && d.IsVisibleInFilter).ToList();

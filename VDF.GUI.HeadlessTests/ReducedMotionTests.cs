@@ -39,6 +39,7 @@ public class ReducedMotionTests {
 	static (Window, Border) ShowShimmer(bool reduceMotion) {
 		var shimmer = new Border { Width = 120, Height = 60 };
 		shimmer.Classes.Add("skeleton-shimmer");
+		shimmer.Classes.Add("loading");
 		var window = new Window { Width = 300, Height = 200, Content = shimmer };
 		window.Classes.Set("reduce-motion", reduceMotion);
 		window.Show();

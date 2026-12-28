@@ -703,6 +703,7 @@
                     IsVisible="{Binding Source={x:Static Settings:SettingsFile.Instance}, Path=ShowThumbnailColumn}">
                 <Border
                     Classes="skeleton-shimmer"
+                    Classes.loading="{Binding $parent[UserControl].((vm:MainWindowVM)DataContext).IsLoadingThumbnails}"
                     Margin="0,4,8,4"
                     Background="#18808080">
                   <Border.Height>
@@ -1190,9 +1191,16 @@
                      Text="{Binding ThumbnailRetrievalProgressText}" />
           <ProgressBar Width="90" Height="5"
                        AutomationProperties.Name="{Binding ThumbnailRetrievalProgressText}"
-                       IsIndeterminate="{Binding !ThumbnailProgressMax}"
                        Maximum="{Binding ThumbnailProgressMax, Mode=OneWay}"
-                       Value="{Binding ThumbnailProgressCurrent, Mode=OneWay}" />
+                       Value="{Binding ThumbnailProgressCurrent, Mode=OneWay}">
+            <!-- The total is 0 again once loading is done, and a hidden bar keeps animating (#976). -->
+            <ProgressBar.IsIndeterminate>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="ShowThumbnailRetrievalProgress" />
+                <Binding Path="!ThumbnailProgressMax" />
+              </MultiBinding>
+            </ProgressBar.IsIndeterminate>
+          </ProgressBar>
         </StackPanel>
       </DockPanel>
     </Border>

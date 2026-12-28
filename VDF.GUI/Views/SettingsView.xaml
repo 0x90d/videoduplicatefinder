@@ -1057,7 +1057,7 @@
                           Content="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.Test.Run]}" />
                   <Button Command="{Binding CopyFilePairTestResultCommand}"
                           Content="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.Test.CopyResult]}" />
-                  <ProgressBar Width="120" VerticalAlignment="Center" IsIndeterminate="True"
+                  <ProgressBar Width="120" VerticalAlignment="Center" IsIndeterminate="{Binding IsFilePairTestRunning}"
                                AutomationProperties.Name="{Binding Source={x:Static local:App.Lang}, Path=[MainWindow.Settings.Test.Run]}"
                                IsVisible="{Binding IsFilePairTestRunning}" />
                 </StackPanel>

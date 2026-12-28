@@ -246,7 +246,7 @@ namespace VDF.GUI.ViewModels {
 			var items = Duplicates.Where(d => d.ItemInfo.GroupId == header.GroupId).Select(d => d.ItemInfo).ToList();
 			if (items.Count == 0) return;
 			SyncCoreSettings();
-			await Scanner.RetrieveThumbnailsForItems(items);
+			await LoadThumbnailsAsync(items);
 		});
 
 		public ReactiveCommand<Unit, Unit> ToggleResultsDensityCommand => ReactiveCommand.Create(() => {

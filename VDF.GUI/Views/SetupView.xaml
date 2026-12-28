@@ -188,7 +188,9 @@
                                  TextTrimming="CharacterEllipsis"
                                  Text="{Binding Path}" ToolTip.Tip="{Binding Path}" />
                       <StackPanel Orientation="Horizontal" Spacing="6">
-                        <ProgressBar Width="40" Height="4" IsIndeterminate="True"
+                        <!-- Bound, not always on: a hidden bar keeps animating and the
+                             window redraws around the clock (#976). -->
+                        <ProgressBar Width="40" Height="4" IsIndeterminate="{Binding IsCounting}"
                                      IsVisible="{Binding IsCounting}" VerticalAlignment="Center" />
                         <TextBlock FontSize="12" Opacity="{DynamicResource VdfTextSecondaryOpacity}" Text="{Binding MetaText}" />
                       </StackPanel>
