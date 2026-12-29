@@ -212,7 +212,7 @@ namespace VDF.GUI.ViewModels {
 			ResultsRows.AddRange(result.Rows);
 			if (highlighted.Count > 0)
 				ResultsSelectItems?.Invoke(highlighted);
-			scopeBeforeRowsWereHidden = scope != null && GetSelectedDuplicates() is { Count: < 2 } left ? (scope, left.FirstOrDefault()) : null;
+			scopeBeforeRowsWereHidden = GetSelectedDuplicates().Count < 2 ? scope : null;
 			this.RaisePropertyChanged(nameof(ResultsShowClipOffsetColumn));
 			// The rebuild replaced every row object while the ScrollViewer kept its pixel
 			// offset — without restoring the anchor, deleting groups dumps the user at a

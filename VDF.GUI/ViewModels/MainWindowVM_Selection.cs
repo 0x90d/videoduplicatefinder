@@ -53,13 +53,14 @@ namespace VDF.GUI.ViewModels {
 		/// Set when a rebuild the user did not ask for left fewer than two rows highlighted: the scope
 		/// stays what they chose, until they highlight something else or change the list.
 		/// </summary>
-		(List<DuplicateItemVM> Scope, DuplicateItemVM? Left)? scopeBeforeRowsWereHidden;
+		List<DuplicateItemVM>? scopeBeforeRowsWereHidden;
+		/// <summary>A rebuild keeps the scope at its end, after the changes it makes itself.</summary>
+		internal void OnHighlightedRowsChanged() => scopeBeforeRowsWereHidden = null;
 
 		/// <summary>The files the highlighted rows stand for; null when that is the full list.</summary>
 		List<DuplicateItemVM>? HighlightedScope() {
 			var selected = GetSelectedDuplicates();
-			if (selected.Count > 1) return selected;
-			return scopeBeforeRowsWereHidden is { } kept && ReferenceEquals(kept.Left, selected.FirstOrDefault()) ? kept.Scope : null;
+			return selected.Count > 1 ? selected : scopeBeforeRowsWereHidden;
 		}
 
 		public ReactiveCommand<Unit, Unit> OpenCustomSelectionCommand => ReactiveCommand.Create(() => {

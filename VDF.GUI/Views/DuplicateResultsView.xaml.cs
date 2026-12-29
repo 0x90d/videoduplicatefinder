@@ -264,8 +264,10 @@ namespace VDF.GUI.Views {
 		// count as "selected duplicates", so any header that sneaks into the selection
 		// (marquee/range selection) is dropped again immediately.
 		readonly SelectionHeaderCleanup selectionHeaderCleanup = new();
-		void OnResultsSelectionChanged(object? sender, SelectionChangedEventArgs e) =>
+		void OnResultsSelectionChanged(object? sender, SelectionChangedEventArgs e) {
 			selectionHeaderCleanup.Run(ResultsListControl.SelectedItems);
+			ViewModel?.OnHighlightedRowsChanged();
+		}
 
 		// The DataGrid selected rows on right-click; ListBox doesn't. Mirror that behavior
 		// so the context menu acts on the row under the cursor.

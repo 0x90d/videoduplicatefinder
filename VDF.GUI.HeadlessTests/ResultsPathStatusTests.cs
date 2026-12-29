@@ -333,9 +333,12 @@ public sealed class ResultsPathStatusTests : IDisposable {
 
 	/// <summary>Fewer than two highlighted rows mean the whole list, so what a check hides must not lead there.</summary>
 	[Theory]
-	[InlineData(1)]
-	[InlineData(0)]
-	public Task HighlightedRowsThatACheckHides_DoNotWidenTheScopeToTheWholeList(int left) => HeadlessUi.Run(async () => {
+	[InlineData(1, null)]
+	[InlineData(0, null)]
+	[InlineData(1, 0)] // the focus, as after clicking the row
+	[InlineData(1, 1)]
+	[InlineData(0, 1)]
+	public Task HighlightedRowsThatACheckHides_DoNotWidenTheScopeToTheWholeList(int left, int? focused) => HeadlessUi.Run(async () => {
 		var (main, _) = HeadlessUi.Shell();
 		List<MessageBoxView> Dialogs() => main.OwnedWindows.OfType<MessageBoxView>().ToList();
 		var vm = new MainWindowVM();
@@ -361,6 +364,8 @@ public sealed class ResultsPathStatusTests : IDisposable {
 				File.Delete(groups[i].Twin.ItemInfo.Path);
 			vm.RebuildResultsList();
 			HeadlessUi.Pump();
+			if (focused is { } index)
+				Assert.True(list.ContainerFromIndex(list.Items.IndexOf(Row(vm, groups[index].File)))!.Focus(Avalonia.Input.NavigationMethod.Pointer));
 			Highlight(groups[0].File, groups[1].File);
 			gate.Set();
 			await vm.RememberedFilesCheck;
@@ -373,7 +378,8 @@ public sealed class ResultsPathStatusTests : IDisposable {
 				Invert();
 				Assert.True(groups[0].File.Checked);
 				Assert.True(other.Checked);
-				Highlight(other); // the user's own choice counts as ever
+				Highlight(other); // the user's own choice counts as ever, also when it leads back to the same row
+				Highlight(groups[0].File);
 			}
 			else {
 				// Nothing is highlighted any more, so the user has to be told why nothing happens.
