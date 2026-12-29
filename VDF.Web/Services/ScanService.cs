@@ -151,10 +151,20 @@ namespace VDF.Web.Services {
 			Notify();
 		}
 
+		/// <summary>Held by a cleanup: a scan writes the same database and cache files.</summary>
+		internal SemaphoreSlim DatabaseGate { get; } = new(1, 1);
+
 		public async Task StartScanAndCompare() {
 			if (IsBusy) return;
 			_cts = new CancellationTokenSource();
 			ScanBegins();
+			try {
+				await DatabaseGate.WaitAsync(_cts.Token);
+				DatabaseGate.Release(); // no cleanup starts from here on, the scan counts as running
+			}
+			catch (OperationCanceledException) {
+				return; // Stop has reported the end
+			}
 			try {
 				// Headless first-use AI component download, like the CLI — PrepareSearch
 				// fails fast on missing components otherwise. Must be awaited, never
@@ -182,7 +192,7 @@ namespace VDF.Web.Services {
 		}
 
 		public void Pause() {
-			if (!IsBusy) return;
+			if (!IsBusy || DatabaseGate.CurrentCount == 0) return; // the engine only starts after the cleanup
 			_engine.Pause();
 			IsPaused = true;
 			Notify();
@@ -570,10 +580,22 @@ namespace VDF.Web.Services {
 
 		/// <summary>Removes database entries for files that no longer exist or have errors.</summary>
 		public async Task<int> CleanDatabaseAsync() {
-			await ScanEngine.LoadDatabase(Settings.CustomDatabaseFolder);
-			int before = DatabaseEntryCount;
-			await _engine.CleanupDatabase();
-			return before - DatabaseEntryCount;
+			await DatabaseGate.WaitAsync();
+			try {
+				if (IsBusy || _engine.IsScanRunning)
+					throw new InvalidOperationException("A scan is running. Wait for it to finish first.");
+				if (!await ScanEngine.LoadDatabase(Settings.CustomDatabaseFolder))
+					throw new IOException("The scan database could not be read.");
+				// Without a file, loading leaves in memory what came from the folder used before.
+				if (!VDF.Core.Utils.DatabaseUtils.DatabaseFileExists)
+					return 0;
+				int before = DatabaseEntryCount;
+				await _engine.CleanupDatabase();
+				return before - DatabaseEntryCount;
+			}
+			finally {
+				DatabaseGate.Release();
+			}
 		}
 
 		/// <summary>Wipes all entries from the scan database.</summary>

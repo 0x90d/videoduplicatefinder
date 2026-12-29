@@ -57,6 +57,7 @@ namespace VDF.Core.Utils {
 		const string DatabaseName = "ScannedFiles.db";
 		const string TempDatabaseName = "ScannedFiles_new.db";
 		static string CurrentDatabasePath => FileUtils.SafePathCombine(DatabaseFolder, DatabaseName);
+		internal static bool DatabaseFileExists => File.Exists(CurrentDatabasePath) || File.Exists(TempDatabasePath);
 		static string TempDatabasePath => FileUtils.SafePathCombine(DatabaseFolder, TempDatabaseName);
 
 		internal static bool LoadDatabase() {

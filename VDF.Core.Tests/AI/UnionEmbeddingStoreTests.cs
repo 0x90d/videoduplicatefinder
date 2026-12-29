@@ -19,6 +19,7 @@ using VDF.Core.Utils;
 
 namespace VDF.Core.Tests.AI;
 
+[Collection("DatabaseUtils")] // CacheFileTrimTests uses the same sidecar
 public class UnionEmbeddingStoreTests : IDisposable {
 	readonly string tempDir;
 
