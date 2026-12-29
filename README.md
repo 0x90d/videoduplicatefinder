@@ -254,7 +254,8 @@ FFmpeg and FFprobe are required. When running outside Docker, VDF.Web will attem
 - **They are kept.** Close the browser or restart the server: the groups, your ticks and hidden files are there again. Every open tab shows the same list. A new scan replaces the results when it ends; a scan you stop before it has found anything leaves them alone.
 - **Long lists load in parts**, more groups follow as you scroll. The *Select* menu always works on all groups the filter shows, also on those not loaded yet. Before files are deleted, VDF says how many of them have not been on the screen yet and in how many groups no copy would be left. *Show selected only* lists what you have ticked.
 - **Not a match** takes a group off the list, now and in later scans. *More > Not a match list* shows the marks and takes them back. The marks are shared with the desktop app if both use the same database folder.
-- **Keyboard:** J and K move between groups, X ticks all files but the best one, 1 to 9 tick single files. Right click a file for its menu.
+- **Compare plays both videos** in step, side by side or on top of each other with a line to drag. One time bar moves both, *Shift B* lines up a copy that starts a moment later, and partial clips are lined up already. A video the browser cannot play is repacked or converted by FFmpeg while it plays, at 720p at most and without writing to the disk. That needs some processor power: *Settings > Playback* turns converting off. While paused, both sides always show the picture of the original file.
+- **Keyboard:** J and K move between groups, X ticks all files but the best one, 1 to 9 tick single files. Right click a file for its menu. In the compare window Space plays and pauses, the left and right arrow keys jump between the pictures the scan compared, comma and full stop move a single picture.
 
 ### Installation (self-contained archive)
 

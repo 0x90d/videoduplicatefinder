@@ -70,6 +70,9 @@ public static class HeadlessUi {
 	static void EnsureInitialized() {
 		if (initialized) return;
 		initialized = true;
+		// The view models of finished tests live on. In a run of more than half a minute they all
+		// saved to the same file, and the error message came up in whichever test was running.
+		MainWindowVM.ReviewAutosaveTick = TimeSpan.FromDays(1);
 		// Names are asserted as text, so pin the language instead of following the OS.
 		App.Lang.LoadLanguage("en");
 	}

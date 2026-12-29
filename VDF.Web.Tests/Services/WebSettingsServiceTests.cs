@@ -41,6 +41,7 @@ public sealed class WebSettingsServiceTests : IDisposable {
 			AutoLoadThumbnails = false,
 			ThumbnailWidth = 640,
 			ThumbnailJpegQuality = 42,
+			ConvertForPlayback = false,
 		};
 		var settings = new Settings {
 			Percent = 87f,
@@ -73,6 +74,7 @@ public sealed class WebSettingsServiceTests : IDisposable {
 		Assert.False(reloadedService.AutoLoadThumbnails);
 		Assert.Equal(640, reloadedService.ThumbnailWidth);
 		Assert.Equal(42, reloadedService.ThumbnailJpegQuality);
+		Assert.False(reloadedService.ConvertForPlayback);
 	}
 
 	[Fact]

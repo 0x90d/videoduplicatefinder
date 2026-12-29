@@ -83,12 +83,15 @@ namespace VDF.Web.Services {
 			public int ThumbnailWidth { get; set; } = 480;
 			/// <summary>JPEG quality for thumbnails (10–95). Lower = smaller, more artifacts.</summary>
 			public int ThumbnailJpegQuality { get; set; } = 85;
+			/// <summary>Whether the compare window converts videos the browser cannot play.</summary>
+			public bool ConvertForPlayback { get; set; } = true;
 		}
 
 		/// <summary>WebUI-only settings that don't belong in VDF.Core.Settings.</summary>
 		public bool AutoLoadThumbnails { get; set; } = true;
 		public int ThumbnailWidth { get; set; } = 480;
 		public int ThumbnailJpegQuality { get; set; } = 85;
+		public bool ConvertForPlayback { get; set; } = true;
 
 		/// <summary>Test hook: redirects the settings file away from the user's real one.</summary>
 		internal static string? TestOverrideSettingsPath;
@@ -170,6 +173,7 @@ namespace VDF.Web.Services {
 				AutoLoadThumbnails = dto.AutoLoadThumbnails;
 				ThumbnailWidth = Math.Clamp(dto.ThumbnailWidth, 48, 960);
 				ThumbnailJpegQuality = Math.Clamp(dto.ThumbnailJpegQuality, 10, 95);
+				ConvertForPlayback = dto.ConvertForPlayback;
 				return true;
 			}
 			catch { return false; }
@@ -233,6 +237,7 @@ namespace VDF.Web.Services {
 					AutoLoadThumbnails = AutoLoadThumbnails,
 					ThumbnailWidth = ThumbnailWidth,
 					ThumbnailJpegQuality = ThumbnailJpegQuality,
+					ConvertForPlayback = ConvertForPlayback,
 				};
 				File.WriteAllText(SettingsPath, JsonSerializer.Serialize(dto, WebJsonContext.Default.Dto));
 				return true;
