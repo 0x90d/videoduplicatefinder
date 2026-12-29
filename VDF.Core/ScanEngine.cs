@@ -3420,8 +3420,9 @@ namespace VDF.Core {
 		/// <param name="filePath">Absolute path to the media file.</param>
 		/// <param name="position">Seek position (ignored for images).</param>
 		/// <param name="maxWidth">Target width in pixels. 0 = original resolution.</param>
+		/// <param name="exact">Be at the position in recordings without an index too, which takes longer. The scan is not.</param>
 		/// <returns>JPEG bytes, or null on failure.</returns>
-		public static byte[]? ExtractThumbnailJpeg(string filePath, TimeSpan position, int maxWidth = 0, int jpegQuality = 0) {
+		public static byte[]? ExtractThumbnailJpeg(string filePath, TimeSpan position, int maxWidth = 0, int jpegQuality = 0, bool exact = false) {
 			if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return null;
 
 			bool isImage = IsImageExtension(Path.GetExtension(filePath));
@@ -3433,6 +3434,7 @@ namespace VDF.Core {
 				MaxWidth = maxWidth,
 				JpegQuality = jpegQuality,
 				SoftwareDecodeOnly = isImage,
+				LeadIn = exact && !isImage ? FFToolsUtils.SeekLeadIn(filePath) : TimeSpan.Zero,
 			}, false);
 		}
 

@@ -292,7 +292,7 @@ public sealed class ResultsReviewTests : BunitContext {
 		page.FindAll(".file-row").Single(r => r.QuerySelector(".file-name")!.TextContent == other)
 			.QuerySelectorAll(".row-menu button").Single(b => b.TextContent == "Compare with best").Click();
 
-		Assert.Equal([best, other], page.FindAll(".compare-pane-label").Select(l => l.TextContent));
+		Assert.Equal([best, other], page.FindAll(".compare-play .info .n").Select(l => l.TextContent.Trim()));
 	}
 
 	// === Progress ===

@@ -58,13 +58,13 @@ namespace VDF.Web.Services {
 			if (!TryFindItem(ctx, scan, out var item)) return;
 
 			var position = FramePositions.Resolve(item, ctx.Request.Query["t"], scan.Settings);
-			string cacheKey = $"{item.Path}|{position.TotalSeconds:F2}|full";
+			string cacheKey = $"{item.Path}|{position.TotalSeconds:F3}|full";
 
 			if (!scan.FullThumbCache.TryGetValue(cacheKey, out var jpeg)) {
-				jpeg = await Task.Run(() => ScanEngine.ExtractThumbnailJpeg(item.Path, position, 0));
+				jpeg = await Task.Run(() => ScanEngine.ExtractThumbnailJpeg(item.Path, position, 0, exact: true));
 				if (jpeg == null || jpeg.Length == 0) { ctx.Response.StatusCode = 204; return; }
-				// Full-resolution frames are megabytes each — keep this cache small.
-				if (scan.FullThumbCache.Count >= 64)
+				// Full-resolution frames are megabytes each, and dragging the time bar asks for many.
+				if (scan.FullThumbCache.Count >= 24)
 					scan.FullThumbCache.Clear();
 				scan.FullThumbCache.TryAdd(cacheKey, jpeg);
 			}
@@ -72,7 +72,7 @@ namespace VDF.Web.Services {
 			await WriteJpeg(ctx, jpeg);
 		}
 
-		static bool TryFindItem(HttpContext ctx, ScanService scan, out DuplicateItem item) {
+		internal static bool TryFindItem(HttpContext ctx, ScanService scan, out DuplicateItem item) {
 			item = null!;
 			string? path = ctx.Request.Query["path"];
 			if (string.IsNullOrEmpty(path)) { ctx.Response.StatusCode = 400; return false; }
