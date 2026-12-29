@@ -5,12 +5,18 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Video Duplicate Finder</title>
     <base href="/" />
-    <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="app.css?v=@Version" />
     <HeadOutlet />
 </head>
 <body>
     <Routes />
-    <script src="app.js"></script>
+    <script src="app.js?v=@Version"></script>
+    <script src="player.js?v=@Version"></script>
     <script src="_framework/blazor.server.js"></script>
 </body>
 </html>
+
+@code {
+    // Another one with every build: a browser would keep the scripts of the version before an update.
+    static readonly string Version = typeof(App).Assembly.ManifestModule.ModuleVersionId.ToString("N");
+}
