@@ -22,6 +22,7 @@ namespace VDF.Core.Tests.AI;
 /// #947: keyframes that look alike do not make a clip; the footage has to be the same. The videos
 /// here are drawn: a room in the background and people moving through it, both decided by a seed.
 /// </summary>
+[Collection("DatabaseUtils")] // returns frames to the pool that OnnxEmbedderTests counts
 public class AiPartialVerifierTests {
 
 	/// <summary>Drawn videos by path, read the way the verifier reads real ones.</summary>
