@@ -60,6 +60,8 @@ namespace VDF.GUI.ViewModels {
 		internal Func<object?>? ResultsFocusedRowProvider;
 		/// <summary>Moves keyboard focus to the given row of the rebuilt list, unless the user put it elsewhere meanwhile.</summary>
 		internal Action<object>? ResultsFocusRow;
+		/// <summary>Highlights the rows of the given files in the rebuilt list.</summary>
+		internal Action<IReadOnlyCollection<DuplicateItemVM>>? ResultsSelectItems;
 
 		public ResultsSortOption[] ResultsSortOptions { get; } = {
 			new(App.Lang["Results.Sort.WastedSpace"], ResultsSortMode.WastedSpace),
@@ -134,6 +136,26 @@ namespace VDF.GUI.ViewModels {
 			SubtitlesLine = App.Lang["Results.Details.SubtitlesLine"],
 		};
 
+		/// <summary>Counts the builds, so that a rename notices one that came in between.</summary>
+		int resultsBuilds;
+
+		/// <summary>Files a background check did not find, and whether their drives are there.</summary>
+		internal sealed class MissingFiles {
+			readonly Dictionary<string, bool> readyRoots;
+			public HashSet<string> Paths { get; }
+
+			public MissingFiles(IEnumerable<string> paths) {
+				Paths = paths.ToHashSet(StringComparer.Ordinal);
+				readyRoots = Paths.GroupBy(Root, StringComparer.OrdinalIgnoreCase)
+					.ToDictionary(g => g.Key, g => VDF.Core.ScanEngine.IsDriveReady(g.First()), StringComparer.OrdinalIgnoreCase);
+			}
+
+			static string Root(string path) => Path.GetPathRoot(path) ?? string.Empty;
+
+			public bool IsDriveReady(string path) =>
+				readyRoots.TryGetValue(Root(path), out bool ready) ? ready : VDF.Core.ScanEngine.IsDriveReady(path);
+		}
+
 		/// <summary>Files the latest build took as existing without looking, still to be checked.</summary>
 		List<(DuplicateItemVM Item, string Path)>? filesToCheck;
 		/// <summary>The running background check of those files; completed when none is running.</summary>
@@ -144,21 +166,31 @@ namespace VDF.GUI.ViewModels {
 		internal Func<string, bool> IsNetworkDrive = DriveScanPlanner.IsNetworkRoot;
 
 		/// <summary>Rebuilds the flattened list from the current duplicates, filter and sort.</summary>
-		/// <param name="checkRememberedFiles">False for the rebuild that applies a check, so it cannot loop.</param>
-		internal void RebuildResultsList(bool checkRememberedFiles = true) {
+		/// <param name="inBackground">
+		/// For a rebuild the user did not ask for: it keeps the highlighted rows, which decide what
+		/// "delete checked" applies to, and starts no check, so the one that applies a check cannot loop.
+		/// </param>
+		/// <param name="found">What a check found out, so that the UI thread does not look again.</param>
+		internal void RebuildResultsList(bool inBackground = false, MissingFiles? found = null) {
+			resultsBuilds++;
+			var highlighted = inBackground ? GetSelectedDuplicates() : new();
 			ResultsScrollAnchor.Capture? anchor = ResultsAnchorProvider?.Invoke();
 			List<Guid> oldGroupOrder = resultsGroups.ConvertAll(g => g.GroupId);
 			object? focusedRow = ResultsFocusedRowProvider?.Invoke();
 			int focusedIndex = focusedRow == null ? -1 : ResultsRows.IndexOf(focusedRow);
 			// Taken before anything below probes: those answers are fresh.
-			var remembered = checkRememberedFiles
-				? Duplicates.Where(d => d.IsSeenOnDisk).Select(d => (d, d.ItemInfo.Path)).ToList()
-				: null;
-			RebuildGroupsWithOneFileLeft();
+			var remembered = inBackground
+				? null
+				: Duplicates.Where(d => d.IsSeenOnDisk).Select(d => (d, d.ItemInfo.Path)).ToList();
+			Func<string, bool> fileExists = found == null ? File.Exists : path => !found.Paths.Contains(path) && File.Exists(path);
+			Func<string, bool> driveReady = found == null ? VDF.Core.ScanEngine.IsDriveReady : found.IsDriveReady;
+			RebuildGroupsWithOneFileLeft(fileExists, driveReady);
 			RebuildGroupsWithAiMatch();
 			ApplySizePreferenceIfChanged();
 			var result = ResultsListBuilder.Build(new ResultsBuildRequest {
 				Items = Duplicates.ToList(),
+				FileExists = fileExists,
+				DriveReady = driveReady,
 				Filter = DuplicatesFilterCore,
 				SortMode = SettingsFile.Instance.ResultsSortMode,
 				SortDescending = SettingsFile.Instance.ResultsSortDescending,
@@ -177,6 +209,8 @@ namespace VDF.GUI.ViewModels {
 			resultsHavePartialClips = result.HasPartialClips;
 			ResultsRows.Clear();
 			ResultsRows.AddRange(result.Rows);
+			if (highlighted.Count > 0)
+				ResultsSelectItems?.Invoke(highlighted);
 			this.RaisePropertyChanged(nameof(ResultsShowClipOffsetColumn));
 			// The rebuild replaced every row object while the ScrollViewer kept its pixel
 			// offset — without restoring the anchor, deleting groups dumps the user at a
@@ -186,11 +220,10 @@ namespace VDF.GUI.ViewModels {
 				ResultsScrollToRow?.Invoke(target, a.ViewportOffsetY);
 			if (ResultsFocusKeeper.FindFocusTarget(focusedRow, focusedIndex, result.Rows) is { } focusTarget)
 				ResultsFocusRow?.Invoke(focusTarget);
-			if (remembered?.Count > 0) {
-				filesToCheck = remembered;
-				if (RememberedFilesCheck.IsCompleted)
-					RememberedFilesCheck = CheckRememberedFilesAsync();
-			}
+			if (remembered == null) return;
+			filesToCheck = remembered.Count > 0 ? remembered : null; // results that are gone need no check
+			if (filesToCheck != null && RememberedFilesCheck.IsCompleted)
+				RememberedFilesCheck = CheckRememberedFilesAsync();
 		}
 
 		/// <summary>
@@ -201,7 +234,10 @@ namespace VDF.GUI.ViewModels {
 		async Task CheckRememberedFilesAsync() {
 			while (filesToCheck is { } files) {
 				filesToCheck = null;
-				var missing = await Task.Run(() => FindMissing(files));
+				var (missing, found) = await Task.Run(() => {
+					var missing = FindMissing(files);
+					return (missing, new MissingFiles(missing.Select(f => f.Path)));
+				});
 				if (missing.Count == 0) continue;
 				// A delete, move or rename is under way: rebuilding now could catch its file half-way.
 				while (IsBusy) {
@@ -215,14 +251,15 @@ namespace VDF.GUI.ViewModels {
 				}
 				// The results may have been replaced, or the file renamed or moved, meanwhile.
 				var current = new HashSet<DuplicateItemVM>(Duplicates, ReferenceEqualityComparer<DuplicateItemVM>.Instance);
-				bool dropped = false;
+				var dropped = new HashSet<string>(StringComparer.Ordinal);
 				foreach (var (item, path) in missing)
 					if (item.IsSeenOnDisk && item.ItemInfo.Path == path && current.Contains(item)) {
 						item.ForgetSeenOnDisk();
-						dropped = true;
+						dropped.Add(path);
 					}
-				if (dropped)
-					RebuildResultsList(checkRememberedFiles: false);
+				found.Paths.IntersectWith(dropped); // another file may have been given one of the names since
+				if (dropped.Count > 0)
+					RebuildResultsList(inBackground: true, found);
 			}
 		}
 

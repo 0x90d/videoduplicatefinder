@@ -171,6 +171,17 @@ namespace VDF.GUI.Views {
 			vm.ResultsScrollToRow = ScrollRowToViewportOffset;
 			vm.ResultsFocusedRowProvider = CaptureFocusedRow;
 			vm.ResultsFocusRow = FocusRowAfterRebuild;
+			vm.ResultsSelectItems = SelectItems;
+		}
+
+		void SelectItems(IReadOnlyCollection<DuplicateItemVM> items) {
+			var wanted = new HashSet<DuplicateItemVM>(items, ReferenceEqualityComparer.Instance);
+			var rows = ResultsListControl.Items;
+			var selection = ResultsListControl.Selection;
+			using (selection.BatchUpdate())
+				for (int i = 0; i < rows.Count; i++)
+					if (rows[i] is ResultsItemRow row && wanted.Contains(row.Item))
+						selection.Select(i);
 		}
 
 		/// <summary>The row whose container (or a control inside it) has keyboard focus, or null.</summary>

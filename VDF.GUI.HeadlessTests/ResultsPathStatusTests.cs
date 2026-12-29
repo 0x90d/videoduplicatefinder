@@ -217,7 +217,7 @@ public sealed class ResultsPathStatusTests : IDisposable {
 	});
 
 	[Fact]
-	public Task Check_FinishingAfterARename_DoesNotShowTheFileAsDeleted() => HeadlessUi.Run(async () => {
+	public Task Check_FinishingAfterARename_DoesNotShowTheFileAsDeleted() => HeadlessUi.Run(() => RenameResultTests.InOwnFolder(async _ => {
 		var (_, vm) = HeadlessUi.Shell();
 		var group = Guid.NewGuid();
 		var item = Add(vm, group, "old-name.mp4");
@@ -247,6 +247,147 @@ public sealed class ResultsPathStatusTests : IDisposable {
 			vm.Duplicates.Clear();
 			vm.RebuildResultsList();
 		}
+	}));
+
+	[Fact]
+	public Task ARebuildWhileAFileIsRenamed_DoesNotLeaveItShownAsDeleted() => HeadlessUi.Run(() => RenameResultTests.InOwnFolder(async _ => {
+		var vm = new MainWindowVM();
+		var group = Guid.NewGuid();
+		var item = Add(vm, group, "old-name.mp4");
+		Add(vm, group, "other.mp4");
+		vm.RebuildResultsList();
+		string target = Path.Combine(folder, "new-name.mp4");
+
+		var rename = vm.RenameItem(item, target);
+		Assert.True(SpinWait.SpinUntil(() => File.Exists(target), TimeSpan.FromSeconds(10)));
+		vm.RebuildResultsList(); // moved, but the row still has the old path
+		await rename;
+
+		Assert.Equal(2, OnDisk(vm));
+		await vm.RememberedFilesCheck;
+	}));
+
+	/// <summary>Without them "delete checked" would go by every checked file instead of the highlighted ones.</summary>
+	[Theory]
+	[InlineData(null)]
+	[InlineData(1)] // as after clicking them
+	[InlineData(2)] // as after Ctrl+clicking one of them away
+	public Task HighlightedRows_StayHighlighted_WhenACheckFindsAMissingFile(int? focused) => HeadlessUi.Run(async () => {
+		var vm = new MainWindowVM();
+		var group = Guid.NewGuid();
+		var items = new[] { "a.mp4", "b.mp4", "c.mp4", "d.mp4" }.Select(name => Add(vm, group, name)).ToList();
+		var window = HeadlessUi.Show(new DuplicateResultsView { DataContext = vm });
+		using var gate = new ManualResetEventSlim();
+		try {
+			vm.RebuildResultsList();
+			vm.RememberedFileExists = Gated(gate);
+			File.Delete(items[3].ItemInfo.Path);
+			vm.RebuildResultsList();
+			HeadlessUi.Pump();
+			var list = window.GetVisualDescendants().OfType<ListBox>().First(l => l.Name == "ResultsList");
+			if (focused is { } index)
+				Assert.True(list.ContainerFromIndex(list.Items.IndexOf(Row(vm, items[index])))!.Focus(Avalonia.Input.NavigationMethod.Pointer));
+			list.SelectedItems!.Clear();
+			list.SelectedItems.Add(Row(vm, items[0]));
+			list.SelectedItems.Add(Row(vm, items[1]));
+
+			gate.Set();
+			await vm.RememberedFilesCheck;
+			HeadlessUi.Pump();
+
+			Assert.True(Row(vm, items[3]).IsTombstone);
+			Assert.Equal([items[0], items[1]], vm.NewResultsSelectionProvider!().OrderBy(d => d.ItemInfo.Path, StringComparer.Ordinal));
+		}
+		finally {
+			gate.Set();
+			window.Close();
+		}
+	});
+
+	[Fact]
+	public Task HiddenGroupsWithOneFileLeft_AreNotDeletedFrom_WhileACheckRuns() => HeadlessUi.Run(async () => {
+		var (window, vm) = HeadlessUi.Shell();
+		var group = Guid.NewGuid();
+		var last = Add(vm, group, "last.mp4");
+		var twin = Add(vm, group, "twin.mp4");
+		using var gate = new ManualResetEventSlim();
+		List<MessageBoxView> Dialogs() => window.OwnedWindows.OfType<MessageBoxView>().ToList();
+		try {
+			await vm.RememberedFilesCheck;
+			vm.FilterHideGroupsWithOneFileLeft = true;
+			vm.RebuildResultsList();
+			await vm.RememberedFilesCheck;
+			last.Checked = true;
+			File.Delete(twin.ItemInfo.Path);
+			vm.RememberedFileExists = Gated(gate);
+			vm.RebuildResultsList();
+
+			vm.DeleteCheckedItemsPermanentlyCommand.Execute().Subscribe();
+			HeadlessUi.Pump();
+			Assert.Empty(Dialogs());
+			gate.Set();
+			await vm.RememberedFilesCheck;
+			HeadlessUi.Pump();
+
+			Assert.Empty(vm.ResultsRows);
+			Assert.Empty(Dialogs());
+			Assert.True(File.Exists(last.ItemInfo.Path));
+		}
+		finally {
+			gate.Set();
+			foreach (var dialog in Dialogs()) dialog.Close();
+			vm.RememberedFileExists = File.Exists;
+			vm.Duplicates.Clear();
+			vm.FilterHideGroupsWithOneFileLeft = false;
+			vm.RebuildResultsList();
+		}
+	});
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public Task ACheck_IsAppliedWithoutLookingAgain(bool hideGroupsWithOneFileLeft) => HeadlessUi.Run(async () => {
+		var vm = new MainWindowVM();
+		var group = Guid.NewGuid();
+		var a = Add(vm, group, "a.mp4");
+		Add(vm, group, "b.mp4");
+		vm.FilterHideGroupsWithOneFileLeft = hideGroupsWithOneFileLeft;
+		vm.RebuildResultsList();
+		await vm.RememberedFilesCheck;
+		vm.RememberedFileExists = path => path != a.ItemInfo.Path; // the file is there: a second look would find it
+
+		vm.RebuildResultsList();
+		await vm.RememberedFilesCheck;
+		if (hideGroupsWithOneFileLeft)
+			Assert.Empty(vm.ResultsRows);
+		else
+			Assert.True(Row(vm, a).IsTombstone);
+
+		vm.RememberedFileExists = File.Exists;
+		vm.RebuildResultsList(); // the next one does look
+		Assert.Equal(2, OnDisk(vm));
+		await vm.RememberedFilesCheck;
+	});
+
+	[Fact]
+	public Task ResultsThatAreGone_AreNotCheckedOnceMore() => HeadlessUi.Run(async () => {
+		var vm = new MainWindowVM();
+		var group = Guid.NewGuid();
+		Add(vm, group, "a.mp4");
+		Add(vm, group, "b.mp4");
+		vm.RebuildResultsList();
+		int calls = 0;
+		using var gate = new ManualResetEventSlim();
+		vm.RememberedFileExists = Gated(gate, _ => Interlocked.Increment(ref calls));
+		vm.RebuildResultsList();
+		vm.RebuildResultsList(); // queues a second pass
+
+		vm.Duplicates.Clear();
+		vm.RebuildResultsList();
+		gate.Set();
+		await vm.RememberedFilesCheck;
+
+		Assert.Equal(2, calls);
 	});
 
 	/// <summary>File.Exists, held back until the test opens the gate.</summary>

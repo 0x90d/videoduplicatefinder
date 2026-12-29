@@ -263,7 +263,7 @@ namespace VDF.GUI.ViewModels {
 		});
 
 		public ReactiveCommand<Unit, Unit> DeleteCheckedItemsWithPromptCommand => ReactiveCommand.CreateFromTask(async () => {
-			var doDelete = CheckedItemsToDelete;
+			var doDelete = await GetCheckedItemsToDelete();
 			if (doDelete.Count == 0) {
 				await MessageBoxService.Show(App.Lang["Message.NoMatchingDuplicates"]);
 				return;
@@ -309,7 +309,7 @@ namespace VDF.GUI.ViewModels {
 
 		/// <summary>The groups of all checked files the filter shows (#866).</summary>
 		public ReactiveCommand<Unit, Unit> MarkCheckedGroupsNotAMatchCommand => ReactiveCommand.CreateFromTask(async () => {
-			var items = CheckedItemsToDelete;
+			var items = await GetCheckedItemsToDelete();
 			if (items.Count == 0) {
 				await MessageBoxService.Show(App.Lang["Message.NoMatchingDuplicates"]);
 				return;
@@ -342,7 +342,7 @@ namespace VDF.GUI.ViewModels {
 		});
 
 		public ReactiveCommand<Unit, Unit> ExportCheckedItemsCleanupDryRunReportCommand => ReactiveCommand.CreateFromTask(async () => {
-			var toDelete = CheckedItemsToDelete;
+			var toDelete = await GetCheckedItemsToDelete();
 			if (toDelete.Count == 0) {
 				await MessageBoxService.Show(App.Lang["Message.NoMatchingDuplicates"]);
 				return;

@@ -29,7 +29,7 @@ namespace VDF.GUI.HeadlessTests;
 /// file that was kept.
 /// </summary>
 public class RenameResultTests {
-	static async Task InOwnFolder(Func<string, Task> body) {
+	internal static async Task InOwnFolder(Func<string, Task> body) {
 		HeadlessUi.Shell();
 		string dir = Directory.CreateTempSubdirectory("vdf-rename").FullName;
 		string? folder = DatabaseUtils.CustomDatabaseFolder;
