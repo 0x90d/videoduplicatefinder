@@ -116,6 +116,33 @@ public class ComparerKeyboardTests {
 			Assert.Equal(0.5, vm.DiffSensitivity);
 		}));
 
+	/// <summary>The keys no longer stop at a group that is loading, so a key held down would run through one group after another.</summary>
+	[Fact]
+	public Task AKeyHeldDown_DecidesOnce() => HeadlessUi.Run(() => {
+		HeadlessUi.Shell();
+		var group = Guid.NewGuid();
+		var items = Enumerable.Range(0, 4).Select(i => new LargeThumbnailDuplicateItem(new DuplicateItemVM(new DuplicateItem {
+			Path = TestPaths.Local($@"Z:\does\not\exist\{i}.mp4"), GroupId = group, Similarity = 98.4f,
+		}))).ToList();
+		var comparer = new ThumbnailComparer(items);
+		comparer.Show();
+		HeadlessUi.Pump();
+		try {
+			for (int i = 0; i < 3; i++)
+				comparer.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.None);
+			comparer.KeyReleaseQwerty(PhysicalKey.A, RawInputModifiers.None);
+			Assert.Equal([false, true, false, false], items.Select(i => i.Item.Checked));
+
+			comparer.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.None);
+			comparer.KeyReleaseQwerty(PhysicalKey.A, RawInputModifiers.None);
+			Assert.Equal([false, true, true, false], items.Select(i => i.Item.Checked));
+		}
+		finally {
+			comparer.Hide();
+			HeadlessUi.Pump();
+		}
+	});
+
 	[Fact]
 	public Task KeepingASide_IsSaid_NotOnlyShown() => HeadlessUi.Run(() =>
 		WithFocusedSensitivitySlider(async (comparer, _, _, _) => {

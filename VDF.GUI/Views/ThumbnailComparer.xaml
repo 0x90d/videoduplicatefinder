@@ -757,12 +757,12 @@
                 </DockPanel>
             </Border>
 
-            <!-- loading overlay. Starts BELOW the titlebar row: covering it made the
+            <!-- loading overlay. Covers the pictures only: over the titlebar row it made the
                  window uncloseable while a slow load ran (the "✕ Close comparer"
-                 button and caption area sat under the hit-testable dim layer). -->
+                 button and caption area sat under the hit-testable dim layer), and the
+                 pair can be decided on before its pictures are there. -->
             <Border
-                Grid.Row="1"
-                Grid.RowSpan="3"
+                Grid.Row="2"
                 HorizontalAlignment="Stretch"
                 VerticalAlignment="Stretch"
                 Background="#80000000"

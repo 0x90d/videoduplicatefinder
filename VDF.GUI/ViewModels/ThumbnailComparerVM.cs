@@ -373,8 +373,8 @@ namespace VDF.GUI.ViewModels {
 			ResetStepsCommand = ReactiveCommand.Create(() => { StepA = 0; StepB = 0; });
 
 			if (_groupNavigator != null && _currentGroupId.HasValue) {
-				PreviousGroupCommand = ReactiveCommand.CreateFromTask(() => SwitchGroupAsync(forward: false));
-				NextGroupCommand = ReactiveCommand.CreateFromTask(() => SwitchGroupAsync(forward: true));
+				PreviousGroupCommand = ReactiveCommand.Create(() => SwitchGroup(forward: false));
+				NextGroupCommand = ReactiveCommand.Create(() => SwitchGroup(forward: true));
 			}
 
 			KeepLeftCommand = ReactiveCommand.Create(() => ApplyDecision(CullingPairFlow.Decision.KeepLeft));
@@ -400,14 +400,14 @@ namespace VDF.GUI.ViewModels {
 			UpdateGroupInfo();
 		}
 
-		async Task SwitchGroupAsync(bool forward) {
-			if (_groupNavigator is null || _currentGroupId is null) return;
+		void SwitchGroup(bool forward) {
+			if (_groupNavigator is null || _currentGroupId is null || _isMarking) return;
 			var result = _groupNavigator(_currentGroupId.Value, forward);
 			if (result is null) return;
-			await ApplyGroupResultAsync(result.Value);
+			ApplyGroupResult(result.Value);
 		}
 
-		async Task ApplyGroupResultAsync((Guid GroupId, List<LargeThumbnailDuplicateItem> Items) result) {
+		void ApplyGroupResult((Guid GroupId, List<LargeThumbnailDuplicateItem> Items) result) {
 			// Cancel any in-flight thumbnail / frame work for the previous group
 			_loadCts?.Cancel();
 			_frameExtractCts?.Cancel();
@@ -434,7 +434,7 @@ namespace VDF.GUI.ViewModels {
 			this.RaisePropertyChanged(nameof(ImageSingle));
 			UpdateGroupInfo();
 
-			await LoadThumbnailsAsync();
+			_ = LoadThumbnailsAsync(); // awaited, it would keep the command running and its button disabled
 		}
 
 		// ---------- keyboard-first culling (redesign stage 4) ----------
@@ -464,7 +464,7 @@ namespace VDF.GUI.ViewModels {
 		public bool IsRightBest { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
 
 		void ApplyDecision(CullingPairFlow.Decision decision) {
-			if (_pairFlow is null || Items.Count < 2) return;
+			if (_pairFlow is null || Items.Count < 2 || _isMarking) return;
 			var step = _pairFlow.Advance(decision);
 
 			if (step.CheckIndex >= 0 && step.CheckIndex < Items.Count) {
@@ -476,7 +476,7 @@ namespace VDF.GUI.ViewModels {
 
 			if (step.GroupFinished) {
 				if (CanNavigateGroups)
-					_ = SwitchGroupAsync(forward: true);
+					SwitchGroup(forward: true);
 				else
 					ShowMessage(App.Lang["Comparer.NoMoreGroups"]);
 				return;
@@ -484,17 +484,26 @@ namespace VDF.GUI.ViewModels {
 			SetPairSelection(_pairFlow.LeftIndex, _pairFlow.RightIndex);
 		}
 
+		// The marked group leaves the results before the mark is saved: nothing can go on from it until then.
+		bool _isMarking;
+
 		async Task NotAMatchAsync() {
-			if (_currentGroupId is null) return;
+			if (_currentGroupId is null || _isMarking) return;
 			var gid = _currentGroupId.Value;
 			// Capture the neighbor BEFORE the group disappears from the results list.
 			var next = _groupNavigator?.Invoke(gid, true);
-			await ApplicationHelpers.MainWindowDataContext.MarkGroupAsNotAMatch(gid);
+			_isMarking = true;
+			try {
+				await ApplicationHelpers.MainWindowDataContext.MarkGroupAsNotAMatch(gid);
+			}
+			finally {
+				_isMarking = false;
+			}
 			if (next is null || next.Value.GroupId == gid) {
 				ShowMessage(App.Lang["Comparer.NoMoreGroups"]);
 				return;
 			}
-			await ApplyGroupResultAsync(next.Value);
+			ApplyGroupResult(next.Value);
 		}
 
 		void SetPairSelection(int left, int right) {
@@ -619,6 +628,12 @@ namespace VDF.GUI.ViewModels {
 		}
 
 		void UpdateShowFrameControls() {
+			if (IsLoadingThumbnails) {
+				// Too few frames so far to go by: the position would be lost on every new group.
+				ShowFrameControls = false;
+				ShowPositionControls = false;
+				return;
+			}
 			var a = SelectedItemA;
 			var b = SelectedItemB;
 			bool hasVideoA = a != null && !a.Item.ItemInfo.IsImage && a.Frames.Count > 0;
@@ -820,6 +835,7 @@ namespace VDF.GUI.ViewModels {
 			IsLoadingThumbnails = true;
 			LoadProgress = 0;
 			this.RaisePropertyChanged(nameof(LoadProgressText));
+			AssignDefaultSelections(); // a pair can be decided on before its pictures are there
 
 			try {
 				await LoadItemsWithRetry(maxParallel, 3, ct);
@@ -849,17 +865,26 @@ namespace VDF.GUI.ViewModels {
 					await LoadItemsWithRetry(maxParallel, 1, ct, failed);
 				}
 
+				ct.ThrowIfCancellationRequested(); // the group may have been left just as its load ended
 				IsLoadingThumbnails = false;
-				AssignDefaultSelections();
+				ShowLoadedPair();
 			}
 			catch (OperationCanceledException) {
+				if (_loadCts != cts) return; // another group is loading by now
 				IsLoadingThumbnails = false;
 				// Panes whose load never ran must not spin forever after a cancel.
 				foreach (var item in Items)
 					if (item.Thumbnail == null)
 						item.IsLoadingThumbnail = false;
-				AssignDefaultSelections();
+				ShowLoadedPair();
 			}
+		}
+
+		/// <summary>Brings in the pictures without moving away from the pair the user has reached.</summary>
+		void ShowLoadedPair() {
+			UpdateShowFrameControls();
+			UpdateImages();
+			UpdateCullingInfo();
 		}
 
 		async Task LoadItemsWithRetry(int maxParallel, int maxRetries, CancellationToken ct, List<LargeThumbnailDuplicateItem>? subset = null) {
