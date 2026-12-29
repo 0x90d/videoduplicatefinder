@@ -25,6 +25,7 @@ namespace VDF.Core.Tests.AI;
 /// contract as DINOv2, ~300 KB, deterministic). The native onnxruntime comes from
 /// this test project's full OnnxRuntime package — no downloads.
 /// </summary>
+[Collection("DatabaseUtils")] // the AI partial scans there use the same frame pool
 public class OnnxEmbedderTests {
 
 	internal static byte[] SolidColorFrame(byte r, byte g, byte b) {
@@ -134,7 +135,7 @@ public class OnnxEmbedderTests {
 		entry.Path = @"D:\media\recycle.mp4";
 		var store = new UnionEmbeddingStore();
 
-		// Other tests fill the shared pool up to its cap, where a returned frame is dropped.
+		// Earlier tests fill the shared pool up to its cap, where a returned frame is dropped.
 		while (FramePool.Shared.PooledCount > 0) FramePool.Shared.Rent();
 		int before = FramePool.Shared.PooledCount;
 		using (var pipeline = new EmbeddingPipeline(TestModels.TinyEmbedderPath, store, CancellationToken.None)) {
