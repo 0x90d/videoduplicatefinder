@@ -151,35 +151,11 @@ namespace VDF.Web.Services {
 			Notify();
 		}
 
-		/// <summary>Held by whatever changes the database outside a scan; a scan starts once it is free.</summary>
-		internal SemaphoreSlim DatabaseGate { get; } = new(1, 1);
-
-		async Task ChangeDatabase(Action change) {
-			await DatabaseGate.WaitAsync();
-			try {
-				await Task.Run(change);
-			}
-			finally {
-				DatabaseGate.Release();
-			}
-		}
-
-		/// <summary>
-		/// The scan that has begun for the user while the engine is still idle. Whoever takes it out
-		/// decides what becomes of it: Stop can come from another page's thread.
-		/// </summary>
-		CancellationTokenSource? _starting;
-		/// <summary>Held until the engine counts as scanning: a Stop before that would find it idle, and the scan would still run.</summary>
-		readonly object _startSync = new();
-
 		public async Task StartScanAndCompare() {
 			if (IsBusy) return;
-			var cts = _starting = _cts = new CancellationTokenSource();
+			_cts = new CancellationTokenSource();
 			ScanBegins();
 			try {
-				await DatabaseGate.WaitAsync(cts.Token);
-				DatabaseGate.Release(); // no cleanup starts from here on, the scan counts as running
-				if (_starting != cts) return; // stopped just as the wait ended
 				// Headless first-use AI component download, like the CLI — PrepareSearch
 				// fails fast on missing components otherwise. Must be awaited, never
 				// blocked on: this runs on the Blazor circuit's synchronization context,
@@ -188,16 +164,9 @@ namespace VDF.Web.Services {
 				if (_engine.Settings.NeedsAiComponents &&
 					!VDF.Core.AI.AiComponents.IsReady) {
 					VDF.Core.Utils.Logger.Instance.Info("Downloading AI components (ONNX Runtime + model, ~35 MB)...");
-					await VDF.Core.AI.AiComponents.DownloadAsync(null, cts.Token);
+					await VDF.Core.AI.AiComponents.DownloadAsync(null, _cts.Token);
 				}
-				lock (_startSync) {
-					if (_starting != cts) return;
-					_starting = null;
-					_engine.StartSearch();
-				}
-			}
-			catch (OperationCanceledException) when (cts.IsCancellationRequested) {
-				return; // Stop has reported the end
+				_engine.StartSearch();
 			}
 			catch (Exception ex) {
 				SetError(ex);
@@ -208,13 +177,12 @@ namespace VDF.Web.Services {
 
 		/// <summary>Called from global exception handlers to surface post-await async void exceptions.</summary>
 		public void SetError(Exception ex) {
-			_starting = null;
 			ErrorMessage = ex.Message;
 			ScanEnded(ScanState.Error);
 		}
 
 		public void Pause() {
-			if (!IsBusy || _starting != null) return;
+			if (!IsBusy) return;
 			_engine.Pause();
 			IsPaused = true;
 			Notify();
@@ -227,19 +195,6 @@ namespace VDF.Web.Services {
 		}
 
 		public void Stop() {
-			CancellationTokenSource? starting;
-			lock (_startSync) {
-				starting = _starting;
-				_starting = null;
-				// The idle engine would report the end with the list of the scan before.
-				if (starting == null && !IsBusy && !_engine.IsScanRunning) return;
-				if (starting != null)
-					ScanEnded(ScanState.Aborted); // in the lock, or a second Stop would still see a scan
-			}
-			if (starting != null) {
-				starting.Cancel();
-				return;
-			}
 			_engine.Stop();
 			_cts.Cancel();
 		}
@@ -430,7 +385,7 @@ namespace VDF.Web.Services {
 				return result;
 			var handled = new List<DuplicateItem>();
 			try {
-				await ChangeDatabase(() => {
+				await Task.Run(() => {
 					bool database = LoadDatabaseIfNeeded();
 					// Windows: recycle the whole batch in one shell call — one
 					// SHFileOperation per file pays the full shell round-trip each time.
@@ -516,7 +471,7 @@ namespace VDF.Web.Services {
 				return result;
 			var handled = new List<DuplicateItem>();
 			try {
-				await ChangeDatabase(() => {
+				await Task.Run(() => {
 					bool database = LoadDatabaseIfNeeded();
 					var sw = System.Diagnostics.Stopwatch.StartNew();
 					foreach (var item in list) {
@@ -567,7 +522,7 @@ namespace VDF.Web.Services {
 				return result;
 			var handled = new List<DuplicateItem>();
 			try {
-				await ChangeDatabase(() => {
+				await Task.Run(() => {
 					bool database = LoadDatabaseIfNeeded();
 					var selected = list.ToHashSet();
 					var keeperByGroup = Results.Files
@@ -615,33 +570,25 @@ namespace VDF.Web.Services {
 
 		/// <summary>Removes database entries for files that no longer exist or have errors.</summary>
 		public async Task<int> CleanDatabaseAsync() {
-			await DatabaseGate.WaitAsync();
-			try {
-				if (IsBusy || _engine.IsScanRunning)
-					throw new InvalidOperationException("A scan is running. Wait for it to finish first.");
-				// Loading would take the default folder instead, which can hold another library.
-				if (!string.IsNullOrWhiteSpace(Settings.CustomDatabaseFolder) && !Directory.Exists(Settings.CustomDatabaseFolder))
-					throw new IOException("The database folder could not be found.");
-				if (!await ScanEngine.LoadDatabase(Settings.CustomDatabaseFolder))
-					throw new IOException("The scan database could not be read.");
-				// Without a file, loading leaves in memory what came from the folder used before.
-				if (!VDF.Core.Utils.DatabaseUtils.DatabaseFileExists)
-					return 0;
-				int before = DatabaseEntryCount;
-				await _engine.CleanupDatabase();
-				return before - DatabaseEntryCount;
-			}
-			finally {
-				DatabaseGate.Release();
-			}
+			if (IsBusy || _engine.IsScanRunning)
+				throw new InvalidOperationException("A scan is running. Wait for it to finish first.");
+			// Loading would take the default folder instead, which can hold another library.
+			if (!string.IsNullOrWhiteSpace(Settings.CustomDatabaseFolder) && !Directory.Exists(Settings.CustomDatabaseFolder))
+				throw new IOException("The database folder could not be found.");
+			if (!await ScanEngine.LoadDatabase(Settings.CustomDatabaseFolder))
+				throw new IOException("The scan database could not be read.");
+			// Without a file, loading leaves in memory what came from the folder used before.
+			if (!VDF.Core.Utils.DatabaseUtils.DatabaseFileExists)
+				return 0;
+			int before = DatabaseEntryCount;
+			await _engine.CleanupDatabase();
+			return before - DatabaseEntryCount;
 		}
 
 		/// <summary>Wipes all entries from the scan database.</summary>
 		public async Task ClearDatabaseAsync() {
-			await ChangeDatabase(() => {
-				ScanEngine.LoadDatabase(Settings.CustomDatabaseFolder).GetAwaiter().GetResult();
-				ScanEngine.ClearDatabase();
-			});
+			await ScanEngine.LoadDatabase(Settings.CustomDatabaseFolder);
+			ScanEngine.ClearDatabase();
 			Restored = null;
 			Results.Clear();
 		}

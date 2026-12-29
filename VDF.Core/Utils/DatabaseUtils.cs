@@ -73,10 +73,7 @@ namespace VDF.Core.Utils {
 
 			if (databaseFile.Exists && databaseFile.Length == 0) //invalid data
 			{
-				bool unfinishedSave = databaseFile.FullName == new FileInfo(TempDatabasePath).FullName;
 				databaseFile.Delete();
-				if (unfinishedSave) // the main file is still the one saved before
-					return ReadDatabase();
 				MigrateImageHashesIfNeeded();
 				return true;
 			}

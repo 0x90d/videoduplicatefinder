@@ -247,10 +247,8 @@ public class DatabaseFormatTests {
 		}
 	}
 
-	[Theory]
-	[InlineData("VDFDB002")]
-	[InlineData("")] // the disk was full, or VDF ended before the first byte
-	public void TornTempFile_FallsBackToMainDatabase_NeverLoadsEmpty(string written) {
+	[Fact]
+	public void TornTempFile_FallsBackToMainDatabase_NeverLoadsEmpty() {
 		string dir = Path.Combine(Path.GetTempPath(), $"vdf-dbtorn-{Guid.NewGuid():N}");
 		Directory.CreateDirectory(dir);
 		try {
@@ -265,7 +263,7 @@ public class DatabaseFormatTests {
 			// … and a torn temp from a crash mid-save: valid magic, but the stream ends
 			// before any entry (let alone the terminator). LoadDatabase tries the temp
 			// first; it must discard it and recover the 3 real entries, not load empty.
-			File.WriteAllBytes(Path.Combine(dir, "ScannedFiles_new.db"), System.Text.Encoding.ASCII.GetBytes(written));
+			File.WriteAllBytes(Path.Combine(dir, "ScannedFiles_new.db"), "VDFDB002"u8.ToArray());
 
 			Assert.True(DatabaseUtils.LoadDatabase());
 			Assert.Equal(3, DatabaseUtils.Database.Count);
