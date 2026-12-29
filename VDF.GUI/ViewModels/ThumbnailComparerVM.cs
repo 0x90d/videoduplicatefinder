@@ -662,8 +662,9 @@ namespace VDF.GUI.ViewModels {
 				UpdateFrameImages();
 			}
 			else {
-				ImageA = SelectedItemA?.Thumbnail;
-				ImageB = SelectedItemB?.Thumbnail;
+				// While a group loads, the position kept from the one before counts for what is there.
+				ImageA = GetItemFrameSync(SelectedItemA, BaseThumbnailIndex, 0);
+				ImageB = GetItemFrameSync(SelectedItemB, BaseThumbnailIndex, 0);
 			}
 
 			if (ShouldForceSingleView(SelectedCompareMode, SelectedItemA is not null, SelectedItemB is not null))
@@ -916,7 +917,9 @@ namespace VDF.GUI.ViewModels {
 				var tasks = itemsToLoad.Select(async item => {
 					await _loadSlots.WaitAsync(ct).ConfigureAwait(false);
 					try {
-						await Task.Run(() => item.LoadThumbnail(ct, ReportFrame), ct).ConfigureAwait(false);
+						var load = Task.Run(() => item.LoadThumbnail(ct, ReportFrame), ct);
+						// Reading an image has no timeout: one that hangs must not keep the slot from the next group.
+						await (item.Item.ItemInfo.IsImage ? load.WaitAsync(ct) : load).ConfigureAwait(false);
 					}
 					finally {
 						_loadSlots.Release();

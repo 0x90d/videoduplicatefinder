@@ -35,13 +35,15 @@ public class ComparerKeysWhileLoadingTests {
 	sealed class Video(string name, Guid group, ManualResetEventSlim mayLoad) : LargeThumbnailDuplicateItem(new DuplicateItemVM(new DuplicateItem {
 		Path = Path.Combine(Path.GetTempPath(), "vdf-nowhere", name), GroupId = group, Similarity = 99f,
 	})) {
+		static readonly object counting = new();
 		static int loading;
 		public static int MostAtOnce;
+		public static bool AnyLoading { get { lock (counting) return loading > 0; } }
 
 		public override void LoadThumbnail(CancellationToken ct = default, Action? frameLoaded = null) {
-			MostAtOnce = Math.Max(MostAtOnce, Interlocked.Increment(ref loading));
+			lock (counting) MostAtOnce = Math.Max(MostAtOnce, ++loading);
 			mayLoad.Wait(TimeSpan.FromSeconds(30));
-			Interlocked.Decrement(ref loading);
+			lock (counting) loading--;
 			SetFrames(Enumerable.Range(0, 3).Select(_ =>
 				(Bitmap)new WriteableBitmap(new PixelSize(4, 4), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul)));
 			Thumbnail = Frames[0];
@@ -79,6 +81,7 @@ public class ComparerKeysWhileLoadingTests {
 			Vm.CancelBackgroundWork();
 			FirstMayLoad.Set();
 			SecondMayLoad.Set();
+			SpinWait.SpinUntil(() => !Video.AnyLoading, TimeSpan.FromSeconds(10)); // or the next test counts them
 		}
 	}
 
@@ -198,6 +201,47 @@ public class ComparerKeysWhileLoadingTests {
 		await HeadlessUi.Until(() => !f.Vm.IsLoadingThumbnails);
 
 		Assert.Equal(2, f.Vm.BaseThumbnailIndex);
+	});
+
+	/// <summary>Otherwise the pictures of two different moments are compared until the whole group is there.</summary>
+	[Fact]
+	public Task TheFramePosition_AlsoCountsForPicturesThatAreThereWhileOthersLoad() => HeadlessUi.Run(async () => {
+		using var f = new Fixture();
+		using var lastMayLoad = new ManualResetEventSlim();
+		f.Second[2] = new Video("b2.mp4", f.Second[0].Item.ItemInfo.GroupId, lastMayLoad);
+		f.FirstMayLoad.Set();
+		f.SecondMayLoad.Set();
+		await f.Vm.LoadThumbnailsAsync();
+		f.Vm.BaseThumbnailIndex = 2;
+		f.Press("next group");
+		try {
+			await HeadlessUi.Until(() => f.Second[0].Thumbnail != null && f.Second[1].Thumbnail != null);
+			f.Vm.SelectedItemA = f.Second[1];
+			f.Vm.SelectedItemB = f.Second[0];
+
+			Assert.True(f.Vm.IsLoadingThumbnails);
+			Assert.Same(f.Second[1].Frames[2], f.Vm.ImageA);
+			Assert.Same(f.Second[0].Frames[2], f.Vm.ImageB);
+		}
+		finally {
+			lastMayLoad.Set();
+			await HeadlessUi.Until(() => !f.Vm.IsLoadingThumbnails);
+		}
+	});
+
+	/// <summary>Reading an image cannot be interrupted or timed out, unlike FFmpeg.</summary>
+	[Fact]
+	public Task ImagesThatCannotBeRead_DoNotHoldUpTheNextGroup() => HeadlessUi.Run(async () => {
+		using var f = new Fixture();
+		foreach (var item in f.First) item.Item.ItemInfo.IsImage = true;
+		_ = f.Vm.LoadThumbnailsAsync();
+		await HeadlessUi.Until(() => Video.AnyLoading);
+		f.SecondMayLoad.Set();
+
+		f.Press("next group");
+		await HeadlessUi.Until(() => !f.Vm.IsLoadingThumbnails);
+
+		Assert.All(f.Second, item => Assert.NotNull(item.Thumbnail));
 	});
 
 	/// <summary>A file that takes long to read keeps being read after its group was left.</summary>
