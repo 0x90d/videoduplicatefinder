@@ -197,7 +197,8 @@ namespace VDF.Core.Utils {
 		}
 		const int fileCheckProgressInterval = 100;
 		/// <summary>Checks as many files at once as a scan lists folders on the same drive.</summary>
-		static HashSet<FileEntry> FindMissingFiles(int maxDegreeOfParallelism, IProgress<(int Checked, int Total)>? progress) {
+		internal static HashSet<FileEntry> FindMissingFiles(int maxDegreeOfParallelism, IProgress<(int Checked, int Total)>? progress, Func<string, bool>? fileExists = null) {
+			fileExists ??= File.Exists;
 			int total = Database.Count;
 			int done = 0;
 			var reporting = new object();
@@ -205,7 +206,7 @@ namespace VDF.Core.Utils {
 			foreach (var drive in DriveScanPlanner.PartitionByDrive(Database)) {
 				int parallelism = ScanEngine.FolderWalkParallelism(DriveScanPlanner.IsNetworkRoot(drive.Root), maxDegreeOfParallelism);
 				Parallel.ForEach(drive.Entries, new ParallelOptions { MaxDegreeOfParallelism = parallelism }, entry => {
-					if (!File.Exists(entry.Path))
+					if (!fileExists(entry.Path))
 						missing.Add(entry);
 					lock (reporting) // or a lower count could be reported after a higher one
 						if (++done % fileCheckProgressInterval == 0 && done < total)

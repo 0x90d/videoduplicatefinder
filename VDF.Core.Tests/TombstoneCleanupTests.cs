@@ -129,27 +129,23 @@ public class TombstoneCleanupTests : IDisposable {
 		Assert.All(progress.Reports, r => Assert.Equal(total, r.Total));
 	}
 
-	sealed class SlowProgress : IProgress<(int Checked, int Total)> {
-		int active;
-		public int MostAtOnce;
-		public void Report((int Checked, int Total) value) {
-			int now = Interlocked.Increment(ref active);
-			lock (this) MostAtOnce = Math.Max(MostAtOnce, now);
-			Thread.Sleep(30);
-			Interlocked.Decrement(ref active);
-		}
-	}
-
 	/// <summary>As a scan lists them: only a network share gains from several requests at once.</summary>
 	[Fact]
 	public void Cleanup_LocalDrive_ChecksOneFileAtATime() {
-		for (int i = 0; i < 1000; i++)
+		for (int i = 0; i < 50; i++)
 			DatabaseUtils.Database.Add(MakeEntry(Path.Combine(_dir, $"{i}.mp4")));
-		var progress = new SlowProgress();
+		var counting = new object();
+		int active = 0, mostAtOnce = 0;
 
-		DatabaseUtils.CleanupDatabase(progress: progress);
+		var missing = DatabaseUtils.FindMissingFiles(maxDegreeOfParallelism: -1, progress: null, fileExists: _ => {
+			lock (counting) mostAtOnce = Math.Max(mostAtOnce, ++active);
+			Thread.Sleep(5);
+			lock (counting) active--;
+			return false;
+		});
 
-		Assert.Equal(1, progress.MostAtOnce);
+		Assert.Equal(50, missing.Count);
+		Assert.Equal(1, mostAtOnce);
 	}
 
 	[Fact]

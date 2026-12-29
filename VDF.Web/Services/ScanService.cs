@@ -169,6 +169,8 @@ namespace VDF.Web.Services {
 		/// decides what becomes of it: Stop can come from another page's thread.
 		/// </summary>
 		CancellationTokenSource? _starting;
+		/// <summary>Held until the engine counts as scanning: a Stop before that would find it idle, and the scan would still run.</summary>
+		readonly object _startSync = new();
 
 		public async Task StartScanAndCompare() {
 			if (IsBusy) return;
@@ -188,8 +190,11 @@ namespace VDF.Web.Services {
 					VDF.Core.Utils.Logger.Instance.Info("Downloading AI components (ONNX Runtime + model, ~35 MB)...");
 					await VDF.Core.AI.AiComponents.DownloadAsync(null, cts.Token);
 				}
-				if (Interlocked.CompareExchange(ref _starting, null, cts) != cts) return;
-				_engine.StartSearch();
+				lock (_startSync) {
+					if (_starting != cts) return;
+					_starting = null;
+					_engine.StartSearch();
+				}
 			}
 			catch (OperationCanceledException) when (cts.IsCancellationRequested) {
 				return; // Stop has reported the end
@@ -222,7 +227,12 @@ namespace VDF.Web.Services {
 		}
 
 		public void Stop() {
-			if (Interlocked.Exchange(ref _starting, null) is { } starting) {
+			CancellationTokenSource? starting;
+			lock (_startSync) {
+				starting = _starting;
+				_starting = null;
+			}
+			if (starting != null) {
 				// The idle engine would report the end with the list of the scan before.
 				starting.Cancel();
 				ScanEnded(ScanState.Aborted);
@@ -607,6 +617,9 @@ namespace VDF.Web.Services {
 			try {
 				if (IsBusy || _engine.IsScanRunning)
 					throw new InvalidOperationException("A scan is running. Wait for it to finish first.");
+				// Loading would take the default folder instead, which can hold another library.
+				if (!string.IsNullOrWhiteSpace(Settings.CustomDatabaseFolder) && !Directory.Exists(Settings.CustomDatabaseFolder))
+					throw new IOException("The database folder could not be found.");
 				if (!await ScanEngine.LoadDatabase(Settings.CustomDatabaseFolder))
 					throw new IOException("The scan database could not be read.");
 				// Without a file, loading leaves in memory what came from the folder used before.

@@ -58,6 +58,16 @@ public class DatabaseCleanupTests : IDisposable {
 		Assert.Empty(Directory.GetFiles(folder.Database));
 	}
 
+	/// <summary>A share that is not mounted: the default folder would be used, which can hold another library.</summary>
+	[Fact]
+	public async Task AFolderThatIsNotThere_StopsTheCleanup() {
+		DatabaseUtils.SaveDatabase();
+		scan.Settings.CustomDatabaseFolder = folder.In("not-mounted");
+
+		await Assert.ThrowsAsync<IOException>(scan.CleanDatabaseAsync);
+		Assert.Single(DatabaseUtils.Database);
+	}
+
 	[Fact]
 	public async Task ADatabaseThatCannotBeRead_StopsTheCleanup() {
 		File.WriteAllText(DatabaseFile, "not a database");
