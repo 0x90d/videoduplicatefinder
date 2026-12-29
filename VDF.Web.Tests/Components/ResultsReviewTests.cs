@@ -100,6 +100,40 @@ public sealed class ResultsReviewTests : BunitContext {
 	}
 
 	[Fact]
+	public void MinimumSimilarity_ShowsOnlyTheGroupsThatAreSimilarEnough() {
+		// Pairs that are 99%, 95% and 80% alike.
+		scan.Results.Set(new[] { 0.01f, 0.05f, 0.2f }.SelectMany((difference, n) => {
+			Guid group = Guid.NewGuid();
+			return new[] { ("large", 2000), ("small", 1000) }.Select(f =>
+				new DuplicateItem(ScanServiceTests.MakeEntry("x.mp4"), difference, group, DuplicateFlags.None) {
+					Path = folder.In($"{n:000}-{f.Item1}.mp4"), SizeLong = f.Item2
+				});
+		}), new DateTimeOffset(2026, 12, 28, 21, 40, 0, TimeSpan.Zero));
+		var page = Render<Results>();
+		Assert.Equal(3, page.FindAll(".group").Count);
+
+		page.Find("#min-similarity").Input("90");
+		Assert.Equal(2, page.FindAll(".group").Count);
+		Assert.StartsWith("2 groups \u00b7 4 files", Text(page.Find(".tools .count")));
+
+		// The menu acts on what the filter shows, as it does with the path filter.
+		Click(page, KeepLargest, "#select-menu");
+		Assert.StartsWith("2 files selected", Text(page.Find(".action-bar")));
+
+		page.Find("#min-similarity").Input("");
+		Assert.Equal(3, page.FindAll(".group").Count);
+
+		page.Find("#min-similarity").Input("99.5");
+		Assert.False(page.Find("#min-similarity").HasAttribute("value"));
+		Assert.Contains("No group matches the filter.", page.Markup);
+
+		string before = page.Find("#min-similarity").OuterHtml;
+		Click(page, "Show all groups");
+		Assert.Equal(3, page.FindAll(".group").Count);
+		Assert.NotEqual(before, page.Find("#min-similarity").OuterHtml); // another field, so an empty one
+	}
+
+	[Fact]
 	public void PrerenderedCopy_EndsWithoutCallingScripts() {
 		// It is made and thrown away before there is a browser, so OnAfterRender never ran.
 		var copy = new Results();

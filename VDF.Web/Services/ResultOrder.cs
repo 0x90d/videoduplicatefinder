@@ -14,6 +14,7 @@
 // */
 //
 
+using System.Globalization;
 using System.IO.Enumeration;
 using VDF.Core.ViewModels;
 
@@ -29,15 +30,17 @@ namespace VDF.Web.Services {
 			("bitrate", "Bitrate"), ("date", "Date"), ("name", "Name"),
 		];
 
-		public static List<ResultGroup> Groups(IReadOnlyList<ResultGroup> all, string filter, string sort, IReadOnlySet<DuplicateItem>? selectedOnly) {
+		/// <param name="minSimilarity">In percent. Groups below it are left out; 0 leaves out none.</param>
+		public static List<ResultGroup> Groups(IReadOnlyList<ResultGroup> all, string filter, string sort, IReadOnlySet<DuplicateItem>? selectedOnly, float minSimilarity = 0) {
 			filter = filter.Trim();
 			var shown = all.Where(g => (filter.Length == 0 || g.Files.Any(f => Matches(f.Path, filter))) &&
-				(selectedOnly == null || g.Files.Any(selectedOnly.Contains)));
+				(selectedOnly == null || g.Files.Any(selectedOnly.Contains)) &&
+				(minSimilarity <= 0 || ShownSimilarity(g) >= minSimilarity));
 			// Each of these leaves groups that are alike in their usual order.
 			return (sort switch {
 				"total" => shown.OrderByDescending(g => g.TotalSize),
 				"count" => shown.OrderByDescending(g => g.Files.Count),
-				"similarity" => shown.OrderByDescending(g => g.Files.Min(f => f.Similarity)),
+				"similarity" => shown.OrderByDescending(Similarity),
 				"date" => shown.OrderByDescending(g => g.Files.Max(f => f.DateCreated)),
 				"path" => shown.OrderBy(g => Path.GetDirectoryName(g.Files[0].Path), StringComparer.OrdinalIgnoreCase),
 				_ => shown.OrderByDescending(g => g.Savings),
@@ -53,6 +56,19 @@ namespace VDF.Web.Services {
 			"name" => files.OrderBy(f => Path.GetFileName(f.Path), StringComparer.OrdinalIgnoreCase),
 			_ => files.OrderByDescending(f => f.Similarity),
 		}).ToList();
+
+		/// <summary>A group is as similar as its least similar file: the low end of the range in its head.</summary>
+		static float Similarity(ResultGroup group) => group.Files.Min(f => f.Similarity);
+
+		// The number as the page writes it, so that a group that says "95%" passes a filter of 95
+		// although its files are 94.96% alike.
+		static float ShownSimilarity(ResultGroup group) =>
+			float.Parse(ResultText.Similarity(Similarity(group)), CultureInfo.InvariantCulture);
+
+		/// <summary>What was typed into the similarity filter, in percent. Nothing, or no number, is 0.</summary>
+		internal static float ParseSimilarity(string? text) =>
+			float.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out float value) && value > 0
+				? Math.Min(value, 100f) : 0f;
 
 		// Substring match by default; * and ? switch to wildcard matching (same rules as the GUI filter).
 		// Backslashes are escaped because MatchesSimpleExpression treats '\' in the pattern as an
