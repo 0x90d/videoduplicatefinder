@@ -131,18 +131,30 @@ public class PartialClipCacheTests : IDisposable {
 				messages.Add(entry.Message);
 		}
 
-		Run();
 		Logger.Instance.LogEntryAdded += Collect;
 		try {
 			Run();
+			lock (messages) {
+				Assert.Contains(messages, m => m.Contains("checked 3 pair(s)"));
+				messages.Clear();
+			}
+
+			Run();
+			lock (messages) {
+				Assert.Contains(messages, m => m.Contains("reused 3 of 3 pair result(s)"));
+				Assert.Contains(messages, m => m.Contains("checked 3 pair(s)"));
+				messages.Clear();
+			}
+
+			Add("d", "clip2.mp4", 20, SourceFp[5..7]);
+			Run();
+			lock (messages) {
+				Assert.Contains(messages, m => m.Contains("reused 3 of 6 pair result(s)"));
+				Assert.Contains(messages, m => m.Contains("checked 6 pair(s)"));
+			}
 		}
 		finally {
 			Logger.Instance.LogEntryAdded -= Collect;
-		}
-
-		lock (messages) {
-			Assert.Contains(messages, m => m.Contains("reused 3 of 3 pair result(s)"));
-			Assert.Contains(messages, m => m.Contains("checked 3 pair(s)"));
 		}
 	}
 
