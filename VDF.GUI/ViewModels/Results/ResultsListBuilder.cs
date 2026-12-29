@@ -39,10 +39,6 @@ namespace VDF.GUI.ViewModels {
 		public Func<IReadOnlyList<DuplicateItemVM>, (DuplicateItemVM? Best, string? Tooltip)>? PickBest { get; init; }
 		/// <summary>Shows the BEST-badged member first in its group, ahead of the sort order (#846).</summary>
 		public bool BestFirst { get; init; }
-		/// <summary>Replaced when a background check has looked already.</summary>
-		public Func<string, bool> FileExists { get; init; } = File.Exists;
-		/// <inheritdoc cref="FileExists"/>
-		public Func<string, bool> DriveReady { get; init; } = VDF.Core.ScanEngine.IsDriveReady;
 		/// <summary>Tombstone test, replaceable for tests. Defaults to <see cref="DuplicateItemVM.IsTombstone"/>.</summary>
 		public Func<DuplicateItemVM, bool>? IsTombstone { get; init; }
 		/// <summary>Offline test, replaceable for tests. Defaults to <see cref="DuplicateItemVM.IsOffline"/>.</summary>
@@ -75,7 +71,7 @@ namespace VDF.GUI.ViewModels {
 				// missing file twice and query DriveInfo per file — Build runs on the UI
 				// thread on every list change, so a large result set with missing files
 				// turned every rebuild into thousands of filesystem probes.
-				(isTombstone, isOffline) = CreateCachedPathStatus(request.FileExists, request.DriveReady);
+				(isTombstone, isOffline) = CreateCachedPathStatus(File.Exists, VDF.Core.ScanEngine.IsDriveReady);
 			}
 			else {
 				isTombstone = request.IsTombstone ?? (d => d.IsTombstone);

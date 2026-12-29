@@ -59,9 +59,11 @@ public sealed class ResultsPathStatusTests : IDisposable {
 		File.WriteAllBytes(late.ItemInfo.Path, new byte[16]);
 		vm.RebuildResultsList();
 
-		await HeadlessUi.Until(() => Row(vm, a).IsTombstone);
 		await vm.RememberedFilesCheck;
+		Assert.True(Row(vm, a).IsTombstone);
+		Assert.Contains(App.Lang["DupList.AlreadyDeleted"], Row(vm, a).AccessibleName);
 		Assert.False(Row(vm, late).IsTombstone);
+		vm.RebuildResultsList(); // looks for the missing file again, for the group's count too
 		Assert.Equal(2, OnDisk(vm));
 	});
 
@@ -79,11 +81,11 @@ public sealed class ResultsPathStatusTests : IDisposable {
 
 		vm.RebuildResultsList();
 		// Had the rebuild looked for itself, the file would be gone from the list already.
-		Assert.Equal(2, OnDisk(vm));
+		Assert.False(Row(vm, a).IsTombstone);
 
 		gate.Set();
 		await vm.RememberedFilesCheck;
-		Assert.Equal(1, OnDisk(vm));
+		Assert.True(Row(vm, a).IsTombstone);
 		Assert.Equal(2, threads.Count);
 		Assert.DoesNotContain(Environment.CurrentManagedThreadId, threads);
 	});
@@ -116,7 +118,7 @@ public sealed class ResultsPathStatusTests : IDisposable {
 
 		for (int i = 0; i < 4; i++)
 			vm.RebuildResultsList();
-		File.Delete(a.ItemInfo.Path); // also: the rebuild a check causes starts no further one
+		File.Delete(a.ItemInfo.Path);
 		gate.Set();
 		await vm.RememberedFilesCheck;
 		HeadlessUi.Pump();
@@ -124,7 +126,7 @@ public sealed class ResultsPathStatusTests : IDisposable {
 		Assert.True(vm.RememberedFilesCheck.IsCompleted);
 		// The running pass over two files, then one more for the rebuilds that came in meanwhile.
 		Assert.Equal(4, calls);
-		Assert.Equal(1, OnDisk(vm));
+		Assert.True(Row(vm, a).IsTombstone);
 	});
 
 	/// <summary>As a scan lists folders: only a network share gains from several requests at once.</summary>
@@ -156,7 +158,6 @@ public sealed class ResultsPathStatusTests : IDisposable {
 
 			Assert.Equal(40, atOnce.Count);
 			Assert.InRange(atOnce.Max(), several ? 2 : 1, several ? 8 : 1);
-			Assert.Equal(30, OnDisk(vm));
 			Assert.All(gone, item => Assert.True(Row(vm, item).IsTombstone));
 		}
 		finally {
@@ -193,30 +194,6 @@ public sealed class ResultsPathStatusTests : IDisposable {
 	});
 
 	[Fact]
-	public Task Check_FinishingWhileBusy_IsAppliedAfterwards() => HeadlessUi.Run(async () => {
-		var vm = new MainWindowVM();
-		var group = Guid.NewGuid();
-		var a = Add(vm, group, "a.mp4");
-		Add(vm, group, "b.mp4");
-		vm.RebuildResultsList();
-		File.Delete(a.ItemInfo.Path);
-		bool looked = false;
-		vm.RememberedFileExists = p => { bool found = File.Exists(p); looked = true; return found; };
-		vm.IsBusy = true;
-		vm.RebuildResultsList();
-		var rows = vm.ResultsRows.ToList();
-
-		await HeadlessUi.Until(() => looked);
-		await Task.Delay(100);
-		HeadlessUi.Pump();
-		Assert.Equal(rows, vm.ResultsRows);
-
-		vm.IsBusy = false;
-		await vm.RememberedFilesCheck;
-		Assert.True(Row(vm, a).IsTombstone);
-	});
-
-	[Fact]
 	public Task Check_FinishingAfterARename_DoesNotShowTheFileAsDeleted() => HeadlessUi.Run(() => RenameResultTests.InOwnFolder(async _ => {
 		var (_, vm) = HeadlessUi.Shell();
 		var group = Guid.NewGuid();
@@ -249,80 +226,30 @@ public sealed class ResultsPathStatusTests : IDisposable {
 		}
 	}));
 
+	/// <summary>They decide what "delete checked" applies to.</summary>
 	[Fact]
-	public Task Check_FinishingAfterARenameThereAndBack_DoesNotShowTheFileAsDeleted() => HeadlessUi.Run(() => RenameResultTests.InOwnFolder(async _ => {
+	public Task HighlightedRows_StayHighlighted_WhenACheckFindsAMissingFile() => HeadlessUi.Run(async () => {
 		var vm = new MainWindowVM();
 		var group = Guid.NewGuid();
-		var item = Add(vm, group, "name.mp4");
-		Add(vm, group, "other.mp4");
-		string path = item.ItemInfo.Path;
-		vm.RebuildResultsList();
-		await vm.RememberedFilesCheck;
-		using var gate = new ManualResetEventSlim();
-		int looks = 0;
-		vm.RememberedFileExists = p => {
-			gate.Wait(TimeSpan.FromSeconds(30));
-			return p != path || Interlocked.Increment(ref looks) > 1; // the first look found it renamed
-		};
-		vm.RebuildResultsList();
-		await vm.RenameItem(item, Path.Combine(folder, "new-name.mp4"));
-		await vm.RenameItem(item, path);
-		vm.RebuildResultsList();
-		Assert.True(item.IsSeenOnDisk);
-
-		gate.Set();
-		await vm.RememberedFilesCheck;
-
-		Assert.False(Row(vm, item).IsTombstone);
-	}));
-
-	[Fact]
-	public Task ARebuildWhileAFileIsRenamed_DoesNotLeaveItShownAsDeleted() => HeadlessUi.Run(() => RenameResultTests.InOwnFolder(async _ => {
-		var vm = new MainWindowVM();
-		var group = Guid.NewGuid();
-		var item = Add(vm, group, "old-name.mp4");
-		Add(vm, group, "other.mp4");
-		vm.RebuildResultsList();
-		string target = Path.Combine(folder, "new-name.mp4");
-
-		var rename = vm.RenameItem(item, target);
-		Assert.True(SpinWait.SpinUntil(() => File.Exists(target), TimeSpan.FromSeconds(10)));
-		vm.RebuildResultsList(); // moved, but the row still has the old path
-		await rename;
-
-		Assert.Equal(2, OnDisk(vm));
-		await vm.RememberedFilesCheck;
-	}));
-
-	/// <summary>Without them "delete checked" would go by every checked file instead of the highlighted ones.</summary>
-	[Theory]
-	[InlineData(null)]
-	[InlineData(1)] // as after clicking them
-	[InlineData(2)] // as after Ctrl+clicking one of them away
-	public Task HighlightedRows_StayHighlighted_WhenACheckFindsAMissingFile(int? focused) => HeadlessUi.Run(async () => {
-		var vm = new MainWindowVM();
-		var group = Guid.NewGuid();
-		var items = new[] { "a.mp4", "b.mp4", "c.mp4", "d.mp4" }.Select(name => Add(vm, group, name)).ToList();
+		var items = new[] { "a.mp4", "b.mp4", "c.mp4" }.Select(name => Add(vm, group, name)).ToList();
 		var window = HeadlessUi.Show(new DuplicateResultsView { DataContext = vm });
 		using var gate = new ManualResetEventSlim();
 		try {
 			vm.RebuildResultsList();
 			vm.RememberedFileExists = Gated(gate);
-			File.Delete(items[3].ItemInfo.Path);
+			File.Delete(items[1].ItemInfo.Path);
 			vm.RebuildResultsList();
 			HeadlessUi.Pump();
 			var list = window.GetVisualDescendants().OfType<ListBox>().First(l => l.Name == "ResultsList");
-			if (focused is { } index)
-				Assert.True(list.ContainerFromIndex(list.Items.IndexOf(Row(vm, items[index])))!.Focus(Avalonia.Input.NavigationMethod.Pointer));
-			list.SelectedItems!.Clear();
-			list.SelectedItems.Add(Row(vm, items[0]));
+			list.SelectedItems!.Add(Row(vm, items[0]));
 			list.SelectedItems.Add(Row(vm, items[1]));
+			Assert.Empty(NamesOfRowsShowing(window, App.Lang["DupList.AlreadyDeleted"]));
 
 			gate.Set();
 			await vm.RememberedFilesCheck;
 			HeadlessUi.Pump();
 
-			Assert.True(Row(vm, items[3]).IsTombstone);
+			Assert.Equal(["b.mp4"], NamesOfRowsShowing(window, App.Lang["DupList.AlreadyDeleted"]));
 			Assert.Equal([items[0], items[1]], vm.NewResultsSelectionProvider!().OrderBy(d => d.ItemInfo.Path, StringComparer.Ordinal));
 		}
 		finally {
@@ -331,139 +258,22 @@ public sealed class ResultsPathStatusTests : IDisposable {
 		}
 	});
 
-	/// <summary>Fewer than two highlighted rows mean the whole list, so what a check hides must not lead there.</summary>
-	[Theory]
-	[InlineData(1, null)]
-	[InlineData(0, null)]
-	[InlineData(1, 0)] // the focus, as after clicking the row
-	[InlineData(1, 1)]
-	[InlineData(0, 1)]
-	public Task HighlightedRowsThatACheckHides_DoNotWidenTheScopeToTheWholeList(int left, int? focused) => HeadlessUi.Run(async () => {
-		var (main, _) = HeadlessUi.Shell();
-		List<MessageBoxView> Dialogs() => main.OwnedWindows.OfType<MessageBoxView>().ToList();
-		var vm = new MainWindowVM();
-		var groups = Enumerable.Range(0, 4).Select(g => {
-			var id = Guid.NewGuid();
-			return (File: Add(vm, id, $"{g}.mp4"), Twin: Add(vm, id, $"{g}-twin.mp4"));
-		}).ToList();
-		var other = groups[3].File;
-		var window = HeadlessUi.Show(new DuplicateResultsView { DataContext = vm });
-		void Invert() => vm.InvertCheckedItemsCommand.Execute().Subscribe();
-		try {
-			vm.FilterHideGroupsWithOneFileLeft = true;
-			vm.RebuildResultsList();
-			await vm.RememberedFilesCheck;
-			var list = window.GetVisualDescendants().OfType<ListBox>().First(l => l.Name == "ResultsList");
-			void Highlight(params DuplicateItemVM[] items) {
-				list.SelectedItems!.Clear();
-				foreach (var item in items) list.SelectedItems.Add(Row(vm, item));
-			}
-			using var gate = new ManualResetEventSlim();
-			vm.RememberedFileExists = Gated(gate);
-			for (int i = left; i < 2; i++)
-				File.Delete(groups[i].Twin.ItemInfo.Path);
-			vm.RebuildResultsList();
-			HeadlessUi.Pump();
-			if (focused is { } index)
-				Assert.True(list.ContainerFromIndex(list.Items.IndexOf(Row(vm, groups[index].File)))!.Focus(Avalonia.Input.NavigationMethod.Pointer));
-			Highlight(groups[0].File, groups[1].File);
-			gate.Set();
-			await vm.RememberedFilesCheck;
-			HeadlessUi.Pump();
-			Assert.Equal(left, vm.NewResultsSelectionProvider!().Count);
-
-			vm.RebuildResultsList(inBackground: true); // another update of the same kind does not forget it
-			other.Checked = true;
-			if (left == 1) {
-				Invert();
-				Assert.True(groups[0].File.Checked);
-				Assert.True(other.Checked);
-				Highlight(other); // the user's own choice counts as ever, also when it leads back to the same row
-				Highlight(groups[0].File);
-			}
-			else {
-				// Nothing is highlighted any more, so the user has to be told why nothing happens.
-				vm.DeleteCheckedItemsPermanentlyCommand.Execute().Subscribe();
-				HeadlessUi.Pump();
-				Assert.Equal(App.Lang["Message.HighlightedFilesHidden"], Assert.Single(Dialogs()).GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).FirstOrDefault(t => t == App.Lang["Message.HighlightedFilesHidden"]));
-				Dialogs().ForEach(d => d.Close());
-				HeadlessUi.Pump();
-				Assert.True(File.Exists(other.ItemInfo.Path));
-			}
-			Invert();
-			Assert.False(other.Checked);
-			Assert.True(groups[2].File.Checked);
-			Assert.Empty(Dialogs());
-		}
-		finally {
-			Dialogs().ForEach(d => d.Close());
-			window.Close();
-		}
-	});
-
+	/// <summary>The filter keeps the last copy from being deleted, so it does not go by what was there before.</summary>
 	[Fact]
-	public Task HiddenGroupsWithOneFileLeft_AreNotDeletedFrom_WhileACheckRuns() => HeadlessUi.Run(async () => {
-		var (window, vm) = HeadlessUi.Shell();
-		var group = Guid.NewGuid();
-		var last = Add(vm, group, "last.mp4");
-		var twin = Add(vm, group, "twin.mp4");
-		using var gate = new ManualResetEventSlim();
-		List<MessageBoxView> Dialogs() => window.OwnedWindows.OfType<MessageBoxView>().ToList();
-		try {
-			await vm.RememberedFilesCheck;
-			vm.FilterHideGroupsWithOneFileLeft = true;
-			vm.RebuildResultsList();
-			await vm.RememberedFilesCheck;
-			last.Checked = true;
-			File.Delete(twin.ItemInfo.Path);
-			vm.RememberedFileExists = Gated(gate);
-			vm.RebuildResultsList();
-
-			vm.DeleteCheckedItemsPermanentlyCommand.Execute().Subscribe();
-			HeadlessUi.Pump();
-			Assert.Empty(Dialogs());
-			gate.Set();
-			await vm.RememberedFilesCheck;
-			HeadlessUi.Pump();
-
-			Assert.Empty(vm.ResultsRows);
-			Assert.Empty(Dialogs());
-			Assert.True(File.Exists(last.ItemInfo.Path));
-		}
-		finally {
-			gate.Set();
-			foreach (var dialog in Dialogs()) dialog.Close();
-			vm.RememberedFileExists = File.Exists;
-			vm.Duplicates.Clear();
-			vm.FilterHideGroupsWithOneFileLeft = false;
-			vm.RebuildResultsList();
-		}
-	});
-
-	[Theory]
-	[InlineData(false)]
-	[InlineData(true)]
-	public Task ACheck_IsAppliedWithoutLookingAgain(bool hideGroupsWithOneFileLeft) => HeadlessUi.Run(async () => {
+	public Task HideGroupsWithOneFileLeft_AlwaysLooksAtTheDisk() => HeadlessUi.Run(() => {
 		var vm = new MainWindowVM();
 		var group = Guid.NewGuid();
-		var a = Add(vm, group, "a.mp4");
-		Add(vm, group, "b.mp4");
-		vm.FilterHideGroupsWithOneFileLeft = hideGroupsWithOneFileLeft;
+		Add(vm, group, "last.mp4");
+		var twin = Add(vm, group, "twin.mp4");
+		vm.FilterHideGroupsWithOneFileLeft = true;
 		vm.RebuildResultsList();
-		await vm.RememberedFilesCheck;
-		vm.RememberedFileExists = path => path != a.ItemInfo.Path; // the file is there: a second look would find it
-
-		vm.RebuildResultsList();
-		await vm.RememberedFilesCheck;
-		if (hideGroupsWithOneFileLeft)
-			Assert.Empty(vm.ResultsRows);
-		else
-			Assert.True(Row(vm, a).IsTombstone);
-
-		vm.RememberedFileExists = File.Exists;
-		vm.RebuildResultsList(); // the next one does look
 		Assert.Equal(2, OnDisk(vm));
-		await vm.RememberedFilesCheck;
+
+		File.Delete(twin.ItemInfo.Path);
+		vm.RebuildResultsList();
+
+		Assert.Empty(vm.ResultsRows);
+		Assert.True(vm.RememberedFilesCheck.IsCompleted);
 	});
 
 	[Fact]
@@ -510,18 +320,18 @@ public sealed class ResultsPathStatusTests : IDisposable {
 			vm.RebuildResultsList();
 			HeadlessUi.Pump();
 
-			Assert.Equal(["gone.mp4"], NamesOfRowsShowing(App.Lang["DupList.AlreadyDeleted"]));
-			Assert.Empty(NamesOfRowsShowing(App.Lang["DupList.Offline"]));
+			Assert.Equal(["gone.mp4"], NamesOfRowsShowing(window, App.Lang["DupList.AlreadyDeleted"]));
+			Assert.Empty(NamesOfRowsShowing(window, App.Lang["DupList.Offline"]));
 		}
 		finally {
 			window.Close();
 		}
-
-		List<string> NamesOfRowsShowing(string badge) => window.GetVisualDescendants().OfType<TextBlock>()
-			.Where(t => t.Text == badge && t.IsEffectivelyVisible)
-			.Select(t => Path.GetFileName(((ResultsItemRow)t.DataContext!).Item.ItemInfo.Path))
-			.ToList();
 	});
+
+	static List<string> NamesOfRowsShowing(Window window, string badge) => window.GetVisualDescendants().OfType<TextBlock>()
+		.Where(t => t.Text == badge && t.IsEffectivelyVisible)
+		.Select(t => Path.GetFileName(((ResultsItemRow)t.DataContext!).Item.ItemInfo.Path))
+		.ToList();
 
 	// The app changed (or tried to change) these files, so the next rebuild has to look again.
 	[Fact]

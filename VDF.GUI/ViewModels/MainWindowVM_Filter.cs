@@ -67,9 +67,9 @@ namespace VDF.GUI.ViewModels {
 
 		/// <summary>Recomputed on every list rebuild while the chip is on, so deletions show up at once.</summary>
 		HashSet<Guid> _groupsWithOneFileLeft = new();
-		void RebuildGroupsWithOneFileLeft(Func<string, bool> fileExists, Func<string, bool> driveReady) {
+		void RebuildGroupsWithOneFileLeft() {
 			if (!FilterHideGroupsWithOneFileLeft) { _groupsWithOneFileLeft.Clear(); return; }
-			var (isTombstone, _) = ResultsListBuilder.CreateCachedPathStatus(fileExists, driveReady);
+			var (isTombstone, _) = ResultsListBuilder.CreateCachedPathStatus(File.Exists, VDF.Core.ScanEngine.IsDriveReady);
 			_groupsWithOneFileLeft = GroupsWithAtMostOneFileLeft(Duplicates, isTombstone);
 		}
 

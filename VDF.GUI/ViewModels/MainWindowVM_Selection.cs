@@ -38,29 +38,8 @@ namespace VDF.GUI.ViewModels {
 		// and checked-items commands (delete/remove/blacklist/symlink/dry-run) to
 		// those rows; otherwise fall back to the full list.
 		List<DuplicateItemVM> ScopedDuplicates() {
-			if (HighlightedScope() is not { } scope) return Duplicates.ToList();
-			var listed = new HashSet<DuplicateItemVM>(Duplicates, ReferenceEqualityComparer<DuplicateItemVM>.Instance);
-			scope = scope.Where(listed.Contains).ToList();
-			if (scopeBeforeRowsWereHidden != null && !scope.Any(d => d.IsVisibleInFilter)) {
-				// Nothing looks highlighted any more: say so once, then the full list counts again.
-				scopeBeforeRowsWereHidden = null;
-				_ = MessageBoxService.Show(App.Lang["Message.HighlightedFilesHidden"]);
-			}
-			return scope;
-		}
-
-		/// <summary>
-		/// Set when a rebuild the user did not ask for left fewer than two rows highlighted: the scope
-		/// stays what they chose, until they highlight something else or change the list.
-		/// </summary>
-		List<DuplicateItemVM>? scopeBeforeRowsWereHidden;
-		/// <summary>A rebuild keeps the scope at its end, after the changes it makes itself.</summary>
-		internal void OnHighlightedRowsChanged() => scopeBeforeRowsWereHidden = null;
-
-		/// <summary>The files the highlighted rows stand for; null when that is the full list.</summary>
-		List<DuplicateItemVM>? HighlightedScope() {
 			var selected = GetSelectedDuplicates();
-			return selected.Count > 1 ? selected : scopeBeforeRowsWereHidden;
+			return selected.Count > 1 ? selected : Duplicates.ToList();
 		}
 
 		public ReactiveCommand<Unit, Unit> OpenCustomSelectionCommand => ReactiveCommand.Create(() => {
@@ -284,8 +263,7 @@ namespace VDF.GUI.ViewModels {
 		});
 
 		public ReactiveCommand<Unit, Unit> DeleteCheckedItemsWithPromptCommand => ReactiveCommand.CreateFromTask(async () => {
-			var doDelete = await GetCheckedItemsToDelete();
-			if (doDelete == null) return;
+			var doDelete = CheckedItemsToDelete;
 			if (doDelete.Count == 0) {
 				await MessageBoxService.Show(App.Lang["Message.NoMatchingDuplicates"]);
 				return;
@@ -331,8 +309,7 @@ namespace VDF.GUI.ViewModels {
 
 		/// <summary>The groups of all checked files the filter shows (#866).</summary>
 		public ReactiveCommand<Unit, Unit> MarkCheckedGroupsNotAMatchCommand => ReactiveCommand.CreateFromTask(async () => {
-			var items = await GetCheckedItemsToDelete();
-			if (items == null) return;
+			var items = CheckedItemsToDelete;
 			if (items.Count == 0) {
 				await MessageBoxService.Show(App.Lang["Message.NoMatchingDuplicates"]);
 				return;
@@ -365,8 +342,7 @@ namespace VDF.GUI.ViewModels {
 		});
 
 		public ReactiveCommand<Unit, Unit> ExportCheckedItemsCleanupDryRunReportCommand => ReactiveCommand.CreateFromTask(async () => {
-			var toDelete = await GetCheckedItemsToDelete();
-			if (toDelete == null) return;
+			var toDelete = CheckedItemsToDelete;
 			if (toDelete.Count == 0) {
 				await MessageBoxService.Show(App.Lang["Message.NoMatchingDuplicates"]);
 				return;
@@ -425,6 +401,8 @@ namespace VDF.GUI.ViewModels {
 			}
 			finally {
 				IsBusy = false;
+				foreach (var item in selectedItems)
+					item.ForgetSeenOnDisk();
 			}
 			foreach (var (item, newPath) in renames)
 				item.ItemInfo.Path = newPath;
@@ -487,8 +465,6 @@ namespace VDF.GUI.ViewModels {
 			}
 			finally {
 				IsBusy = false;
-				foreach (var item in selectedItems)
-					item.ForgetSeenOnDisk();
 			}
 			foreach (var (item, newPath) in renames)
 				item.ItemInfo.Path = newPath;

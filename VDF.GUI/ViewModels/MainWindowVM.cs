@@ -1553,7 +1553,6 @@ namespace VDF.GUI.ViewModels {
 			string oldPath = item.ItemInfo.Path;
 			if (newPath == oldPath) return;
 			item.ForgetSeenOnDisk(); // a running check would show the file as deleted once it has moved
-			int builds = resultsBuilds;
 			try {
 				await Task.Run(() => File.Move(oldPath, newPath, true));
 				if (ScanEngine.FindDatabaseEntry(oldPath) is { } dbEntry)
@@ -1561,10 +1560,7 @@ namespace VDF.GUI.ViewModels {
 				else // still, what is stored under the new name describes the replaced file
 					ScanEngine.RemoveFromDatabase(new FileEntry { Path = newPath });
 				item.ItemInfo.Path = newPath;
-				bool listBuiltMeanwhile = resultsBuilds != builds;
 				RemoveRowsReplacedBy(item);
-				if (listBuiltMeanwhile) // and it looked for the file under its old name
-					RebuildResultsList(inBackground: true);
 				reviewAutosave.MarkChanged();
 			}
 			catch (Exception e) {
@@ -2083,22 +2079,7 @@ Non-Windows setup:
 			await LoadThumbnailsAsync(items);
 		});
 
-		/// <summary>
-		/// With "hide groups with one file left" on, a file whose twin just disappeared must not be
-		/// deleted as well, so a check that is still running has to end first.
-		/// Null when the user was told that the highlighted files are no longer shown.
-		/// </summary>
-		async Task<List<DuplicateItemVM>?> GetCheckedItemsToDelete() {
-			bool rowsWereHidden = scopeBeforeRowsWereHidden != null;
-			var scope = ScopedDuplicates(); // what was highlighted when the user asked
-			if (rowsWereHidden && scopeBeforeRowsWereHidden == null) return null;
-			if (FilterHideGroupsWithOneFileLeft && !RememberedFilesCheck.IsCompleted) {
-				await RememberedFilesCheck;
-				var listed = new HashSet<DuplicateItemVM>(Duplicates, ReferenceEqualityComparer<DuplicateItemVM>.Instance);
-				scope.RemoveAll(d => !listed.Contains(d));
-			}
-			return scope.Where(d => d.Checked && d.IsVisibleInFilter).ToList();
-		}
+		List<DuplicateItemVM> CheckedItemsToDelete => ScopedDuplicates().Where(d => d.Checked && d.IsVisibleInFilter).ToList();
 
 		async void DeleteInternal(bool fromDisk,
 									List<DuplicateItemVM>? toDelete = null,
@@ -2107,8 +2088,8 @@ Non-Windows setup:
 									bool permanently = false,
 									bool createHardLinksInstead = false) {
 			if (Duplicates.Count == 0) return;
-			toDelete ??= await GetCheckedItemsToDelete();
-			if (toDelete is not { Count: > 0 }) return;
+			toDelete ??= CheckedItemsToDelete;
+			if (toDelete.Count == 0) return;
 			bool createLinks = createSymbolLinksInstead || createHardLinksInstead;
 
 			long totalSizeToDelete = 0;

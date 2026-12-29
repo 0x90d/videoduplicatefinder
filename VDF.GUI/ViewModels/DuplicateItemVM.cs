@@ -158,12 +158,7 @@ namespace VDF.GUI.ViewModels {
 		string? pathSeenOnDisk;
 		internal bool IsSeenOnDisk => pathSeenOnDisk == ItemInfo.Path;
 		internal void RememberSeenOnDisk() => pathSeenOnDisk = ItemInfo.Path;
-		internal void ForgetSeenOnDisk() {
-			pathSeenOnDisk = null;
-			TimesForgotten++;
-		}
-		/// <summary>Tells a check that what it looked at was given up since, even if the path is the same again.</summary>
-		internal int TimesForgotten { get; private set; }
+		internal void ForgetSeenOnDisk() => pathSeenOnDisk = null;
 
 		[JsonInclude]
 		public string ThumbnailKey { get; set; }

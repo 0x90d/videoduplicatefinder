@@ -67,7 +67,7 @@ namespace VDF.GUI.ViewModels {
 	}
 
 	/// <summary>Member entry of the flattened results list, wrapping the shared item VM.</summary>
-	public sealed class ResultsItemRow {
+	public sealed class ResultsItemRow : ReactiveUI.ReactiveObject {
 		public ResultsItemRow(DuplicateItemVM item) => Item = item;
 
 		public DuplicateItemVM Item { get; }
@@ -76,9 +76,9 @@ namespace VDF.GUI.ViewModels {
 		public bool IsBest { get; internal set; }
 		/// <summary>BEST badge tooltip: which quality criterion decided (#839).</summary>
 		public string? BestTooltip { get; internal set; }
-		/// <summary>"Already deleted" and offline badges, set by the builder so they agree with the group header.</summary>
-		public bool IsTombstone { get; internal set; }
-		public bool IsOffline { get; internal set; }
+		/// <summary>"Already deleted" and offline badges, set by the builder, and by the background check for a file that is gone since.</summary>
+		public bool IsTombstone { get; internal set => ReactiveUI.IReactiveObjectExtensions.RaiseAndSetIfChanged(this, ref field, value); }
+		public bool IsOffline { get; internal set => ReactiveUI.IReactiveObjectExtensions.RaiseAndSetIfChanged(this, ref field, value); }
 		/// <summary>
 		/// This member's HDR format beats at least one other member of the group — only
 		/// then does the HDR chip turn green. In uniform groups (all HDR10, or all SDR)
