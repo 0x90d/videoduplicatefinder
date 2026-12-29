@@ -16,6 +16,7 @@
 
 using VDF.Core;
 using VDF.Core.Utils;
+using VDF.Core.ViewModels;
 using VDF.Web.Services;
 
 namespace VDF.Web.Tests.Services;
@@ -103,5 +104,87 @@ public class DatabaseCleanupTests : IDisposable {
 
 		Assert.Equal(ScanState.Aborted, scan.State);
 		Assert.False(scan.Engine.IsScanRunning);
+	}
+
+	/// <summary>The engine still has the list of the scan before, with files that were deleted or moved since.</summary>
+	[Fact]
+	public async Task StoppingAScanThatWaits_LeavesTheResultsAlone() {
+		scan.Engine.Duplicates.Add(new DuplicateItem { Path = folder.In("deleted.mp4"), GroupId = Guid.NewGuid() });
+		await scan.DatabaseGate.WaitAsync();
+		var start = scan.StartScanAndCompare();
+
+		scan.Stop();
+		await start.WaitAsync(TimeSpan.FromSeconds(10));
+
+		Assert.Equal(ScanState.Aborted, scan.State);
+		Assert.Empty(scan.Results.Files);
+	}
+
+	/// <summary>The cleanup had just ended, so the wait was over although the scan had not gone on yet.</summary>
+	[Fact]
+	public async Task AScanStoppedJustAsItsWaitEnds_DoesNotStart() {
+		var page = new OneThread();
+		await scan.DatabaseGate.WaitAsync();
+		Task start = null!;
+		page.Run(() => start = scan.StartScanAndCompare());
+		scan.DatabaseGate.Release();
+		Assert.True(SpinWait.SpinUntil(() => page.HasWork, TimeSpan.FromSeconds(10)));
+
+		scan.Stop();
+		page.RunAll();
+		await start.WaitAsync(TimeSpan.FromSeconds(10));
+
+		Assert.Equal(ScanState.Aborted, scan.State);
+		Assert.Equal(TimeSpan.Zero, scan.Engine.ElapsedTimer.Elapsed); // the engine starts it first
+	}
+
+	/// <summary>Goes on after an await only when told to, as a page that is busy.</summary>
+	sealed class OneThread : SynchronizationContext {
+		readonly System.Collections.Concurrent.ConcurrentQueue<(SendOrPostCallback Callback, object? State)> work = new();
+		public bool HasWork => !work.IsEmpty;
+		public override void Post(SendOrPostCallback d, object? state) => work.Enqueue((d, state));
+		public void Run(Action action) {
+			var before = Current;
+			SetSynchronizationContext(this);
+			try { action(); }
+			finally { SetSynchronizationContext(before); }
+		}
+		public void RunAll() => Run(() => { while (work.TryDequeue(out var w)) w.Callback(w.State); });
+	}
+
+	[Theory]
+	[InlineData("delete")]
+	[InlineData("move")]
+	[InlineData("link")]
+	[InlineData("clear")]
+	public async Task WhatChangesTheDatabase_WaitsForACleanup(string what) {
+		DatabaseUtils.SaveDatabase();
+		var item = new DuplicateItem { Path = folder.In("gone.mp4"), GroupId = Guid.NewGuid() };
+		await scan.DatabaseGate.WaitAsync();
+		Task change = what switch {
+			"delete" => scan.DeleteItemsAsync([item], permanent: true),
+			"move" => scan.MoveItemsAsync([item], folder.In("moved")),
+			"link" => scan.CreateLinksAsync([item], hardLinks: true),
+			_ => scan.ClearDatabaseAsync(),
+		};
+		await Task.Delay(200);
+		Assert.False(change.IsCompleted);
+		Assert.Single(DatabaseUtils.Database);
+
+		scan.DatabaseGate.Release();
+		await change.WaitAsync(TimeSpan.FromSeconds(10));
+		Assert.Equal(1, scan.DatabaseGate.CurrentCount);
+	}
+
+	/// <summary>Files can be deleted while a scan runs, and that must not take its Pause away.</summary>
+	[Fact]
+	public async Task AScanThatRuns_CanBePausedWhileFilesAreDeleted() {
+		scan.ScanBegins();
+		await scan.DatabaseGate.WaitAsync();
+
+		scan.Pause();
+
+		Assert.True(scan.IsPaused);
+		scan.Resume();
 	}
 }

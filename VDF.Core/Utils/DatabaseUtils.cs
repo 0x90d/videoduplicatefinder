@@ -73,7 +73,10 @@ namespace VDF.Core.Utils {
 
 			if (databaseFile.Exists && databaseFile.Length == 0) //invalid data
 			{
+				bool unfinishedSave = databaseFile.FullName == new FileInfo(TempDatabasePath).FullName;
 				databaseFile.Delete();
+				if (unfinishedSave) // the main file is still the one saved before
+					return ReadDatabase();
 				MigrateImageHashesIfNeeded();
 				return true;
 			}
@@ -197,18 +200,18 @@ namespace VDF.Core.Utils {
 		static HashSet<FileEntry> FindMissingFiles(int maxDegreeOfParallelism, IProgress<(int Checked, int Total)>? progress) {
 			int total = Database.Count;
 			int done = 0;
+			var reporting = new object();
 			var missing = new ConcurrentBag<FileEntry>();
 			foreach (var drive in DriveScanPlanner.PartitionByDrive(Database)) {
 				int parallelism = ScanEngine.FolderWalkParallelism(DriveScanPlanner.IsNetworkRoot(drive.Root), maxDegreeOfParallelism);
 				Parallel.ForEach(drive.Entries, new ParallelOptions { MaxDegreeOfParallelism = parallelism }, entry => {
 					if (!File.Exists(entry.Path))
 						missing.Add(entry);
-					int count = Interlocked.Increment(ref done);
-					if (count % fileCheckProgressInterval == 0 && count < total)
-						progress?.Report((count, total));
+					lock (reporting) // or a lower count could be reported after a higher one
+						if (++done % fileCheckProgressInterval == 0 && done < total)
+							progress?.Report((done, total));
 				});
 			}
-			// Not from a worker: another one's lower count could arrive after it.
 			progress?.Report((total, total));
 			return missing.ToHashSet();
 		}
