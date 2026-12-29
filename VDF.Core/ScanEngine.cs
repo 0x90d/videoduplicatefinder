@@ -3342,9 +3342,10 @@ namespace VDF.Core {
 				$"groups with >5 items: {groupsOver5}, >10 items: {groupsOver10}");
 		}
 
-		public async Task CleanupDatabase() {
+		public async Task CleanupDatabase(IProgress<(int Checked, int Total)>? progress = null) {
 			await Task.Run(() => {
-				DatabaseUtils.CleanupDatabase(preserveDeletedContentMemory: Settings.RememberDeletedContent);
+				DatabaseUtils.CleanupDatabase(preserveDeletedContentMemory: Settings.RememberDeletedContent,
+					Settings.MaxDegreeOfParallelism, progress);
 				if (!isScanning) // a scan writes these files itself, and trims them when it is done
 					TrimCacheFiles();
 			});

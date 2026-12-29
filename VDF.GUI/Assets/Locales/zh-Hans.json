@@ -453,6 +453,7 @@
 	"CleanupDryRun.Reason.Manual": "手动选择",
 	"CleanupDryRun.Reason.Mixed": "混合选择原因",
 	"Busy.CleaningDatabase": "正在清理数据库...",
+	"Busy.CheckingFilesExist": "正在检查哪些文件仍然存在... {0:N0}/{1:N0}",
 	"Busy.SavingScanResults": "正在将扫描结果保存到磁盘...",
 	"Busy.ImportScanResults": "正在从磁盘导入扫描结果...",
 	"Busy.LoadMissingThumbnails": "正在加载缺失的缩略图...",

@@ -102,6 +102,56 @@ public class TombstoneCleanupTests : IDisposable {
 		Assert.False(InDb(_existingFile + ".err"));
 	}
 
+	sealed class ProgressLog : IProgress<(int Checked, int Total)> {
+		public readonly System.Collections.Concurrent.ConcurrentBag<(int Checked, int Total)> Reports = new();
+		public void Report((int Checked, int Total) value) => Reports.Add(value);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void Cleanup_ManyFiles_RemovesTheRightOnesAndReportsProgress(bool preserve) {
+		const int total = 450;
+		string PathOf(int i) => Path.Combine(_dir, $"{i}.mp4");
+		// Of every three files, the second is gone and the third exists but failed.
+		for (int i = 0; i < total; i++) {
+			if (i % 3 != 1)
+				File.WriteAllBytes(PathOf(i), new byte[] { 1 });
+			DatabaseUtils.Database.Add(MakeEntry(PathOf(i), i % 3 == 2 ? EntryFlags.MetadataError : 0, withGrayBytes: true));
+		}
+		var progress = new ProgressLog();
+
+		DatabaseUtils.CleanupDatabase(preserve, progress: progress);
+
+		for (int i = 0; i < total; i++)
+			Assert.Equal(i % 3 == 0 || (preserve && i % 3 == 1), InDb(PathOf(i)));
+		Assert.Equal(new[] { 100, 200, 300, 400, total }, progress.Reports.Select(r => r.Checked).Order());
+		Assert.All(progress.Reports, r => Assert.Equal(total, r.Total));
+	}
+
+	sealed class SlowProgress : IProgress<(int Checked, int Total)> {
+		int active;
+		public int MostAtOnce;
+		public void Report((int Checked, int Total) value) {
+			int now = Interlocked.Increment(ref active);
+			lock (this) MostAtOnce = Math.Max(MostAtOnce, now);
+			Thread.Sleep(30);
+			Interlocked.Decrement(ref active);
+		}
+	}
+
+	/// <summary>As a scan lists them: only a network share gains from several requests at once.</summary>
+	[Fact]
+	public void Cleanup_LocalDrive_ChecksOneFileAtATime() {
+		for (int i = 0; i < 1000; i++)
+			DatabaseUtils.Database.Add(MakeEntry(Path.Combine(_dir, $"{i}.mp4")));
+		var progress = new SlowProgress();
+
+		DatabaseUtils.CleanupDatabase(progress: progress);
+
+		Assert.Equal(1, progress.MostAtOnce);
+	}
+
 	[Fact]
 	public void PruneGhostEntries_RemovesOnlyGhosts() {
 		if (!OperatingSystem.IsWindows()) return;
