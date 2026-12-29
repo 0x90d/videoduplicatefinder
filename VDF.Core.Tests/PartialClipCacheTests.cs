@@ -147,6 +147,29 @@ public class PartialClipCacheTests : IDisposable {
 		Assert.Equal(first.result, second.result);
 	}
 
+	/// <summary>Caches written before equally long videos had a fixed order can hold a pair the other way round.</summary>
+	[Fact]
+	public void EqualDurations_StoredTheOtherWayRound_AreStillFound() {
+		var a = Add("a", "a.mp4", 100, SourceFp);
+		var b = Add("b", "b.mp4", 100, SourceFp[..]);
+		var expected = Run();
+		Assert.Equal(2, expected.result.Count);
+
+		var settings = NewEngine().Settings;
+		var key = new PartialClipCache.SettingsKey((float)settings.PartialClipSimilarityThreshold, settings.PartialClipMinRatio, (int)settings.FolderMatchMode, settings.SameFolderDepth);
+		PartialClipCache.Save(CacheFile, key, PartialClipCache.BuildIdentities([b, a]), [(0, 1, 1f, 0.5)], [(0, 1)]);
+
+		var cache = PartialClipCache.Load(CacheFile, key, PartialClipCache.BuildIdentities([a, b]), out _);
+		Assert.True(cache.TryGetMatch(0, 1, out var match));
+		Assert.Equal((1f, 0d), match); // a clip that starts later in the other file starts before this one
+		Assert.True(cache.IsOpenNearMiss(0, 1));
+
+		PartialClipCache.Save(CacheFile, key, PartialClipCache.BuildIdentities([b, a]), [(0, 1, 1f, 0)], []);
+		var rescan = Run();
+		Assert.Equal(0, rescan.computed);
+		Assert.Equal(expected.result, rescan.result);
+	}
+
 	/// <summary>Only the longer fingerprint can be the source, whichever file the database lists first.</summary>
 	[Fact]
 	public void EqualDurations_WithFingerprintsABlockApart_AreComparedInAnyOrder() {
