@@ -124,6 +124,7 @@ public class DatabaseCleanupTests : IDisposable {
 		var start = scan.StartScanAndCompare();
 
 		scan.Stop();
+		scan.Stop(); // from another page that still showed the button
 		await start.WaitAsync(TimeSpan.FromSeconds(10));
 
 		Assert.Equal(ScanState.Aborted, scan.State);

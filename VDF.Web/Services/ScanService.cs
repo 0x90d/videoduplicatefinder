@@ -231,11 +231,13 @@ namespace VDF.Web.Services {
 			lock (_startSync) {
 				starting = _starting;
 				_starting = null;
+				// The idle engine would report the end with the list of the scan before.
+				if (starting == null && !IsBusy && !_engine.IsScanRunning) return;
+				if (starting != null)
+					ScanEnded(ScanState.Aborted); // in the lock, or a second Stop would still see a scan
 			}
 			if (starting != null) {
-				// The idle engine would report the end with the list of the scan before.
 				starting.Cancel();
-				ScanEnded(ScanState.Aborted);
 				return;
 			}
 			_engine.Stop();

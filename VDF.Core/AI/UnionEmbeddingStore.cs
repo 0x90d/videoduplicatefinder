@@ -51,7 +51,7 @@ namespace VDF.Core.AI {
 
 		internal static string StorePath =>
 			TestOverrideStorePath ??
-			FileUtils.SafePathCombine(CoreUtils.ResolveDatabaseFolder(Utils.DatabaseUtils.CustomDatabaseFolder), "UnionEmbeddings.db");
+			FileUtils.SafePathCombine(Utils.DatabaseUtils.GetDatabaseFolderPath(), "UnionEmbeddings.db");
 
 		/// <summary>Test hook: isolates store tests from the real database folder.</summary>
 		internal static string? TestOverrideStorePath;

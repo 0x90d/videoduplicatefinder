@@ -52,6 +52,16 @@ public class CacheFileTrimTests : IDisposable {
 		try { Directory.Delete(dir, recursive: true); } catch (Exception) { }
 	}
 
+	/// <summary>Loading took the database from this folder; the default one can hold another library.</summary>
+	[Fact]
+	public void AShareThatIsGoneSinceLoading_DoesNotLeadToTheCachesOfAnotherLibrary() {
+		Assert.Equal(dir, DatabaseUtils.GetDatabaseFolderPath());
+		Directory.Delete(dir, recursive: true);
+
+		Assert.Equal(dir, Path.GetDirectoryName(DenseEmbeddingStore.StorePath));
+		Assert.Equal(dir, Path.GetDirectoryName(UnionEmbeddingStore.StorePath));
+	}
+
 	static readonly PartialClipCache.SettingsKey PairSettings = new(0.8f, 0.1, 0, 1);
 	static readonly PartialClipVisualCache.SettingsKey VisualSettings = new(true, "build");
 
