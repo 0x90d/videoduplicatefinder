@@ -49,8 +49,12 @@ namespace VDF.GUI.Views {
 			// Culling keys are tunnel-handled so buttons/sliders never swallow them
 			// (locked decision 10: A/D keep a side, Space next pair, arrows step frames, Z zoom).
 			AddHandler(KeyDownEvent, OnCullingKeyDown, RoutingStrategies.Tunnel);
-			AddHandler(KeyUpEvent, (_, _) => _heldKey = Key.None, RoutingStrategies.Tunnel, handledEventsToo: true);
-			Deactivated += (_, _) => _heldKey = Key.None; // the release goes to another window
+			AddHandler(KeyUpEvent, (_, e) => {
+				// macOS does not report that a letter was let go of while Cmd was down.
+				if (e.Key is Key.LWin or Key.RWin) _heldKeys.Clear();
+				else _heldKeys.Remove(e.Key);
+			}, RoutingStrategies.Tunnel, handledEventsToo: true);
+			Deactivated += (_, _) => _heldKeys.Clear(); // the release goes to another window
 			var announcer = this.FindControl<Controls.AnnouncerHost>("Announcer")!;
 			((ThumbnailComparerVM)DataContext).MessageShown += message => {
 				if (Dispatcher.UIThread.CheckAccess()) announcer.Announce(message);
@@ -122,7 +126,7 @@ namespace VDF.GUI.Views {
 		// Titlebar "✕ Close comparer" (mockup); checked items flow back like any close.
 		void OnCloseComparerClick(object? sender, RoutedEventArgs e) => Close();
 
-		Key _heldKey;
+		readonly HashSet<Key> _heldKeys = new();
 
 		void OnCullingKeyDown(object? sender, KeyEventArgs e) {
 			if (DataContext is not ThumbnailComparerVM vm) return;
@@ -142,11 +146,10 @@ namespace VDF.GUI.Views {
 			if (!shift && e.Key is Key.Left or Key.Right && IsInsideSlider(focused)) return;
 			if (e.Key is Key.A or Key.D or Key.N or Key.Space) {
 				// One decision per press: held down, a key would run through group after group.
-				if (_heldKey == e.Key) {
+				if (!_heldKeys.Add(e.Key)) {
 					e.Handled = true;
 					return;
 				}
-				_heldKey = e.Key;
 			}
 			switch (e.Key) {
 				case Key.A:

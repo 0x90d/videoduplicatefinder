@@ -35,8 +35,13 @@ public class ComparerKeysWhileLoadingTests {
 	sealed class Video(string name, Guid group, ManualResetEventSlim mayLoad) : LargeThumbnailDuplicateItem(new DuplicateItemVM(new DuplicateItem {
 		Path = Path.Combine(Path.GetTempPath(), "vdf-nowhere", name), GroupId = group, Similarity = 99f,
 	})) {
+		static int loading;
+		public static int MostAtOnce;
+
 		public override void LoadThumbnail(CancellationToken ct = default, Action? frameLoaded = null) {
+			MostAtOnce = Math.Max(MostAtOnce, Interlocked.Increment(ref loading));
 			mayLoad.Wait(TimeSpan.FromSeconds(30));
+			Interlocked.Decrement(ref loading);
 			SetFrames(Enumerable.Range(0, 3).Select(_ =>
 				(Bitmap)new WriteableBitmap(new PixelSize(4, 4), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul)));
 			Thumbnail = Frames[0];
@@ -147,17 +152,19 @@ public class ComparerKeysWhileLoadingTests {
 		using var f = new Fixture();
 		f.FirstMayLoad.Set();
 		await f.Vm.LoadThumbnailsAsync();
-		var main = ApplicationHelpers.MainWindowDataContext;
+		var (window, shared) = HeadlessUi.Shell();
 		var settings = SettingsFile.Instance;
 		var (folder, backup) = (settings.CustomDatabaseFolder, settings.BackupAfterListChanged);
 		string dir = Directory.CreateTempSubdirectory("vdf-comparer").FullName;
 		int removals = 0;
+		MainWindowVM? main = null;
 		void OnRemoved(object? s, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) {
 			if (removals++ == 0) f.Press(key, pump: false);
 		}
 		try {
 			settings.CustomDatabaseFolder = dir;
 			settings.BackupAfterListChanged = false;
+			window.DataContext = main = new MainWindowVM(); // the marks stay in the view model
 			main.AddDuplicatesInBulk(f.First.Select(i => i.Item));
 			main.Duplicates.CollectionChanged += OnRemoved;
 
@@ -172,8 +179,7 @@ public class ComparerKeysWhileLoadingTests {
 			Assert.True(f.Second[1].Item.Checked);
 		}
 		finally {
-			main.Duplicates.CollectionChanged -= OnRemoved;
-			main.Duplicates.Clear();
+			window.DataContext = shared;
 			(settings.CustomDatabaseFolder, settings.BackupAfterListChanged) = (folder, backup);
 			Directory.Delete(dir, true);
 		}
@@ -192,6 +198,41 @@ public class ComparerKeysWhileLoadingTests {
 		await HeadlessUi.Until(() => !f.Vm.IsLoadingThumbnails);
 
 		Assert.Equal(2, f.Vm.BaseThumbnailIndex);
+	});
+
+	/// <summary>A file that takes long to read keeps being read after its group was left.</summary>
+	[Fact]
+	public Task GoingThroughGroupsQuickly_DoesNotReadMoreFilesAtOnce() => HeadlessUi.Run(async () => {
+		using var f = new Fixture();
+		Video.MostAtOnce = 0;
+		_ = f.Vm.LoadThumbnailsAsync();
+		for (int i = 0; i < 4; i++) {
+			await Task.Delay(50);
+			f.Press("next group");
+		}
+		await Task.Delay(50);
+
+		f.FirstMayLoad.Set();
+		f.SecondMayLoad.Set();
+		await HeadlessUi.Until(() => !f.Vm.IsLoadingThumbnails);
+
+		Assert.Equal(2, Video.MostAtOnce);
+		Assert.All(f.Second, item => Assert.NotNull(item.Thumbnail));
+	});
+
+	[Fact]
+	public Task LeavingAGroupJustAsItHasLoaded_DoesNotReportTheNextOneAsFailed() => HeadlessUi.Run(async () => {
+		using var f = new Fixture();
+		var firstLoad = f.Vm.LoadThumbnailsAsync();
+		f.FirstMayLoad.Set();
+		// Without giving the UI thread back, so that the end of the load is still waiting for it.
+		Assert.True(SpinWait.SpinUntil(() => f.First.All(i => i.Thumbnail != null), TimeSpan.FromSeconds(10)));
+		Thread.Sleep(200);
+		f.Press("next group", pump: false);
+		await Task.WhenAny(firstLoad, Task.Delay(500));
+
+		Assert.False(f.Vm.IsMessageVisible);
+		Assert.True(f.Vm.IsLoadingThumbnails);
 	});
 
 	/// <summary>Leaving a group that is still loading cancels that load, and its end came as the next group's.</summary>

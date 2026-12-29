@@ -824,7 +824,10 @@ namespace VDF.GUI.ViewModels {
 			}
 		}
 
-		public async Task LoadThumbnailsAsync(int maxParallel = 2) {
+		// Shared by all loads: a file being read when its group is left is still read to the next frame.
+		readonly SemaphoreSlim _loadSlots = new(2, 2);
+
+		public async Task LoadThumbnailsAsync() {
 			if (Items.Count == 0) return;
 
 			_loadCts?.Cancel();
@@ -838,7 +841,7 @@ namespace VDF.GUI.ViewModels {
 			AssignDefaultSelections(); // a pair can be decided on before its pictures are there
 
 			try {
-				await LoadItemsWithRetry(maxParallel, 3, ct);
+				await LoadItemsWithRetry(3, ct);
 
 				// Check for still-failed items
 				var failed = Items.Where(i => i.Thumbnail == null).ToList();
@@ -862,10 +865,9 @@ namespace VDF.GUI.ViewModels {
 					this.RaisePropertyChanged(nameof(LoadProgressText));
 					IsMessageVisible = false;
 
-					await LoadItemsWithRetry(maxParallel, 1, ct, failed);
+					await LoadItemsWithRetry(1, ct, failed);
 				}
 
-				ct.ThrowIfCancellationRequested(); // the group may have been left just as its load ended
 				IsLoadingThumbnails = false;
 				ShowLoadedPair();
 			}
@@ -887,7 +889,7 @@ namespace VDF.GUI.ViewModels {
 			UpdateCullingInfo();
 		}
 
-		async Task LoadItemsWithRetry(int maxParallel, int maxRetries, CancellationToken ct, List<LargeThumbnailDuplicateItem>? subset = null) {
+		async Task LoadItemsWithRetry(int maxRetries, CancellationToken ct, List<LargeThumbnailDuplicateItem>? subset = null) {
 			var itemsToLoad = subset ?? Items.ToList();
 			for (int attempt = 0; attempt <= maxRetries; attempt++) {
 				if (attempt > 0) {
@@ -895,7 +897,6 @@ namespace VDF.GUI.ViewModels {
 					if (itemsToLoad.Count == 0) break;
 				}
 
-				var sem = new SemaphoreSlim(maxParallel, maxParallel);
 				int done = 0;
 				// Frame-level progress: one unit per extracted frame, so multi-frame
 				// videos move the bar long before a whole item completes (a two-item
@@ -913,12 +914,12 @@ namespace VDF.GUI.ViewModels {
 				}
 
 				var tasks = itemsToLoad.Select(async item => {
-					await sem.WaitAsync(ct).ConfigureAwait(false);
+					await _loadSlots.WaitAsync(ct).ConfigureAwait(false);
 					try {
 						await Task.Run(() => item.LoadThumbnail(ct, ReportFrame), ct).ConfigureAwait(false);
 					}
 					finally {
-						sem.Release();
+						_loadSlots.Release();
 					}
 				}).ToList();
 
@@ -927,6 +928,7 @@ namespace VDF.GUI.ViewModels {
 				// decode the Cancel button and window close appeared completely dead.
 				// The detached tasks stop at the next frame boundary via the token.
 				await Task.WhenAll(tasks).WaitAsync(ct);
+				ct.ThrowIfCancellationRequested(); // the group may have been left just as its load ended
 			}
 		}
 	}
