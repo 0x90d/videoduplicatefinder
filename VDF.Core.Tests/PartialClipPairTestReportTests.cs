@@ -23,6 +23,7 @@ namespace VDF.Core.Tests;
 /// #935: the file pair test reported "Best audio match: 0.0% at offset 0.0s" for every pair
 /// below the threshold, because it compared with the scan's early exit.
 /// </summary>
+[Collection("DatabaseUtils")] // decoding writes crash-journal breadcrumbs, which ScanCrashJournalTests read
 public class PartialClipPairTestReportTests {
 	const int ClipSeconds = 20;
 	const int ClipOffset = 7;
