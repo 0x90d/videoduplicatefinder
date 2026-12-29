@@ -127,6 +127,43 @@ public sealed class ResultsPathStatusTests : IDisposable {
 		Assert.Equal(1, OnDisk(vm));
 	});
 
+	/// <summary>As a scan lists folders: only a network share gains from several requests at once.</summary>
+	[Theory]
+	[InlineData(true, -1, true)]
+	[InlineData(true, 1, false)]
+	[InlineData(false, -1, false)]
+	public Task Check_AsksForSeveralFilesAtOnce_OnlyOnANetworkShare(bool network, int setting, bool several) => HeadlessUi.Run(async () => {
+		int before = SettingsFile.Instance.MaxDegreeOfParallelism;
+		try {
+			SettingsFile.Instance.MaxDegreeOfParallelism = setting;
+			var vm = new MainWindowVM();
+			var group = Guid.NewGuid();
+			var gone = Enumerable.Range(0, 40).Select(i => Add(vm, group, $"{i}.mp4")).Where((_, i) => i % 4 == 0).ToList();
+			vm.RebuildResultsList();
+			foreach (var item in gone) File.Delete(item.ItemInfo.Path);
+			int active = 0;
+			var atOnce = new ConcurrentBag<int>();
+			vm.IsNetworkDrive = _ => network;
+			vm.RememberedFileExists = path => {
+				atOnce.Add(Interlocked.Increment(ref active));
+				Thread.Sleep(10);
+				Interlocked.Decrement(ref active);
+				return File.Exists(path);
+			};
+
+			vm.RebuildResultsList();
+			await vm.RememberedFilesCheck;
+
+			Assert.Equal(40, atOnce.Count);
+			Assert.InRange(atOnce.Max(), several ? 2 : 1, several ? 8 : 1);
+			Assert.Equal(30, OnDisk(vm));
+			Assert.All(gone, item => Assert.True(Row(vm, item).IsTombstone));
+		}
+		finally {
+			SettingsFile.Instance.MaxDegreeOfParallelism = before;
+		}
+	});
+
 	[Theory]
 	[InlineData(true)]  // replaced by another result set
 	[InlineData(false)] // cleared

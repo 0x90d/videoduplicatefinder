@@ -14,11 +14,14 @@
 // */
 //
 
+using System.Collections.Concurrent;
 using System.Linq;
 using System.Reactive;
 using Avalonia.Collections;
 using Avalonia.Input.Platform;
 using ReactiveUI;
+using VDF.Core;
+using VDF.Core.Utils;
 using VDF.GUI.Data;
 
 namespace VDF.GUI.ViewModels {
@@ -137,6 +140,8 @@ namespace VDF.GUI.ViewModels {
 		internal Task RememberedFilesCheck { get; private set; } = Task.CompletedTask;
 		/// <summary>Test seam for the background check.</summary>
 		internal Func<string, bool> RememberedFileExists = File.Exists;
+		/// <summary>Test seam for the background check.</summary>
+		internal Func<string, bool> IsNetworkDrive = DriveScanPlanner.IsNetworkRoot;
 
 		/// <summary>Rebuilds the flattened list from the current duplicates, filter and sort.</summary>
 		/// <param name="checkRememberedFiles">False for the rebuild that applies a check, so it cannot loop.</param>
@@ -196,8 +201,7 @@ namespace VDF.GUI.ViewModels {
 		async Task CheckRememberedFilesAsync() {
 			while (filesToCheck is { } files) {
 				filesToCheck = null;
-				var exists = RememberedFileExists;
-				var missing = await Task.Run(() => files.Where(f => !exists(f.Path)).ToList());
+				var missing = await Task.Run(() => FindMissing(files));
 				if (missing.Count == 0) continue;
 				// A delete, move or rename is under way: rebuilding now could catch its file half-way.
 				while (IsBusy) {
@@ -220,6 +224,20 @@ namespace VDF.GUI.ViewModels {
 				if (dropped)
 					RebuildResultsList(checkRememberedFiles: false);
 			}
+		}
+
+		/// <summary>Checks as many files at once as a scan lists folders on the same drive.</summary>
+		List<(DuplicateItemVM Item, string Path)> FindMissing(List<(DuplicateItemVM Item, string Path)> files) {
+			var missing = new ConcurrentBag<(DuplicateItemVM Item, string Path)>();
+			var mountRoots = DriveScanPlanner.SnapshotMountRoots();
+			foreach (var drive in files.GroupBy(f => DriveScanPlanner.GetRootKey(f.Path, mountRoots))) {
+				int parallelism = ScanEngine.FolderWalkParallelism(IsNetworkDrive(drive.Key), SettingsFile.Instance.MaxDegreeOfParallelism);
+				Parallel.ForEach(drive, new ParallelOptions { MaxDegreeOfParallelism = parallelism }, file => {
+					if (!RememberedFileExists(file.Path))
+						missing.Add(file);
+				});
+			}
+			return missing.ToList();
 		}
 
 		/// <summary>Refreshes the results list after filter/sort/list changes.</summary>
