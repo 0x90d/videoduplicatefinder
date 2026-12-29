@@ -32,7 +32,7 @@ namespace VDF.GUI.HeadlessTests;
 /// </summary>
 public class ComparerKeysWhileLoadingTests {
 
-	sealed class Video(string name, Guid group, ManualResetEventSlim mayLoad, int frames = 3) : LargeThumbnailDuplicateItem(new DuplicateItemVM(new DuplicateItem {
+	sealed class Video(string name, Guid group, ManualResetEventSlim mayLoad) : LargeThumbnailDuplicateItem(new DuplicateItemVM(new DuplicateItem {
 		Path = Path.Combine(Path.GetTempPath(), "vdf-nowhere", name), GroupId = group, Similarity = 99f,
 	})) {
 		static readonly object counting = new();
@@ -44,7 +44,7 @@ public class ComparerKeysWhileLoadingTests {
 			lock (counting) MostAtOnce = Math.Max(MostAtOnce, ++loading);
 			mayLoad.Wait(TimeSpan.FromSeconds(30));
 			lock (counting) loading--;
-			SetFrames(Enumerable.Range(0, frames).Select(_ =>
+			SetFrames(Enumerable.Range(0, 3).Select(_ =>
 				(Bitmap)new WriteableBitmap(new PixelSize(4, 4), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul)));
 			Thumbnail = Frames[0];
 			IsLoadingThumbnail = false;
@@ -203,9 +203,9 @@ public class ComparerKeysWhileLoadingTests {
 		Assert.Equal(2, f.Vm.BaseThumbnailIndex);
 	});
 
-	/// <summary>Otherwise the pictures of two different moments are compared until the whole group is there.</summary>
+	/// <summary>One by one they could be of different moments, and frame steps would read files next to those being loaded.</summary>
 	[Fact]
-	public Task TheFramePosition_AlsoCountsForPicturesThatAreThereWhileOthersLoad() => HeadlessUi.Run(async () => {
+	public Task ThePictures_AppearOnceTheWholeGroupHasLoaded() => HeadlessUi.Run(async () => {
 		using var f = new Fixture();
 		using var lastMayLoad = new ManualResetEventSlim();
 		f.Second[2] = new Video("b2.mp4", f.Second[0].Item.ItemInfo.GroupId, lastMayLoad);
@@ -216,51 +216,21 @@ public class ComparerKeysWhileLoadingTests {
 		f.Press("next group");
 		try {
 			await HeadlessUi.Until(() => f.Second[0].Thumbnail != null && f.Second[1].Thumbnail != null);
-			f.Vm.SelectedItemA = f.Second[1];
-			f.Vm.SelectedItemB = f.Second[0];
+			(f.Vm.SelectedItemA, f.Vm.SelectedItemB) = (f.Second[1], f.Second[0]);
+			f.Vm.StepBothPlusCommand.Execute().Subscribe();
+			f.Vm.StepBothMinusCommand.Execute().Subscribe();
 
 			Assert.True(f.Vm.IsLoadingThumbnails);
-			Assert.Same(f.Second[1].Frames[2], f.Vm.ImageA);
-			Assert.Same(f.Second[0].Frames[2], f.Vm.ImageB);
+			Assert.Null(f.Vm.ImageA);
+			Assert.Null(f.Vm.ImageB);
+			Assert.False(f.Vm.IsExtractingFrame);
 		}
 		finally {
 			lastMayLoad.Set();
 			await HeadlessUi.Until(() => !f.Vm.IsLoadingThumbnails);
 		}
-	});
-
-	/// <summary>A video with fewer frames showed its first one next to a later one of the other.</summary>
-	[Fact]
-	public Task PicturesShownWhileOthersLoad_AreOfTheSamePosition() => HeadlessUi.Run(async () => {
-		using var f = new Fixture();
-		using var lastMayLoad = new ManualResetEventSlim();
-		var group = f.Second[0].Item.ItemInfo.GroupId;
-		f.Second[1] = new Video("b1.mp4", group, f.SecondMayLoad, frames: 2);
-		f.Second[2] = new Video("b2.mp4", group, lastMayLoad);
-		f.FirstMayLoad.Set();
-		f.SecondMayLoad.Set();
-		await f.Vm.LoadThumbnailsAsync();
-		f.Vm.BaseThumbnailIndex = 2;
-		f.Press("next group");
-		try {
-			await HeadlessUi.Until(() => f.Second[0].Thumbnail != null && f.Second[1].Thumbnail != null);
-			f.Vm.SelectedItemA = f.Second[1];
-			f.Vm.SelectedItemB = f.Second[0];
-
-			Assert.True(f.Vm.IsLoadingThumbnails);
-			Assert.Same(f.Second[1].Frames[1], f.Vm.ImageA);
-			Assert.Same(f.Second[0].Frames[1], f.Vm.ImageB);
-			Assert.Equal(2, f.Vm.BaseThumbnailIndex);
-
-			f.Vm.PrevBaseCommand.Execute().Subscribe();
-			f.Vm.NextBaseCommand.Execute().Subscribe();
-			Assert.Same(f.Second[1].Frames[1], f.Vm.ImageA);
-			Assert.Same(f.Second[0].Frames[1], f.Vm.ImageB);
-		}
-		finally {
-			lastMayLoad.Set();
-			await HeadlessUi.Until(() => !f.Vm.IsLoadingThumbnails);
-		}
+		Assert.Same(f.Second[1].Frames[2], f.Vm.ImageA);
+		Assert.Same(f.Second[0].Frames[2], f.Vm.ImageB);
 	});
 
 	/// <summary>It names the left file, so the right one's picture there leads to checking the file that is seen.</summary>
@@ -268,38 +238,20 @@ public class ComparerKeysWhileLoadingTests {
 	public Task SingleView_NeverShowsTheRightFileUnderTheLeftName() => HeadlessUi.Run(async () => {
 		using var f = new Fixture();
 		using var leftMayLoad = new ManualResetEventSlim();
-		f.First[0] = new Video("a0.mp4", f.First[1].Item.ItemInfo.GroupId, leftMayLoad);
-		f.Vm.Items[0] = f.First[0];
+		f.Vm.Items[0] = new Video("a0.mp4", f.First[1].Item.ItemInfo.GroupId, leftMayLoad);
 		f.FirstMayLoad.Set();
 		var load = f.Vm.LoadThumbnailsAsync();
 		try {
 			await HeadlessUi.Until(() => f.First[1].Thumbnail != null);
-			f.Vm.SelectedItemB = null;
-			f.Vm.SelectedItemB = f.First[1];
+			f.Vm.CancelThumbnailLoadingCommand.Execute().Subscribe();
+			await load;
 
 			Assert.Same(f.First[1].Thumbnail, f.Vm.ImageB);
 			Assert.Null(f.Vm.ImageSingle);
 		}
 		finally {
 			leftMayLoad.Set();
-			await load;
 		}
-		Assert.Same(f.First[0].Thumbnail, f.Vm.ImageSingle);
-	});
-
-	/// <summary>A frame step reads the file outside the two that may be read at once.</summary>
-	[Fact]
-	public Task FrameSteps_WaitUntilTheGroupHasLoaded() => HeadlessUi.Run(async () => {
-		using var f = new Fixture();
-		var load = f.Vm.LoadThumbnailsAsync();
-
-		f.Vm.StepBothPlusCommand.Execute().Subscribe();
-		Assert.Equal((0, 0), (f.Vm.StepA, f.Vm.StepB));
-		f.Vm.StepBothMinusCommand.Execute().Subscribe();
-		Assert.Equal((0, 0), (f.Vm.StepA, f.Vm.StepB));
-
-		f.FirstMayLoad.Set();
-		await load;
 	});
 
 	[Theory]
@@ -343,6 +295,7 @@ public class ComparerKeysWhileLoadingTests {
 		using var f = new Fixture();
 		Video.MostAtOnce = 0;
 		_ = f.Vm.LoadThumbnailsAsync();
+		await HeadlessUi.Until(() => Video.MostAtOnce == 2);
 		for (int i = 0; i < 4; i++) {
 			await Task.Delay(50);
 			f.Press("next group");
