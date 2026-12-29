@@ -898,10 +898,14 @@ namespace VDF.Core.FFTools {
 				// and an input -ss (even -ss 0) makes FFmpeg discard that frame on some JPEGs —
 				// EOF before any frame reaches the filter graph, so it writes 0 bytes and exits 0
 				// with no error, surfacing as "Failed to retrieve graybytes" (#801).
+				TimeSpan leadIn = settings.LeadIn < settings.Position ? settings.LeadIn : settings.Position;
 				if (!FileUtils.IsImageFile(settings.File)) {
-					psi.ArgumentList.Add("-ss"); psi.ArgumentList.Add(settings.Position.ToString(null, CultureInfo.InvariantCulture));
+					psi.ArgumentList.Add("-ss"); psi.ArgumentList.Add((settings.Position - leadIn).ToString(null, CultureInfo.InvariantCulture));
 				}
 				psi.ArgumentList.Add("-i"); psi.ArgumentList.Add(FFToolsUtils.LongPathFix(settings.File));
+				if (leadIn > TimeSpan.Zero) {
+					psi.ArgumentList.Add("-ss"); psi.ArgumentList.Add(leadIn.ToString(null, CultureInfo.InvariantCulture));
+				}
 
 				if (filterChain != null) {
 					if (gridAssembly) {
@@ -1695,5 +1699,10 @@ namespace VDF.Core.FFTools {
 		/// square, so aspect ratio is erased identically on both sides of a comparison.
 		/// </summary>
 		public bool Rgb224;
+		/// <summary>
+		/// Start reading this much before <see cref="Position"/> and drop what comes earlier, see
+		/// <see cref="FFToolsUtils.SeekLeadIn"/>. Only the FFmpeg process needs it.
+		/// </summary>
+		public TimeSpan LeadIn;
 	}
 }

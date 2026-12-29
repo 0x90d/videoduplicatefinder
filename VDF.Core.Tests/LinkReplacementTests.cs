@@ -96,7 +96,7 @@ public class LinkReplacementTests : IDisposable {
 
 		Assert.True(LinkReplacement.ReplaceWithLink(dup, keep, hardLink: false));
 
-		Assert.Equal(keep, new FileInfo(dup).LinkTarget);
+		Assert.Equal(Path.GetFullPath(keep), new FileInfo(dup).LinkTarget); // "a/keep.mp4" has the other separator on Windows
 		Assert.Equal("keep", File.ReadAllText(dup));
 		Assert.Equal(["a/keep.mp4", "b/dup.mp4"], Files());
 	}

@@ -40,8 +40,11 @@ namespace VDF.GUI.ViewModels {
 		/// <summary>The full backup on disk and the size of the preview pack inside it.</summary>
 		(string File, long PackLength)? fullBackup;
 
+		/// <summary>How often to look whether a save is due; replaceable for tests.</summary>
+		internal static TimeSpan ReviewAutosaveTick = TimeSpan.FromSeconds(30);
+
 		void InitReviewAutosave() {
-			reviewAutosaveTimer.Interval = TimeSpan.FromSeconds(30);
+			reviewAutosaveTimer.Interval = ReviewAutosaveTick;
 			reviewAutosaveTimer.Tick += async (_, _) => {
 				try { await AutosaveReview(); }
 				catch (Exception ex) { Logger.Instance.Error($"Saving the results list failed: {ex}"); }

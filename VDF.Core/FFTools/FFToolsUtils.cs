@@ -42,6 +42,15 @@ namespace VDF.Core.FFTools {
 				psi.KillOnParentExit = true;
 		}
 
+		/// <summary>
+		/// How much earlier FFmpeg has to start reading to be at an exact place. These formats have
+		/// no index: a seek can land after the wanted place, and decoding then only starts at the
+		/// next keyframe, up to seconds late.
+		/// </summary>
+		internal static TimeSpan SeekLeadIn(string file) =>
+			Path.GetExtension(file).ToLowerInvariant() is ".ts" or ".m2ts" or ".mts" or ".m2t" or ".mpg" or ".mpeg" or ".vob"
+				? TimeSpan.FromSeconds(5) : TimeSpan.Zero;
+
 		/// <summary>What a bounded tool run produced: all of stdout, stderr as text, the exit code.</summary>
 		internal readonly record struct ToolOutput(byte[] Stdout, string Stderr, int ExitCode);
 
