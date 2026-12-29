@@ -250,6 +250,33 @@ public sealed class ResultsPathStatusTests : IDisposable {
 	}));
 
 	[Fact]
+	public Task Check_FinishingAfterARenameThereAndBack_DoesNotShowTheFileAsDeleted() => HeadlessUi.Run(() => RenameResultTests.InOwnFolder(async _ => {
+		var vm = new MainWindowVM();
+		var group = Guid.NewGuid();
+		var item = Add(vm, group, "name.mp4");
+		Add(vm, group, "other.mp4");
+		string path = item.ItemInfo.Path;
+		vm.RebuildResultsList();
+		await vm.RememberedFilesCheck;
+		using var gate = new ManualResetEventSlim();
+		int looks = 0;
+		vm.RememberedFileExists = p => {
+			gate.Wait(TimeSpan.FromSeconds(30));
+			return p != path || Interlocked.Increment(ref looks) > 1; // the first look found it renamed
+		};
+		vm.RebuildResultsList();
+		await vm.RenameItem(item, Path.Combine(folder, "new-name.mp4"));
+		await vm.RenameItem(item, path);
+		vm.RebuildResultsList();
+		Assert.True(item.IsSeenOnDisk);
+
+		gate.Set();
+		await vm.RememberedFilesCheck;
+
+		Assert.False(Row(vm, item).IsTombstone);
+	}));
+
+	[Fact]
 	public Task ARebuildWhileAFileIsRenamed_DoesNotLeaveItShownAsDeleted() => HeadlessUi.Run(() => RenameResultTests.InOwnFolder(async _ => {
 		var vm = new MainWindowVM();
 		var group = Guid.NewGuid();
@@ -300,6 +327,70 @@ public sealed class ResultsPathStatusTests : IDisposable {
 		}
 		finally {
 			gate.Set();
+			window.Close();
+		}
+	});
+
+	/// <summary>Fewer than two highlighted rows mean the whole list, so what a check hides must not lead there.</summary>
+	[Theory]
+	[InlineData(1)]
+	[InlineData(0)]
+	public Task HighlightedRowsThatACheckHides_DoNotWidenTheScopeToTheWholeList(int left) => HeadlessUi.Run(async () => {
+		var (main, _) = HeadlessUi.Shell();
+		List<MessageBoxView> Dialogs() => main.OwnedWindows.OfType<MessageBoxView>().ToList();
+		var vm = new MainWindowVM();
+		var groups = Enumerable.Range(0, 4).Select(g => {
+			var id = Guid.NewGuid();
+			return (File: Add(vm, id, $"{g}.mp4"), Twin: Add(vm, id, $"{g}-twin.mp4"));
+		}).ToList();
+		var other = groups[3].File;
+		var window = HeadlessUi.Show(new DuplicateResultsView { DataContext = vm });
+		void Invert() => vm.InvertCheckedItemsCommand.Execute().Subscribe();
+		try {
+			vm.FilterHideGroupsWithOneFileLeft = true;
+			vm.RebuildResultsList();
+			await vm.RememberedFilesCheck;
+			var list = window.GetVisualDescendants().OfType<ListBox>().First(l => l.Name == "ResultsList");
+			void Highlight(params DuplicateItemVM[] items) {
+				list.SelectedItems!.Clear();
+				foreach (var item in items) list.SelectedItems.Add(Row(vm, item));
+			}
+			using var gate = new ManualResetEventSlim();
+			vm.RememberedFileExists = Gated(gate);
+			for (int i = left; i < 2; i++)
+				File.Delete(groups[i].Twin.ItemInfo.Path);
+			vm.RebuildResultsList();
+			HeadlessUi.Pump();
+			Highlight(groups[0].File, groups[1].File);
+			gate.Set();
+			await vm.RememberedFilesCheck;
+			HeadlessUi.Pump();
+			Assert.Equal(left, vm.NewResultsSelectionProvider!().Count);
+
+			vm.RebuildResultsList(inBackground: true); // another update of the same kind does not forget it
+			other.Checked = true;
+			if (left == 1) {
+				Invert();
+				Assert.True(groups[0].File.Checked);
+				Assert.True(other.Checked);
+				Highlight(other); // the user's own choice counts as ever
+			}
+			else {
+				// Nothing is highlighted any more, so the user has to be told why nothing happens.
+				vm.DeleteCheckedItemsPermanentlyCommand.Execute().Subscribe();
+				HeadlessUi.Pump();
+				Assert.Equal(App.Lang["Message.HighlightedFilesHidden"], Assert.Single(Dialogs()).GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).FirstOrDefault(t => t == App.Lang["Message.HighlightedFilesHidden"]));
+				Dialogs().ForEach(d => d.Close());
+				HeadlessUi.Pump();
+				Assert.True(File.Exists(other.ItemInfo.Path));
+			}
+			Invert();
+			Assert.False(other.Checked);
+			Assert.True(groups[2].File.Checked);
+			Assert.Empty(Dialogs());
+		}
+		finally {
+			Dialogs().ForEach(d => d.Close());
 			window.Close();
 		}
 	});

@@ -157,7 +157,7 @@ namespace VDF.GUI.ViewModels {
 		}
 
 		/// <summary>Files the latest build took as existing without looking, still to be checked.</summary>
-		List<(DuplicateItemVM Item, string Path)>? filesToCheck;
+		List<(DuplicateItemVM Item, string Path, int TimesForgotten)>? filesToCheck;
 		/// <summary>The running background check of those files; completed when none is running.</summary>
 		internal Task RememberedFilesCheck { get; private set; } = Task.CompletedTask;
 		/// <summary>Test seam for the background check.</summary>
@@ -174,6 +174,7 @@ namespace VDF.GUI.ViewModels {
 		internal void RebuildResultsList(bool inBackground = false, MissingFiles? found = null) {
 			resultsBuilds++;
 			var highlighted = inBackground ? GetSelectedDuplicates() : new();
+			var scope = inBackground ? HighlightedScope() : null;
 			ResultsScrollAnchor.Capture? anchor = ResultsAnchorProvider?.Invoke();
 			List<Guid> oldGroupOrder = resultsGroups.ConvertAll(g => g.GroupId);
 			object? focusedRow = ResultsFocusedRowProvider?.Invoke();
@@ -181,7 +182,7 @@ namespace VDF.GUI.ViewModels {
 			// Taken before anything below probes: those answers are fresh.
 			var remembered = inBackground
 				? null
-				: Duplicates.Where(d => d.IsSeenOnDisk).Select(d => (d, d.ItemInfo.Path)).ToList();
+				: Duplicates.Where(d => d.IsSeenOnDisk).Select(d => (d, d.ItemInfo.Path, d.TimesForgotten)).ToList();
 			Func<string, bool> fileExists = found == null ? File.Exists : path => !found.Paths.Contains(path) && File.Exists(path);
 			Func<string, bool> driveReady = found == null ? VDF.Core.ScanEngine.IsDriveReady : found.IsDriveReady;
 			RebuildGroupsWithOneFileLeft(fileExists, driveReady);
@@ -211,6 +212,7 @@ namespace VDF.GUI.ViewModels {
 			ResultsRows.AddRange(result.Rows);
 			if (highlighted.Count > 0)
 				ResultsSelectItems?.Invoke(highlighted);
+			scopeBeforeRowsWereHidden = scope != null && GetSelectedDuplicates() is { Count: < 2 } left ? (scope, left.FirstOrDefault()) : null;
 			this.RaisePropertyChanged(nameof(ResultsShowClipOffsetColumn));
 			// The rebuild replaced every row object while the ScrollViewer kept its pixel
 			// offset — without restoring the anchor, deleting groups dumps the user at a
@@ -252,8 +254,8 @@ namespace VDF.GUI.ViewModels {
 				// The results may have been replaced, or the file renamed or moved, meanwhile.
 				var current = new HashSet<DuplicateItemVM>(Duplicates, ReferenceEqualityComparer<DuplicateItemVM>.Instance);
 				var dropped = new HashSet<string>(StringComparer.Ordinal);
-				foreach (var (item, path) in missing)
-					if (item.IsSeenOnDisk && item.ItemInfo.Path == path && current.Contains(item)) {
+				foreach (var (item, path, timesForgotten) in missing)
+					if (item.IsSeenOnDisk && item.ItemInfo.Path == path && item.TimesForgotten == timesForgotten && current.Contains(item)) {
 						item.ForgetSeenOnDisk();
 						dropped.Add(path);
 					}
@@ -264,8 +266,8 @@ namespace VDF.GUI.ViewModels {
 		}
 
 		/// <summary>Checks as many files at once as a scan lists folders on the same drive.</summary>
-		List<(DuplicateItemVM Item, string Path)> FindMissing(List<(DuplicateItemVM Item, string Path)> files) {
-			var missing = new ConcurrentBag<(DuplicateItemVM Item, string Path)>();
+		List<(DuplicateItemVM Item, string Path, int TimesForgotten)> FindMissing(List<(DuplicateItemVM Item, string Path, int TimesForgotten)> files) {
+			var missing = new ConcurrentBag<(DuplicateItemVM Item, string Path, int TimesForgotten)>();
 			var mountRoots = DriveScanPlanner.SnapshotMountRoots();
 			foreach (var drive in files.GroupBy(f => DriveScanPlanner.GetRootKey(f.Path, mountRoots))) {
 				int parallelism = ScanEngine.FolderWalkParallelism(IsNetworkDrive(drive.Key), SettingsFile.Instance.MaxDegreeOfParallelism);

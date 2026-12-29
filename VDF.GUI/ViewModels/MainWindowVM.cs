@@ -2086,9 +2086,12 @@ Non-Windows setup:
 		/// <summary>
 		/// With "hide groups with one file left" on, a file whose twin just disappeared must not be
 		/// deleted as well, so a check that is still running has to end first.
+		/// Null when the user was told that the highlighted files are no longer shown.
 		/// </summary>
-		async Task<List<DuplicateItemVM>> GetCheckedItemsToDelete() {
+		async Task<List<DuplicateItemVM>?> GetCheckedItemsToDelete() {
+			bool rowsWereHidden = scopeBeforeRowsWereHidden != null;
 			var scope = ScopedDuplicates(); // what was highlighted when the user asked
+			if (rowsWereHidden && scopeBeforeRowsWereHidden == null) return null;
 			if (FilterHideGroupsWithOneFileLeft && !RememberedFilesCheck.IsCompleted) {
 				await RememberedFilesCheck;
 				var listed = new HashSet<DuplicateItemVM>(Duplicates, ReferenceEqualityComparer<DuplicateItemVM>.Instance);
@@ -2105,7 +2108,7 @@ Non-Windows setup:
 									bool createHardLinksInstead = false) {
 			if (Duplicates.Count == 0) return;
 			toDelete ??= await GetCheckedItemsToDelete();
-			if (toDelete.Count == 0) return;
+			if (toDelete is not { Count: > 0 }) return;
 			bool createLinks = createSymbolLinksInstead || createHardLinksInstead;
 
 			long totalSizeToDelete = 0;
