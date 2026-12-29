@@ -128,7 +128,12 @@ namespace VDF.Web.Services {
 			}
 			catch (OperationCanceledException) { } // the page has what it wanted
 			catch (Exception e) when (ended.IsCancellationRequested && e is IOException or ObjectDisposedException) { }
-			finally { Kill(process); }
+			finally {
+				Kill(process);
+				// Kill only asks for it: until FFmpeg has ended, Windows lets nobody move or delete the file.
+				try { process.WaitForExit(2000); }
+				catch (InvalidOperationException) { } // never started
+			}
 
 			void Log(string what) {
 				lock (errors)
