@@ -194,52 +194,6 @@ window.vdf = {
         document.querySelectorAll('img[data-src]').forEach(function (img) {
             vdf._observer.observe(img);
         });
-    },
-
-    // Swipe comparer — pure JS for fluid pixel-level dragging (no server round-trips)
-    initSwipe: function () {
-        var el = document.querySelector('.compare-swipe');
-        if (!el) return;
-        // Called after every render: stepping frames must not wire the handlers up
-        // again or throw the slider back to the middle.
-        if (el._vdfSwipeReady) return;
-        el._vdfSwipeReady = true;
-
-        function updatePos(clientX) {
-            var rect = el.getBoundingClientRect();
-            var pct = ((clientX - rect.left) / rect.width) * 100;
-            pct = Math.max(1, Math.min(99, pct));
-            el.style.setProperty('--swipe-pos', pct + '%');
-        }
-
-        var dragging = false;
-
-        el.addEventListener('mousedown', function (e) {
-            dragging = true;
-            updatePos(e.clientX);
-            e.preventDefault();
-        });
-        document.addEventListener('mousemove', function (e) {
-            if (dragging) updatePos(e.clientX);
-        });
-        document.addEventListener('mouseup', function () {
-            dragging = false;
-        });
-
-        // Touch support
-        el.addEventListener('touchstart', function (e) {
-            dragging = true;
-            if (e.touches.length > 0) updatePos(e.touches[0].clientX);
-        }, { passive: true });
-        document.addEventListener('touchmove', function (e) {
-            if (dragging && e.touches.length > 0) updatePos(e.touches[0].clientX);
-        }, { passive: true });
-        document.addEventListener('touchend', function () {
-            dragging = false;
-        });
-
-        // Initial position
-        el.style.setProperty('--swipe-pos', '50%');
     }
 };
 

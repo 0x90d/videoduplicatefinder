@@ -98,7 +98,8 @@ app.Use(async (ctx, next) => {
 		|| path.StartsWith("/_framework", StringComparison.OrdinalIgnoreCase)
 		|| path.StartsWith("/_blazor", StringComparison.OrdinalIgnoreCase)
 		|| path.StartsWith("/app.css", StringComparison.OrdinalIgnoreCase)
-		|| path.StartsWith("/app.js", StringComparison.OrdinalIgnoreCase)) {
+		|| path.StartsWith("/app.js", StringComparison.OrdinalIgnoreCase)
+		|| path.StartsWith("/player.js", StringComparison.OrdinalIgnoreCase)) {
 		await next();
 		return;
 	}
@@ -136,6 +137,11 @@ app.MapGet("/thumbnail/hq", (HttpContext ctx, ScanService scan, WebSettingsServi
 	ThumbnailEndpoints.Hq(ctx, scan, webSettings));
 app.MapGet("/thumbnail/full", (HttpContext ctx, ScanService scan) =>
 	ThumbnailEndpoints.Full(ctx, scan));
+
+// The videos of the comparison modal: the file itself, or a stream FFmpeg makes of it.
+app.MapGet("/video/file", (HttpContext ctx, ScanService scan) => PlaybackEndpoints.File(ctx, scan));
+app.MapGet("/video/stream", (HttpContext ctx, ScanService scan, WebSettingsService webSettings) =>
+	PlaybackEndpoints.Stream(ctx, scan, webSettings));
 
 app.MapRazorComponents<VDF.Web.Components.App>()
 	.AddInteractiveServerRenderMode();

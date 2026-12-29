@@ -121,13 +121,19 @@ namespace VDF.GUI.Tests {
 			var service = new FolderCountingService(TimeSpan.Zero);
 			var progressed = new TaskCompletionSource();
 			bool completed = false;
+			// Holds the walk at its first report: 500 files take it a few milliseconds.
+			using var cancelled = new System.Threading.ManualResetEventSlim();
 			service.StartCounting(root, p => {
 				if (p.Completed) completed = true;
-				else progressed.TrySetResult();
+				else {
+					progressed.TrySetResult();
+					cancelled.Wait(TimeSpan.FromSeconds(30));
+				}
 			});
 			var progressedOrTimedOut = await Task.WhenAny(progressed.Task, Task.Delay(TimeSpan.FromSeconds(15)));
 			Assert.True(progressedOrTimedOut == progressed.Task, "no progress before cancel");
 			service.Cancel(root);
+			cancelled.Set();
 
 			// Give the walk time to notice the cancellation and unwind.
 			var sw = System.Diagnostics.Stopwatch.StartNew();

@@ -324,6 +324,16 @@
 </section>
 
 <section class="settings-section">
+    <h2>Playback</h2>
+    <label>
+        <input type="checkbox"
+               checked="@WebSettings.ConvertForPlayback"
+               @onchange="e => WebSettings.ConvertForPlayback = (bool)e.Value!" />
+        Convert videos the browser cannot play while the compare window shows them (720p at most, uses the processor of the server)
+    </label>
+</section>
+
+<section class="settings-section">
     <h2>Database</h2>
     <label>
         <input type="checkbox"

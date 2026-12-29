@@ -42,6 +42,25 @@ namespace VDF.Web.Services {
 		static double TimelineOffset(DuplicateItem item) =>
 			item.Flags.HasFlag(DuplicateFlags.PartialClip) ? item.PartialClipOffset.TotalSeconds : 0d;
 
+		/// <summary>The part of the source both files of a partial match cover, null when there is none.</summary>
+		static (double Start, double End)? Shared(DuplicateItem a, DuplicateItem b) {
+			if (!IsPartialPair(a, b) || a.IsImage || b.IsImage) return null;
+			double offsetA = TimelineOffset(a), offsetB = TimelineOffset(b);
+			double start = Math.Max(offsetA, offsetB);
+			double end = Math.Min(offsetA + a.Duration.TotalSeconds, offsetB + b.Duration.TotalSeconds);
+			return end > start ? (start, end) : null;
+		}
+
+		/// <summary>
+		/// Where the two files start on the time bar of the compare window: both at zero, or the
+		/// later one of a partial match behind the other.
+		/// </summary>
+		public static (double A, double B) Offsets(DuplicateItem a, DuplicateItem b) {
+			if (Shared(a, b) == null) return (0, 0);
+			double offsetA = TimelineOffset(a), offsetB = TimelineOffset(b), first = Math.Min(offsetA, offsetB);
+			return (offsetA - first, offsetB - first);
+		}
+
 		/// <summary>How many frames the compare window can step through for this pair.</summary>
 		public static int FrameCount(DuplicateItem a, DuplicateItem b, Settings settings) {
 			if (a.IsImage || b.IsImage) return 1;
@@ -89,14 +108,9 @@ namespace VDF.Web.Services {
 			int count = FrameCount(a, b, settings);
 			float position = ScanEngine.BuildSamplePositions(count)[Math.Clamp(index, 0, count - 1)];
 
-			if (IsPartialPair(a, b) && !a.IsImage && !b.IsImage) {
-				double offsetA = TimelineOffset(a), offsetB = TimelineOffset(b);
-				double start = Math.Max(offsetA, offsetB);
-				double end = Math.Min(offsetA + a.Duration.TotalSeconds, offsetB + b.Duration.TotalSeconds);
-				if (end > start) {
-					double moment = start + (end - start) * position;
-					return (Clamp(a, moment - offsetA), Clamp(b, moment - offsetB));
-				}
+			if (Shared(a, b) is var (start, end)) {
+				double moment = start + (end - start) * position;
+				return (Clamp(a, moment - TimelineOffset(a)), Clamp(b, moment - TimelineOffset(b)));
 			}
 			return (Sampled(a, position, settings), Sampled(b, position, settings));
 		}

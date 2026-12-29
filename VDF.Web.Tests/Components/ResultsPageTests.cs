@@ -28,10 +28,11 @@ namespace VDF.Web.Tests.Components;
 public sealed class ResultsPageTests : BunitContext {
 	readonly WebTestFolder folder = new();
 	readonly ScanService scan;
+	readonly WebSettingsService webSettings;
 
 	public ResultsPageTests() {
-		(scan, var settings) = folder.NewScan();
-		Services.AddSingleton(settings);
+		(scan, webSettings) = folder.NewScan();
+		Services.AddSingleton(webSettings);
 		Services.AddSingleton(scan);
 		JSInterop.Mode = JSRuntimeMode.Loose;
 	}
@@ -500,9 +501,6 @@ public sealed class ResultsPageTests : BunitContext {
 	// === Frames: which moment of a file is shown ===
 	// Seeded entries are 60 seconds long.
 
-	static string[] PaneFrames(IRenderedComponent<VDF.Web.Components.Pages.Results> page) =>
-		page.FindAll(".compare-pane-img img").Select(i => i.GetAttribute("src")!).ToArray();
-
 	[Fact]
 	public void Previews_AskForTheMiddleSampledFrame() {
 		// Used to be left to the server, which always answered with 10 percent of the file:
@@ -523,114 +521,155 @@ public sealed class ResultsPageTests : BunitContext {
 		});
 	}
 
+	// === Compare window: what the script is told to play ===
+
+	/// <summary>Every call the page made to open or close the player; null for pictures.</summary>
+	List<PlayPair?> Opened => JSInterop.Invocations["vdf.player.open"].Select(i => (PlayPair?)i.Arguments[0]).ToList();
+	int Closed => JSInterop.Invocations["vdf.player.close"].Count;
+	static string[] FilesOf(PlayPair? pair) => [Path.GetFileName(pair!.A.Path), Path.GetFileName(pair.B.Path)];
+	static AngleSharp.Dom.IElement Pane(IRenderedComponent<VDF.Web.Components.Pages.Results> page, string side) => page.Find($".pane[data-side={side}]");
+
 	[Fact]
-	public void Compare_StepsThroughTheSampledFrames() {
+	public void Compare_PlaysTheSampledFramesOfBothFiles() {
 		scan.Settings.ThumbnailCount = 3;
 		Guid group = Guid.NewGuid();
 		Seed("a.mp4", group);
 		Seed("b.mp4", group);
 		var page = RenderPage();
+		Assert.Empty(Opened);
 
 		Click(page, "Compare");
 
-		// Opens on the middle one of the three sampled frames (25/50/75 percent).
-		Assert.Equal("Frame 2 / 3", page.Find(".compare-frame-count").TextContent);
-		Assert.All(PaneFrames(page), src => Assert.EndsWith("&t=30.00", src));
-		Assert.All(page.FindAll(".compare-frame-time"), t => Assert.Equal("00:00:30", t.TextContent));
-
-		page.Find(".compare-frame-next").Click();
-
-		Assert.Equal("Frame 3 / 3", page.Find(".compare-frame-count").TextContent);
-		Assert.All(PaneFrames(page), src => Assert.EndsWith("&t=45.00", src));
-		Assert.True(page.Find(".compare-frame-next").HasAttribute("disabled"));
-
-		page.Find(".compare-frame-prev").Click();
-		page.Find(".compare-frame-prev").Click();
-
-		Assert.Equal("Frame 1 / 3", page.Find(".compare-frame-count").TextContent);
-		Assert.All(PaneFrames(page), src => Assert.EndsWith("&t=15.00", src));
-		Assert.True(page.Find(".compare-frame-prev").HasAttribute("disabled"));
+		var pair = Assert.Single(Opened)!;
+		Assert.Equal(["a.mp4", "b.mp4"], FilesOf(pair));
+		Assert.Equal([15, 30, 45], pair.Frames.Select(f => f.A));
+		Assert.Equal([15, 30, 45], pair.Frames.Select(f => f.B));
+		Assert.Equal(1, pair.Frame); // the middle one
+		Assert.True(pair.Converts);
+		Assert.Equal("Compare group 1", Text(page, "#compare-title"));
+		Assert.Equal(["a.mp4", "b.mp4"], page.FindAll(".compare-play .info .n").Select(n => n.TextContent.Trim()));
+		// Nothing is loaded before somebody presses Play.
+		Assert.All(page.FindAll(".compare-play video"), v => Assert.False(v.HasAttribute("src")));
 	}
 
 	[Fact]
-	public void Compare_ArrowKeysStepAndEscapeCloses() {
-		scan.Settings.ThumbnailCount = 3;
-		Guid group = Guid.NewGuid();
-		Seed("a.mp4", group);
-		Seed("b.mp4", group);
-		var page = RenderPage();
-		Click(page, "Compare");
-
-		page.Find("#compare-modal").KeyDown("ArrowRight");
-		Assert.Equal("Frame 3 / 3", page.Find(".compare-frame-count").TextContent);
-
-		// At the end: stays there instead of running out of the list.
-		page.Find("#compare-modal").KeyDown("ArrowRight");
-		Assert.Equal("Frame 3 / 3", page.Find(".compare-frame-count").TextContent);
-
-		page.Find("#compare-modal").KeyDown("ArrowLeft");
-		Assert.Equal("Frame 2 / 3", page.Find(".compare-frame-count").TextContent);
-
-		page.Find("#compare-modal").KeyDown("Escape");
-		Assert.Empty(page.FindAll("#compare-modal"));
-	}
-
-	[Fact]
-	public void Compare_SwipeMode_StepsTheSameFrames() {
-		scan.Settings.ThumbnailCount = 3;
-		Guid group = Guid.NewGuid();
-		Seed("a.mp4", group);
-		Seed("b.mp4", group);
-		var page = RenderPage();
-		Click(page, "Compare");
-		page.FindAll(".compare-mode-tabs button").Single(b => b.TextContent == "Swipe").Click();
-
-		page.Find(".compare-frame-next").Click();
-
-		Assert.EndsWith("&t=45.00", page.Find(".compare-swipe-img-a img").GetAttribute("src"));
-		Assert.EndsWith("&t=45.00", page.Find(".compare-swipe-img-b img").GetAttribute("src"));
-		Assert.Equal("A 00:00:45", page.Find(".compare-swipe-label.label-a").TextContent);
-	}
-
-	[Fact]
-	public void Compare_WithOneSampledFrame_HasNothingToStepThrough() {
+	public void Compare_PartialClip_IsLinedUpWithItsSource() {
+		// A 60 second "clip" found 42 seconds into its source.
 		scan.Settings.ThumbnailCount = 1;
 		Guid group = Guid.NewGuid();
-		Seed("a.mp4", group);
-		Seed("b.mp4", group);
-		var page = RenderPage();
-
-		Click(page, "Compare");
-
-		Assert.Empty(page.FindAll(".compare-frames"));
-		Assert.All(PaneFrames(page), src => Assert.EndsWith("&t=30.00", src));
-	}
-
-	[Fact]
-	public void Compare_PartialClip_ShowsTheSameMomentOfClipAndSource() {
-		// A 60 second "clip" found 42 seconds into its source. Both files showed their own
-		// 10 percent before, two unrelated moments, so a correct match looked wrong.
-		scan.Settings.ThumbnailCount = 1;
-		Guid group = Guid.NewGuid();
-		var source = Seed("source.mp4", group, difference: 0f);
-		source.Duration = TimeSpan.FromSeconds(600);
+		Seed("source.mp4", group, difference: 0f).Duration = TimeSpan.FromSeconds(600);
 		Seed("clip.mp4", group, DuplicateFlags.PartialClip);
 		var page = RenderPage();
 
 		Click(page, "Compare");
 
 		// Sorted by similarity: the source (100 percent) is A, the clip is B.
-		Assert.Equal("Frame 2 / 3", page.Find(".compare-frame-count").TextContent);
-		var frames = PaneFrames(page);
-		Assert.Contains("source.mp4", frames[0]);
-		Assert.EndsWith("&t=72.00", frames[0]); // 42 + 30
-		Assert.EndsWith("&t=30.00", frames[1]);
+		var pair = Assert.Single(Opened)!;
+		Assert.Equal(["source.mp4", "clip.mp4"], FilesOf(pair));
+		Assert.Equal((0, 42, true), (pair.A.Offset, pair.B.Offset, pair.Clip));
+		Assert.Equal((72, 30), (pair.Frames[1].A, pair.Frames[1].B)); // 42 + 30
+	}
 
-		page.Find(".compare-frame-next").Click();
+	[Fact]
+	public void Compare_IsNotToldAgainWhileNothingChanged() {
+		// Every redraw of the page (a tick, a scan message) would stop the videos otherwise.
+		Guid group = Guid.NewGuid();
+		foreach (string name in new[] { "a.mp4", "b.mp4", "c.mp4" }) Seed(name, group);
+		var page = RenderPage();
+		Click(page, "Compare");
+		var before = page.Find(".compare-play video");
 
-		frames = PaneFrames(page);
-		Assert.EndsWith("&t=87.00", frames[0]); // 42 + 45
-		Assert.EndsWith("&t=45.00", frames[1]);
+		page.FindAll(".compare-pick button").Single(b => b.TextContent == "Swipe").Click();
+		Pane(page, "b").QuerySelector("input")!.Change(true);
+		page.Render();
+
+		Assert.Single(Opened);
+		Assert.Equal(0, Closed);
+		Assert.Contains("swipe", page.Find(".stage").ClassList);
+
+		page.FindAll(".compare-thumbs button")[2].Click(); // A
+		Assert.Equal(["c.mp4", "b.mp4"], FilesOf(Opened[^1]));
+		Assert.Equal(2, Opened.Count);
+	}
+
+	[Fact]
+	public void Compare_PickingTheFileOfTheOtherSide_SwapsThem() {
+		Guid group = Guid.NewGuid();
+		Seed("a.mp4", group);
+		Seed("b.mp4", group);
+		var page = RenderPage();
+		Click(page, "Compare");
+
+		page.FindAll(".compare-thumbs button")[1].Click();
+
+		Assert.Equal(["b.mp4", "a.mp4"], FilesOf(Opened[^1])); // it used to compare b with itself
+	}
+
+	[Fact]
+	public void Compare_TicksAreThoseOfTheResults() {
+		Guid group = Guid.NewGuid();
+		Seed("a.mp4", group);
+		Seed("b.mp4", group);
+		var page = RenderPage();
+		Row(page, "a.mp4").Click();
+		Click(page, "Compare");
+
+		Assert.True(Pane(page, "a").QuerySelector("input")!.HasAttribute("checked"));
+		Assert.False(Pane(page, "b").QuerySelector("input")!.HasAttribute("checked"));
+		Assert.Equal("Select b.mp4", Pane(page, "b").QuerySelector("input")!.GetAttribute("aria-label"));
+
+		Pane(page, "a").QuerySelector("input")!.Change(false);
+		Pane(page, "b").QuerySelector("input")!.Change(true);
+
+		Assert.Contains("on", Pane(page, "b").QuerySelector(".info")!.ClassList);
+		Assert.Equal(["b.mp4"], Names(page, ".file-row.on"));
+	}
+
+	[Fact]
+	public void Compare_EscapeClosesAndEndsPlayback() {
+		Guid group = Guid.NewGuid();
+		Seed("a.mp4", group);
+		Seed("b.mp4", group);
+		var page = RenderPage();
+		Click(page, "Compare");
+
+		page.Find("#compare-modal").KeyDown(" "); // the script's
+		Assert.Single(page.FindAll("#compare-modal"));
+		page.Find("#compare-modal").KeyDown("Escape");
+
+		Assert.Empty(page.FindAll("#compare-modal"));
+		Assert.Equal(1, Closed);
+		Click(page, "Compare");
+		Assert.Equal(2, Opened.Count);
+	}
+
+	[Fact]
+	public void Compare_WithoutConverting_DoesNotOfferIt() {
+		webSettings.ConvertForPlayback = false;
+		Guid group = Guid.NewGuid();
+		Seed("a.avi", group).Format = "mpeg4";
+		Seed("b.mp4", group).Format = "h264";
+		var page = RenderPage();
+
+		Click(page, "Compare");
+
+		var pair = Assert.Single(Opened)!;
+		Assert.False(pair.Converts);
+		Assert.Empty(pair.A.Methods);
+		Assert.Equal(["file", "repack"], pair.B.Methods.Select(m => m.How));
+	}
+
+	[Fact]
+	public void Compare_Pictures_HasNothingToPlay() {
+		Guid group = Guid.NewGuid();
+		foreach (string name in new[] { "a.jpg", "b.jpg" }) Seed(name, group).IsImage = true;
+		var page = RenderPage();
+
+		Click(page, "Compare");
+
+		Assert.Null(Assert.Single(Opened));
+		Assert.Empty(page.FindAll(".compare-play video, .compare-play .bar"));
+		Assert.Equal(2, page.FindAll(".compare-play .vid img[src*='/thumbnail/full?path=']").Count);
 	}
 
 	// === CSV export ===
@@ -688,8 +727,8 @@ public sealed class ResultsPageTests : BunitContext {
 		var page = RenderPage();
 		Click(page, "Compare");
 
-		page.FindAll(".compare-mode-tabs button").Single(b => b.TextContent == "Swipe").Click();
+		page.FindAll(".compare-pick button").Single(b => b.TextContent == "Swipe").Click();
 
-		Assert.Contains("active", page.FindAll(".compare-mode-tabs button").Single(b => b.TextContent == "Swipe").ClassName);
+		Assert.Equal("true", page.FindAll(".compare-pick button").Single(b => b.TextContent == "Swipe").GetAttribute("aria-pressed"));
 	}
 }
