@@ -134,6 +134,8 @@ public class OnnxEmbedderTests {
 		entry.Path = @"D:\media\recycle.mp4";
 		var store = new UnionEmbeddingStore();
 
+		// Other tests fill the shared pool up to its cap, where a returned frame is dropped.
+		while (FramePool.Shared.PooledCount > 0) FramePool.Shared.Rent();
 		int before = FramePool.Shared.PooledCount;
 		using (var pipeline = new EmbeddingPipeline(TestModels.TinyEmbedderPath, store, CancellationToken.None)) {
 			pipeline.SubmitFrame(entry, 1.0, PatternFrame(41));

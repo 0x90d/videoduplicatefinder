@@ -88,7 +88,9 @@ public class MarkNotAMatchTests {
 
 	static void SelectAllWithTheKeyboard(Window window, ListBox list) {
 		list.ContainerFromIndex(1)!.Focus(NavigationMethod.Tab);
-		window.KeyPressQwerty(PhysicalKey.A, OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control);
+		// Asked for as the app does: the headless platform keeps Ctrl+A on macOS too.
+		var selectAll = Avalonia.Application.Current!.PlatformSettings!.HotkeyConfiguration.SelectAll[0];
+		window.KeyPressQwerty(PhysicalKey.A, (RawInputModifiers)selectAll.KeyModifiers);
 		HeadlessUi.Pump();
 	}
 
