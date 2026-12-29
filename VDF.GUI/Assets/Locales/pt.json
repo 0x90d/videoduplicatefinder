@@ -841,6 +841,7 @@
 	"Comparer.KeepLeft": "Manter esquerda, marcar direita",
 	"Comparer.KeepRight": "Manter direita, marcar esquerda",
 	"Comparer.NotAMatch": "Não é duplicata",
+	"Comparer.SameFileMessage": "Os dois lados mostram o mesmo arquivo. Escolha primeiro dois arquivos diferentes.",
 	"Comparer.CheckedMessage": "Marcado: {0}",
 	"Comparer.NoMoreGroups": "Não há mais grupos — concluído.",
 	"Comparer.HintFrame": "quadro",

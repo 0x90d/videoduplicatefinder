@@ -841,6 +841,7 @@
 	"Comparer.KeepLeft": "الاحتفاظ باليسار، تحديد اليمين",
 	"Comparer.KeepRight": "الاحتفاظ باليمين، تحديد اليسار",
 	"Comparer.NotAMatch": "عدم تطابق",
+	"Comparer.SameFileMessage": "يعرض الجانبان الملف نفسه. اختر ملفين مختلفين أولاً.",
 	"Comparer.CheckedMessage": "تم التحديد: {0}",
 	"Comparer.NoMoreGroups": "لا توجد المزيد من المجموعات — لقد انتهيت.",
 	"Comparer.HintFrame": "إطار",

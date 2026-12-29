@@ -841,6 +841,7 @@
 	"Comparer.KeepLeft": "Garder à gauche, cocher à droite",
 	"Comparer.KeepRight": "Garder à droite, cocher à gauche",
 	"Comparer.NotAMatch": "Pas un doublon",
+	"Comparer.SameFileMessage": "Les deux côtés affichent le même fichier. Choisissez d'abord deux fichiers différents.",
 	"Comparer.CheckedMessage": "Coché : {0}",
 	"Comparer.NoMoreGroups": "Plus de groupes — terminé.",
 	"Comparer.HintFrame": "image",

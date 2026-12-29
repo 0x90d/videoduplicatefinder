@@ -59,7 +59,8 @@ namespace VDF.GUI.ViewModels {
 		public Bitmap? ImageA { get; set => this.RaiseAndSetIfChanged(ref field, value); }
 
 		public Bitmap? ImageB { get; set => this.RaiseAndSetIfChanged(ref field, value); }
-		public Bitmap? ImageSingle => ImageA ?? ImageB;
+		/// <summary>Shown under the left file's name, so never the right file's picture while the left one has none.</summary>
+		public Bitmap? ImageSingle => SelectedItemA is null ? ImageB : ImageA;
 
 		public ReadOnlyObservableCollection<CompareMode> CompareModes { get; }
 		readonly ObservableCollection<CompareMode> compareModes = new();
@@ -391,8 +392,8 @@ namespace VDF.GUI.ViewModels {
 					PanOffsetY = 0;
 				}
 			});
-			StepBothMinusCommand = ReactiveCommand.Create(() => { StepA--; StepB--; });
-			StepBothPlusCommand = ReactiveCommand.Create(() => { StepA++; StepB++; });
+			StepBothMinusCommand = ReactiveCommand.Create(() => StepBoth(-1));
+			StepBothPlusCommand = ReactiveCommand.Create(() => StepBoth(1));
 			SelectBasePositionCommand = ReactiveCommand.Create<FrameStripEntry>(entry => {
 				if (entry != null) BaseThumbnailIndex = entry.Index;
 			});
@@ -463,8 +464,19 @@ namespace VDF.GUI.ViewModels {
 		public bool IsLeftBest { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
 		public bool IsRightBest { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
 
+		void StepBoth(int frames) {
+			if (IsLoadingThumbnails) return; // each step reads the file, next to those being loaded
+			StepA += frames;
+			StepB += frames;
+		}
+
 		void ApplyDecision(CullingPairFlow.Decision decision) {
 			if (_pairFlow is null || Items.Count < 2 || _isMarking) return;
+			if (decision != CullingPairFlow.Decision.Skip && SelectedItemA != null && SelectedItemA == SelectedItemB) {
+				// The walk is still at the pair before: it would check a file that is not shown.
+				ShowMessage(App.Lang["Comparer.SameFileMessage"]);
+				return;
+			}
 			var step = _pairFlow.Advance(decision);
 
 			if (step.CheckIndex >= 0 && step.CheckIndex < Items.Count) {
@@ -663,8 +675,9 @@ namespace VDF.GUI.ViewModels {
 			}
 			else {
 				// While a group loads, the position kept from the one before counts for what is there.
-				ImageA = GetItemFrameSync(SelectedItemA, BaseThumbnailIndex, 0);
-				ImageB = GetItemFrameSync(SelectedItemB, BaseThumbnailIndex, 0);
+				int index = ShownIndex();
+				ImageA = GetItemFrameSync(SelectedItemA, index, 0);
+				ImageB = GetItemFrameSync(SelectedItemB, index, 0);
 			}
 
 			if (ShouldForceSingleView(SelectedCompareMode, SelectedItemA is not null, SelectedItemB is not null))
@@ -673,6 +686,15 @@ namespace VDF.GUI.ViewModels {
 			this.RaisePropertyChanged(nameof(ImageSingle));
 			UpdateFrameLabels();
 			Recalc();
+		}
+
+		/// <summary>The position both sides have a frame for: while a group loads, the one kept may be past it.</summary>
+		int ShownIndex() {
+			int index = BaseThumbnailIndex;
+			foreach (var item in new[] { SelectedItemA, SelectedItemB })
+				if (item is { Thumbnail: not null, Frames.Count: > 0 })
+					index = Math.Min(index, item.Frames.Count - 1);
+			return index;
 		}
 
 		Bitmap? GetItemFrameSync(LargeThumbnailDuplicateItem? item, int baseIdx, int step) {
@@ -692,7 +714,7 @@ namespace VDF.GUI.ViewModels {
 			_frameExtractCts = null;
 			IsExtractingFrame = false;
 
-			var baseIdx = BaseThumbnailIndex;
+			var baseIdx = ShownIndex();
 			var itemA = SelectedItemA;
 			var itemB = SelectedItemB;
 			var stepA = StepA;
@@ -726,7 +748,7 @@ namespace VDF.GUI.ViewModels {
 				ReferenceEquals(_frameExtractCts, cts) &&
 				ReferenceEquals(SelectedItemA, itemA) &&
 				ReferenceEquals(SelectedItemB, itemB) &&
-				BaseThumbnailIndex == baseIdx &&
+				ShownIndex() == baseIdx &&
 				StepA == stepA &&
 				StepB == stepB;
 
