@@ -793,12 +793,6 @@ namespace VDF.Core {
 			ResolveScanPathSpellings();
 			DatabaseUtils.LoadDatabase();
 			QuarantineCrashSuspects();
-			if (DatabaseUtils.DbVersion < 2) {
-				// Legacy 16x16 gray data cannot produce pHashes — neither the pHash mode
-				// nor the combined mode (#842) can run on it.
-				Settings.UsePHashing = false;
-				Settings.CombineGrayscaleAndPHash = false;
-			}
 
 			int prunedSpellings = PruneStaleSpellings();
 			if (prunedSpellings > 0)

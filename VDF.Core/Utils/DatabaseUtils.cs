@@ -186,10 +186,6 @@ namespace VDF.Core.Utils {
 			if (cleared > 0)
 				Logger.Instance.Info($"Image hash migration: cleared cached hashes of {cleared:N0} image(s) — they will be re-hashed with the FFmpeg pipeline on the next scan.");
 		}
-		internal static void Create16x16Database() {
-			DbWrapper.Version = 1;
-			SaveDatabase();
-		}
 		internal static void CleanupDatabase(bool preserveDeletedContentMemory = false) {
 			int oldCount = Database.Count;
 			var st = Stopwatch.StartNew();

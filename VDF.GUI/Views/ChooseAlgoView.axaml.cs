@@ -10,6 +10,9 @@ using VDF.GUI.Utils;
 namespace VDF.GUI.Views;
 
 public partial class ChooseAlgoView : Window {
+	/// <summary>Index of the last page: folders, then basic settings. Both are optional.</summary>
+	const int LastStep = 1;
+
 	public static readonly StyledProperty<int> StepIndexProperty =
 		AvaloniaProperty.Register<ChooseAlgoView, int>(nameof(StepIndex));
 
@@ -19,7 +22,6 @@ public partial class ChooseAlgoView : Window {
 	}
 
 	Button? backButton;
-	Button? skipButton;
 	Button? nextButton;
 	Button? finishButton;
 	ListBox? includesListBox;
@@ -28,7 +30,6 @@ public partial class ChooseAlgoView : Window {
 		InitializeComponent();
 		DataContext = this;
 		backButton = this.FindControl<Button>("ButtonBack");
-		skipButton = this.FindControl<Button>("ButtonSkip");
 		nextButton = this.FindControl<Button>("ButtonNext");
 		finishButton = this.FindControl<Button>("ButtonFinish");
 		includesListBox = this.FindControl<ListBox>("ListboxOnboardingIncludes");
@@ -51,13 +52,12 @@ public partial class ChooseAlgoView : Window {
 	}
 
 	void UpdateStepControls() {
-		if (backButton == null || skipButton == null || nextButton == null || finishButton == null)
+		if (backButton == null || nextButton == null || finishButton == null)
 			return;
 
 		backButton.IsVisible = StepIndex > 0;
-		skipButton.IsVisible = StepIndex > 0;
-		nextButton.IsVisible = StepIndex < 2;
-		finishButton.IsVisible = StepIndex >= 2;
+		nextButton.IsVisible = StepIndex < LastStep;
+		finishButton.IsVisible = StepIndex >= LastStep;
 	}
 
 	void DragOver(object? sender, DragEventArgs e) {
@@ -111,7 +111,7 @@ public partial class ChooseAlgoView : Window {
 	}
 
 	void Next_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) {
-		StepIndex = Math.Min(2, StepIndex + 1);
+		StepIndex = Math.Min(LastStep, StepIndex + 1);
 	}
 
 	void Skip_Click(object? sender, Avalonia.Interactivity.RoutedEventArgs e) {
