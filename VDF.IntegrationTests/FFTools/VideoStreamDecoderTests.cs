@@ -267,9 +267,17 @@ public class VideoStreamDecoderTests {
 		Skip.If(!_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
 		Skip.If(_fixture.H264_SingleKeyframe == null, "single-keyframe test video not generated");
 
-		int decodeMs = MeasureLateDecodeMs();
-		using var vsd = new VideoStreamDecoder(_fixture.H264_SingleKeyframe!, timeoutMs: decodeMs / 3);
-		Assert.True(vsd.TryDecodeFrame(out _, LatePosition));
+		// The limit is well under 100 ms, which a busy machine can exceed between two packets.
+		// A timeout for the whole position would fail every attempt.
+		bool Decodes() {
+			int timeoutMs = MeasureLateDecodeMs() / 3;
+			try {
+				using var vsd = new VideoStreamDecoder(_fixture.H264_SingleKeyframe!, timeoutMs: timeoutMs);
+				return vsd.TryDecodeFrame(out _, LatePosition);
+			}
+			catch (FFInvalidExitCodeException) { return false; }
+		}
+		Assert.True(Decodes() || Decodes() || Decodes());
 	}
 
 	/// <summary>

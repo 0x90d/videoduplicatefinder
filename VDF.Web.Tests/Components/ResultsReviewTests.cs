@@ -100,6 +100,40 @@ public sealed class ResultsReviewTests : BunitContext {
 	}
 
 	[Fact]
+	public void MinimumSimilarity_ShowsOnlyTheGroupsThatAreSimilarEnough() {
+		// Pairs that are 99%, 95% and 80% alike.
+		scan.Results.Set(new[] { 0.01f, 0.05f, 0.2f }.SelectMany((difference, n) => {
+			Guid group = Guid.NewGuid();
+			return new[] { ("large", 2000), ("small", 1000) }.Select(f =>
+				new DuplicateItem(ScanServiceTests.MakeEntry("x.mp4"), difference, group, DuplicateFlags.None) {
+					Path = folder.In($"{n:000}-{f.Item1}.mp4"), SizeLong = f.Item2
+				});
+		}), new DateTimeOffset(2026, 12, 28, 21, 40, 0, TimeSpan.Zero));
+		var page = Render<Results>();
+		Assert.Equal(3, page.FindAll(".group").Count);
+
+		page.Find("#min-similarity").Input("90");
+		Assert.Equal(2, page.FindAll(".group").Count);
+		Assert.StartsWith("2 groups \u00b7 4 files", Text(page.Find(".tools .count")));
+
+		// The menu acts on what the filter shows, as it does with the path filter.
+		Click(page, KeepLargest, "#select-menu");
+		Assert.StartsWith("2 files selected", Text(page.Find(".action-bar")));
+
+		page.Find("#min-similarity").Input("");
+		Assert.Equal(3, page.FindAll(".group").Count);
+
+		page.Find("#min-similarity").Input("99.5");
+		Assert.False(page.Find("#min-similarity").HasAttribute("value"));
+		Assert.Contains("No group matches the filter.", page.Markup);
+
+		string before = page.Find("#min-similarity").OuterHtml;
+		Click(page, "Show all groups");
+		Assert.Equal(3, page.FindAll(".group").Count);
+		Assert.NotEqual(before, page.Find("#min-similarity").OuterHtml); // another field, so an empty one
+	}
+
+	[Fact]
 	public void PrerenderedCopy_EndsWithoutCallingScripts() {
 		// It is made and thrown away before there is a browser, so OnAfterRender never ran.
 		var copy = new Results();
@@ -292,7 +326,7 @@ public sealed class ResultsReviewTests : BunitContext {
 		page.FindAll(".file-row").Single(r => r.QuerySelector(".file-name")!.TextContent == other)
 			.QuerySelectorAll(".row-menu button").Single(b => b.TextContent == "Compare with best").Click();
 
-		Assert.Equal([best, other], page.FindAll(".compare-pane-label").Select(l => l.TextContent));
+		Assert.Equal([best, other], page.FindAll(".compare-play .info .n").Select(l => l.TextContent.Trim()));
 	}
 
 	// === Progress ===
@@ -333,6 +367,21 @@ public sealed class ResultsReviewTests : BunitContext {
 		scan.Engine.Raise("ScanDone");
 		Assert.Empty(page.FindAll(".steps"));
 		Assert.Contains("No duplicates found", page.Find(".done-msg").TextContent);
+	}
+
+	/// <summary>Building the file list has no total yet; the page showed nothing at all for as long as it took (#1002).</summary>
+	[Fact]
+	public void Progress_WhileTheFileListIsBuilt_CountsTheFilesFound() {
+		scan.ScanBegins();
+		var page = Render<ScanPage>();
+
+		Report("building file list", 1240, 0);
+		Assert.Contains("1,240 files found", page.Find(".numbers").TextContent);
+		Assert.Equal("film.mp4 (building file list)", page.Find(".file-folder").TextContent);
+		Assert.Equal("0", page.Find(".progress-bar-track").GetAttribute("aria-valuenow"));
+
+		Report("", 0, 4960);
+		Assert.DoesNotContain("found", page.Find(".numbers").TextContent);
 	}
 
 	[Fact]

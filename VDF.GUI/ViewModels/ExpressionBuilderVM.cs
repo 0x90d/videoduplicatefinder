@@ -43,6 +43,8 @@ namespace VDF.GUI.ViewModels {
 			sb.AppendLine($"Example: item.{nameof(DuplicateItem.Path)}.Contains(\"imageFolder\")");
 			sb.AppendLine($"Example: item.{nameof(DuplicateItem.Duration)}.{nameof(TimeSpan.Minutes)} > 15");
 			sb.AppendLine($"Example: Regex.IsMatch(item.{nameof(DuplicateItem.Path)}, \"S\\\\d+E\\\\d+\")");
+			sb.AppendLine($"Example: !item.{nameof(DuplicateItem.IsBestQuality)} && item.{nameof(DuplicateItem.Path)}.Contains(\"Downloads\")");
+			sb.AppendLine($"{nameof(DuplicateItem.IsBestQuality)} and {nameof(DuplicateItem.IsBestCodec)} follow the order set in 'Check lowest quality'.");
 			sb.AppendLine("Note: Expression uses 'Dynamic Expresso' library which understands C# syntax");
 
 			AvailableProperties = sb.ToString();

@@ -147,6 +147,103 @@ public class PartialClipCacheTests : IDisposable {
 		Assert.Equal(0, second.computed);
 	}
 
+	/// <summary>A HashSet hands freed slots out last-in first-out, so this swaps the order the pass sees.</summary>
+	static void SwapInDatabase(FileEntry a, FileEntry b) {
+		var before = DatabaseUtils.Database.Where(e => e == a || e == b).ToList();
+		foreach (var e in before)
+			DatabaseUtils.Database.Remove(e);
+		foreach (var e in before)
+			DatabaseUtils.Database.Add(e);
+		Assert.NotEqual(before, DatabaseUtils.Database.Where(e => e == a || e == b).ToList());
+	}
+
+	/// <summary>Equally long videos have no natural order, but the cache stores pairs by direction.</summary>
+	[Fact]
+	public void EqualDurations_KeepTheCachedMatchWhenTheDatabaseOrderChanges() {
+		var a = Add("a", "a.mp4", 100, SourceFp);
+		var b = Add("b", "b.mp4", 100, SourceFp[..]);
+		var first = Run();
+		Assert.Equal(2, first.result.Count);
+
+		SwapInDatabase(a, b);
+
+		var second = Run();
+		Assert.Equal(0, second.computed);
+		Assert.Equal(first.result, second.result);
+	}
+
+	/// <summary>Caches written before equally long videos had a fixed order can hold a pair the other way round.</summary>
+	[Fact]
+	public void EqualDurations_StoredTheOtherWayRound_AreStillFound() {
+		var a = Add("a", "a.mp4", 100, SourceFp);
+		var b = Add("b", "b.mp4", 100, SourceFp[..]);
+		var expected = Run();
+		Assert.Equal(2, expected.result.Count);
+
+		var settings = NewEngine().Settings;
+		var key = new PartialClipCache.SettingsKey((float)settings.PartialClipSimilarityThreshold, settings.PartialClipMinRatio, (int)settings.FolderMatchMode, settings.SameFolderDepth);
+		PartialClipCache.Save(CacheFile, key, PartialClipCache.BuildIdentities([b, a]), [(0, 1, 1f, 0.5)], [(0, 1)]);
+
+		var cache = PartialClipCache.Load(CacheFile, key, PartialClipCache.BuildIdentities([a, b]), out _);
+		Assert.True(cache.TryGetMatch(0, 1, out var match));
+		Assert.Equal((1f, 0d), match); // a clip that starts later in the other file starts before this one
+		Assert.True(cache.IsOpenNearMiss(0, 1));
+
+		PartialClipCache.Save(CacheFile, key, PartialClipCache.BuildIdentities([b, a]), [(0, 1, 1f, 0)], []);
+		var rescan = Run();
+		Assert.Equal(0, rescan.computed);
+		Assert.Equal(expected.result, rescan.result);
+	}
+
+	/// <summary>Only the longer fingerprint can be the source, whichever file the database lists first.</summary>
+	[Fact]
+	public void EqualDurations_WithFingerprintsABlockApart_AreComparedInAnyOrder() {
+		var a = Add("a", "a.mp4", 100, SourceFp);
+		var b = Add("b", "b.mp4", 100, SourceFp[..^1]);
+		var first = RunWithoutCache();
+
+		SwapInDatabase(a, b);
+
+		Assert.Equal(2, first.result.Count);
+		Assert.Equal(first.result, RunWithoutCache().result);
+	}
+
+	[Fact]
+	public void SummaryLog_CountsEveryPair_ComputedOrReused() {
+		AddBasicLibrary();
+		var messages = new List<string>();
+		void Collect(LogEntry entry) {
+			lock (messages)
+				messages.Add(entry.Message);
+		}
+
+		Logger.Instance.LogEntryAdded += Collect;
+		try {
+			Run();
+			lock (messages) {
+				Assert.Contains(messages, m => m.Contains("checked 3 pair(s)"));
+				messages.Clear();
+			}
+
+			Run();
+			lock (messages) {
+				Assert.Contains(messages, m => m.Contains("reused 3 of 3 pair result(s)"));
+				Assert.Contains(messages, m => m.Contains("checked 3 pair(s)"));
+				messages.Clear();
+			}
+
+			Add("d", "clip2.mp4", 20, SourceFp[5..7]);
+			Run();
+			lock (messages) {
+				Assert.Contains(messages, m => m.Contains("reused 3 of 6 pair result(s)"));
+				Assert.Contains(messages, m => m.Contains("checked 6 pair(s)"));
+			}
+		}
+		finally {
+			Logger.Instance.LogEntryAdded -= Collect;
+		}
+	}
+
 	[Fact]
 	public void NewEntry_OnlyComparesPairsInvolvingIt() {
 		AddBasicLibrary();
@@ -446,13 +543,13 @@ public class PartialClipCacheTests : IDisposable {
 
 	/// <summary>Written byte by byte: the file must load with everything in it, whatever this version writes.</summary>
 	[Fact]
-	public void CacheFileOfVersion3_LoadsCompletely() {
+	public void CacheFileOfVersion4_LoadsCompletely() {
 		AddBasicLibrary();
 		var videos = added.OrderByDescending(e => e.mediaInfo!.Duration).ToList(); // source, other, clip
 		var settings = NewEngine().Settings;
 		using (var w = new BinaryWriter(File.Create(CacheFile))) {
 			w.Write(0x43435056);
-			w.Write(3);
+			w.Write(4);
 			w.Write((float)settings.PartialClipSimilarityThreshold);
 			w.Write(settings.PartialClipMinRatio);
 			w.Write((int)settings.FolderMatchMode);
@@ -518,9 +615,9 @@ public class PartialClipCacheTests : IDisposable {
 		Assert.False(loaded.TryGetMatch(1, 2, out _) || loaded.IsOpenNearMiss(1, 3));
 	}
 
-	/// <summary>Which of two equally long files is the source depends on their order in the database.</summary>
+	/// <summary>A finished source was only compared with the files after it.</summary>
 	[Fact]
-	public void EquallyLongFilesInAnotherOrder_AreComparedAgain() {
+	public void InterruptedComparisonInAnotherOrder_IsComparedAgain() {
 		var ids = new[] { "a", "b", "c" }.Select(n => new PartialClipCache.Identity(n, 1, 5, n == "c" ? 10 : 20)).ToArray();
 		var key = new PartialClipCache.SettingsKey(0.8f, 0.1, 0, 1);
 		PartialClipCache.Load(CacheFile, key, ids, out _).SaveInterrupted(InterruptedFile, key, new[] { true, false, true },

@@ -16,6 +16,7 @@
   "Log.CrashQuarantine": "上一个会话在处理“{0}”时崩溃。该文件已被标记并将被跳过；如需重试，请在设置中启用“始终重试失败的采样”。",
   "Log.SessionScan": "扫描",
   "Log.SessionCompare": "比较",
+  "Scan.Stage.BuildingFileList": "构建文件列表",
   "Scan.Stage.Probing": "读取元数据",
   "Scan.Stage.SamplingFrames": "采样帧",
   "Scan.Stage.AudioFingerprint": "音频指纹",

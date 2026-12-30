@@ -16,6 +16,7 @@
   "Log.CrashQuarantine": "تعطلت جلسة سابقة أثناء معالجة '{0}'. تم وضع علامة على الملف وسيتم تخطيه من الآن فصاعدًا؛ فعّل 'إعادة محاولة أخذ العينات الفاشلة دائماً' في الإعدادات لإعادة المحاولة.",
   "Log.SessionScan": "فحص",
   "Log.SessionCompare": "مقارنة",
+  "Scan.Stage.BuildingFileList": "إنشاء قائمة الملفات",
   "Scan.Stage.Probing": "فحص البيانات الوصفية",
   "Scan.Stage.SamplingFrames": "أخذ عينات من الإطارات",
   "Scan.Stage.AudioFingerprint": "البصمة الصوتية",

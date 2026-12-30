@@ -75,12 +75,12 @@ public class DenseEmbeddingStoreTests : IDisposable {
 	}
 
 	[Fact]
-	public void RekeyToDatabaseSpellings_MakesTheRecordFindableBeforeAnySave() {
+	public void RekeyToDatabase_MakesTheRecordFindableBeforeAnySave() {
 		var record = Record(1);
 		var store = new DenseEmbeddingStore();
 		store.Put(@"D:\media\a.mp4", record);
 
-		store.RekeyToDatabaseSpellings(new HashSet<string>(new[] { @"D:\Media\a.mp4" }, StringComparer.Ordinal));
+		store.RekeyToDatabase(new HashSet<string>(new[] { @"D:\Media\a.mp4" }, StringComparer.Ordinal), Array.Empty<FileEntry>());
 
 		Assert.True(store.TryGet(@"D:\Media\a.mp4", record.FileSize, record.MTimeUtcTicks, out _));
 		Assert.False(store.TryGet(@"D:\Media\a.mp4", record.FileSize + 1, record.MTimeUtcTicks, out _));

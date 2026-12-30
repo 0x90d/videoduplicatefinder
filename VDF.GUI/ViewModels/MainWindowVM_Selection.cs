@@ -92,12 +92,16 @@ namespace VDF.GUI.ViewModels {
 							.Select(g => g.ToList())
 							.ToList();
 
-			var (partialMatches, fullGroups) = PartitionExpressionMatches(groups, interpreter);
+			// Both depend on the settings and on which files are shown, so they are worked out here.
+			if (expression.Contains(nameof(DuplicateItem.IsBestQuality)) || expression.Contains(nameof(DuplicateItem.IsBestCodec)))
+				MarkBestForExpression(groups, ActiveQualityCriteria, SettingsFile.Instance.PreferredCodecs, d => d.IsTombstone);
+
+			var (partialMatches, fullGroups) = PartitionExpressionMatches(groups, interpreter, d => d.IsTombstone);
 
 			bool includeFullGroups = false;
 			if (fullGroups.Count > 0) {
 				var examplePath = fullGroups[0][0].ItemInfo.Path;
-				var message = $"There are groups where all items match your expression, for example '{examplePath}'.{Environment.NewLine}{Environment.NewLine}Do you want to have all items checked (Yes)? Or do you want to have NO items in these groups checked (No)?";
+				var message = $"There are groups where all items that still exist match your expression, for example '{examplePath}'.{Environment.NewLine}{Environment.NewLine}Do you want to have all items checked (Yes)? Or do you want to have NO items in these groups checked (No)?";
 
 				var dialogResult = await MessageBoxService.Show(message, MessageBoxButtons.Yes | MessageBoxButtons.No);
 				includeFullGroups = dialogResult == MessageBoxButtons.Yes;
@@ -115,21 +119,28 @@ namespace VDF.GUI.ViewModels {
 		/// <summary>
 		/// Pure partition of the expression's matches: items from groups where only SOME
 		/// members match are checked unconditionally; groups where ALL members match are
-		/// returned separately so the caller can apply the ask-once policy.
+		/// returned separately so the caller can apply the ask-once policy. So are groups in
+		/// which only "already deleted" entries do not match: no copy would be left there either.
 		/// </summary>
 		internal static (List<DuplicateItemVM> PartialMatches, List<List<DuplicateItemVM>> FullGroups) PartitionExpressionMatches(
-			IReadOnlyList<List<DuplicateItemVM>> groups, Func<DuplicateItem, bool> interpreter) {
+			IReadOnlyList<List<DuplicateItemVM>> groups, Func<DuplicateItem, bool> interpreter,
+			Func<DuplicateItemVM, bool>? isTombstone = null) {
 			var evaluated = groups
 							.AsParallel()
 							.AsOrdered()
-							.Select(group => (Items: group, Matches: group.Where(item => interpreter(item.ItemInfo)).ToList()))
+							.Select(group => {
+								var matches = group.Where(item => interpreter(item.ItemInfo)).ToList();
+								bool full = matches.Count > 0 && (matches.Count == group.Count ||
+									isTombstone != null && group.Except(matches).All(isTombstone));
+								return (Full: full, Matches: matches);
+							})
 							.ToList();
 			var partial = new List<DuplicateItemVM>();
 			var full = new List<List<DuplicateItemVM>>();
-			foreach (var (items, matches) in evaluated) {
+			foreach (var (isFull, matches) in evaluated) {
 				if (matches.Count == 0)
 					continue;
-				if (matches.Count == items.Count)
+				if (isFull)
 					full.Add(matches);
 				else
 					partial.AddRange(matches);
@@ -139,11 +150,7 @@ namespace VDF.GUI.ViewModels {
 
 		public ReactiveCommand<Unit, Unit> CheckWhenIdenticalCommand => ReactiveCommand.Create(() => {
 			using var undoBatch = BeginSelectionUndoBatch();
-			ForEachGroupCluster(ScopedDuplicates(), (d, first) => d.EqualsFull(first), (first, cluster) => {
-				foreach (var dup in cluster)
-					dup.Checked = true;
-				first.Checked = false;
-			});
+			CheckAllButOne(ScopedDuplicates(), (d, first) => d.EqualsFull(first), c => c[0], d => d.IsTombstone);
 		});
 
 		public ReactiveCommand<Unit, Unit> CheckWhenIdenticalButSizeCommand => ReactiveCommand.Create(() => {
@@ -181,25 +188,26 @@ namespace VDF.GUI.ViewModels {
 
 		public ReactiveCommand<Unit, Unit> CheckOldestCommand => ReactiveCommand.Create(() => {
 			using var undoBatch = BeginSelectionUndoBatch();
-			ForEachGroupCluster(ScopedDuplicates(), (d, first) => d.EqualsButQuality(first), (first, cluster) => {
-				cluster.Add(first);
-				cluster = cluster.OrderByDescending(s => s.ShownDate).ToList();
-				cluster[0].Checked = false;
-				for (int i = 1; i < cluster.Count; i++)
-					cluster[i].Checked = true;
-			});
+			CheckAllButOne(ScopedDuplicates(), (d, first) => d.EqualsButQuality(first), c => c.MaxBy(d => d.ShownDate)!, d => d.IsTombstone);
 		});
 
 		public ReactiveCommand<Unit, Unit> CheckNewestCommand => ReactiveCommand.Create(() => {
 			using var undoBatch = BeginSelectionUndoBatch();
-			ForEachGroupCluster(ScopedDuplicates(), (d, first) => d.EqualsButQuality(first), (first, cluster) => {
-				cluster.Add(first);
-				cluster = cluster.OrderBy(s => s.ShownDate).ToList();
-				cluster[0].Checked = false;
-				for (int i = 1; i < cluster.Count; i++)
-					cluster[i].Checked = true;
-			});
+			CheckAllButOne(ScopedDuplicates(), (d, first) => d.EqualsButQuality(first), c => c.MinBy(d => d.ShownDate)!, d => d.IsTombstone);
 		});
+
+		/// <summary>
+		/// Checks every file of a cluster but the one <paramref name="pick"/> keeps, which is never an
+		/// "already deleted" entry while another file still exists.
+		/// </summary>
+		internal static void CheckAllButOne(IEnumerable<DuplicateItemVM> scoped, Func<DuplicateItemVM, DuplicateItemVM, bool> belongsToCluster,
+				Func<List<DuplicateItemVM>, DuplicateItemVM> pick, Func<DuplicateItemVM, bool> isTombstone) =>
+			ForEachGroupCluster(scoped, belongsToCluster, (first, cluster) => {
+				cluster.Insert(0, first);
+				var keep = QualityRanker.PickExisting(cluster, pick, isTombstone);
+				foreach (var dup in cluster)
+					dup.Checked = !ReferenceEquals(dup, keep);
+			});
 
 		public ReactiveCommand<Unit, Unit> CheckLowestQualityCommand => ReactiveCommand.CreateFromTask(async () => {
 			var dlg = new QualityOrderDialog();
@@ -207,24 +215,14 @@ namespace VDF.GUI.ViewModels {
 			if (result == null || result.Order.Count == 0) return;
 			QualityCriteriaOrder = result.Order;
 			SettingsFile.Instance.QualityCriteriaDisabled = result.Disabled;
+			SettingsFile.Instance.PreferredCodecs = result.Codecs;
 			// The BEST badges and the green size follow the new order at once.
 			RebuildResultsList();
 
 			using var undoBatch = BeginSelectionUndoBatch();
 			var criteria = ActiveQualityCriteria.ToList();
-			ForEachGroupCluster(ScopedDuplicates(), (d, first) => d.EqualsButQuality(first), (first, cluster) => {
-				cluster.Insert(0, first);
-
-				var keep = VDF.Core.Utils.QualityRanker.PickKeeper(
-					cluster,
-					criteria,
-					d => d.ItemInfo.IsImage);
-
-				keep.Checked = false;
-				for (int i = 0; i < cluster.Count; i++)
-					if (cluster[i].ItemInfo.Path != keep.ItemInfo.Path)
-						cluster[i].Checked = true;
-			});
+			CheckAllButOne(ScopedDuplicates(), (d, first) => d.EqualsButQuality(first),
+				c => QualityRanker.PickKeeper(c, criteria, d => d.ItemInfo.IsImage), d => d.IsTombstone);
 		});
 
 		public ReactiveCommand<Unit, Unit> CheckMissingFilesCommand => ReactiveCommand.Create(() => {
@@ -473,7 +471,7 @@ namespace VDF.GUI.ViewModels {
 
 		internal void RunCustomSelection(CustomSelectionData data) {
 			var visibleItems = ScopedDuplicates().Where(x => x.IsVisibleInFilter).ToList();
-			var plan = ComputeCustomSelection(visibleItems, data);
+			var plan = ComputeCustomSelection(visibleItems, data, d => d.IsTombstone);
 
 			using var undoBatch = BeginSelectionUndoBatch();
 			foreach (var keeper in plan.Keepers)
@@ -493,9 +491,12 @@ namespace VDF.GUI.ViewModels {
 		/// matched - when the criteria matched only a subset, all matched items are
 		/// checked and the unmatched members are the survivors. (The reference item used
 		/// to be inserted twice and re-checked by the i&gt;=1 loop, so the intended
-		/// keeper was checked along with everything else.)
+		/// keeper was checked along with everything else.) An "already deleted" entry neither
+		/// is the keeper nor counts as a survivor while a matched file still exists.
 		/// </summary>
-		internal static CustomSelectionPlan ComputeCustomSelection(IReadOnlyList<DuplicateItemVM> visibleItems, CustomSelectionData data) {
+		internal static CustomSelectionPlan ComputeCustomSelection(IReadOnlyList<DuplicateItemVM> visibleItems, CustomSelectionData data,
+				Func<DuplicateItemVM, bool>? isTombstone = null) {
+			isTombstone ??= _ => false;
 			HashSet<Guid>? groupsWithChecked = null;
 			if (data.IgnoreGroupsWithCheckedItems) {
 				groupsWithChecked = new();
@@ -508,11 +509,7 @@ namespace VDF.GUI.ViewModels {
 			string[] pathContains = data.PathContains.Select(EscapeWildcardBackslashes).ToArray();
 			string[] pathNotContains = data.PathNotContains.Select(EscapeWildcardBackslashes).ToArray();
 
-			Dictionary<Guid, int> visibleGroupSize = new();
-			foreach (var item in visibleItems) {
-				visibleGroupSize.TryGetValue(item.ItemInfo.GroupId, out int size);
-				visibleGroupSize[item.ItemInfo.GroupId] = size + 1;
-			}
+			var visibleByGroup = visibleItems.ToLookup(item => item.ItemInfo.GroupId);
 
 			Dictionary<Guid, List<DuplicateItemVM>> matchedByGroup = new();
 			List<Guid> groupOrder = new();
@@ -550,7 +547,7 @@ namespace VDF.GUI.ViewModels {
 					cluster = cluster.OrderByDescending(s => s.ShownDate).ToList();
 					break;
 				default:
-					if (data.IdenticalSelection == 0 && cluster.Count < visibleGroupSize[groupId]) {
+					if (data.IdenticalSelection == 0 && !visibleByGroup[groupId].Except(cluster).All(isTombstone)) {
 						// Partial match: the unmatched members are the keepers. A group
 						// whose only matching member was the filter target used to
 						// select nothing here, which was the 2024 single-match report.
@@ -562,9 +559,9 @@ namespace VDF.GUI.ViewModels {
 					break;
 				}
 
-				plan.Keepers.Add(cluster[0]);
-				for (int i = 1; i < cluster.Count; i++)
-					plan.ToCheck.Add(cluster[i]);
+				var keeper = QualityRanker.PickExisting(cluster, c => c[0], isTombstone);
+				plan.Keepers.Add(keeper);
+				plan.ToCheck.AddRange(cluster.Where(d => !ReferenceEquals(d, keeper)));
 			}
 			return plan;
 		}

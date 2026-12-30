@@ -61,6 +61,8 @@
 
 @if (Scan.IsBusy && Scan.Steps is { } steps) {
     var progress = Scan.LastProgress is { Max: > 0 } last ? last : null;
+    // While the file list is built nobody knows the total: the files found so far count up.
+    var listing = Scan.State == ScanState.Scanning && Scan.LastProgress is { Max: 0 } found ? found : null;
     int percent = progress == null ? 0 : (int)Math.Min(100, 100L * progress.Current / progress.Max);
     <div class="scan-progress">
         <h2>@(Scan.IsPaused ? "Paused" : Scan.State == ScanState.Scanning ? "Analyzing" : "Comparing")</h2>
@@ -70,10 +72,11 @@
         </div>
         <div class="numbers">
             @* A step of one part has nothing to count. *@
-            <span>@(progress is { Max: > 1 } ? $"{ResultText.Number(Math.Min(progress.Current, progress.Max))} of {ResultText.Count(progress.Max, steps.Unit)}" : "")</span>
+            <span>@(progress is { Max: > 1 } ? $"{ResultText.Number(Math.Min(progress.Current, progress.Max))} of {ResultText.Count(progress.Max, steps.Unit)}" : listing != null ? $"{ResultText.Count(listing.Current, "file")} found" : "")</span>
             <span>@(Scan.IsPaused ? "Nothing is lost while paused" : ResultText.Remaining(progress?.Remaining ?? TimeSpan.Zero))</span>
         </div>
-        <p class="file-folder" title="@progress?.CurrentFile">@progress?.CurrentFile@(Scan.State == ScanState.Scanning && !string.IsNullOrEmpty(progress?.CurrentStage) ? $" ({progress.CurrentStage})" : "")</p>
+        @{ var current = progress ?? listing; }
+        <p class="file-folder" title="@current?.CurrentFile">@current?.CurrentFile@(Scan.State == ScanState.Scanning && !string.IsNullOrEmpty(current?.CurrentStage) ? $" ({current.CurrentStage})" : "")</p>
         <ol class="steps">
             @{ bool next = false; }
             @foreach (var step in steps.All) {

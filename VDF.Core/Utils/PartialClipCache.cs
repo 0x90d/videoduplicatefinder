@@ -39,10 +39,11 @@ namespace VDF.Core.Utils {
 		/// Bump whenever <see cref="ScanEngine.SlidingWindowCompare"/>, the pair prefilters in
 		/// <see cref="ScanEngine.ScanForPartialDuplicates"/>, the near-miss check
 		/// (<see cref="ScanEngine.PartialClipNearMissSimilarity"/>,
-		/// <see cref="ScanEngine.CompareShiftedFingerprints"/>) or the shared candidate loop change
+		/// <see cref="ScanEngine.CompareShiftedFingerprints"/>), the folder check
+		/// (<see cref="ScanEngine.SameFolderAtDepth"/>) or the shared candidate loop change
 		/// behaviour: cached results from the old behaviour would otherwise be reused.
 		/// </summary>
-		internal const int FormatVersion = 3;
+		internal const int FormatVersion = 4;
 
 		const int Magic = 0x43435056; // "VPCC"
 		internal const string FileName = "PartialClipCache.bin";
@@ -107,14 +108,14 @@ namespace VDF.Core.Utils {
 		internal bool IsOpenNearMiss(int sourceIdx, int clipIdx) => openNearMisses.Contains(PairKey(sourceIdx, clipIdx));
 
 		/// <summary>Maps a stored comparison onto the current files.</summary>
-		void Add(Comparison comparison) {
+		/// <param name="complete">Every source was compared, so a pair is known whichever of the two came first.</param>
+		void Add(Comparison comparison, bool complete) {
 			var mapped = new int[comparison.Files.Length]; // stored index -> current index, -1 when gone
 			var isHeld = new bool[current.Length];
 			int last = -1;
 			for (int k = 0; k < mapped.Length; k++) {
-				// Files of equal length may have changed places. The pair is then compared the other way
-				// round, which is another result, so a file out of order does not count.
-				if (currentIndex.TryGetValue(comparison.Files[k], out int idx) && idx > last) {
+				// "Compared with every file after it" only holds in the order it was compared in.
+				if (currentIndex.TryGetValue(comparison.Files[k], out int idx) && (complete || idx > last)) {
 					mapped[k] = last = idx;
 					isHeld[idx] = true;
 				}
@@ -125,10 +126,10 @@ namespace VDF.Core.Utils {
 			bool IsNew(int si, int ci) => mapped[si] >= 0 && mapped[ci] >= 0 && comparison.SourceDone[si] && !IsCompared(mapped[si], mapped[ci]);
 			foreach (var m in comparison.Matches)
 				if (IsNew(m.sourceIdx, m.clipIdx))
-					matches[PairKey(mapped[m.sourceIdx], mapped[m.clipIdx])] = (m.sim, m.offsetSec);
+					matches[OrderedPairKey(mapped[m.sourceIdx], mapped[m.clipIdx])] = (m.sim, mapped[m.sourceIdx] < mapped[m.clipIdx] ? m.offsetSec : 0);
 			foreach (var m in comparison.OpenNearMisses)
 				if (IsNew(m.sourceIdx, m.clipIdx))
-					openNearMisses.Add(PairKey(mapped[m.sourceIdx], mapped[m.clipIdx]));
+					openNearMisses.Add(OrderedPairKey(mapped[m.sourceIdx], mapped[m.clipIdx]));
 
 			ulong bit = 1UL << comparisonCount++;
 			int lastMissing = Array.LastIndexOf(isHeld, false);
@@ -144,6 +145,12 @@ namespace VDF.Core.Utils {
 		}
 
 		static long PairKey(int sourceIdx, int clipIdx) => ((long)sourceIdx << 32) | (uint)clipIdx;
+
+		/// <summary>
+		/// The source always comes first in the scan's order. Only equally long videos can be stored the
+		/// other way round: earlier versions took them in the order of the database.
+		/// </summary>
+		static long OrderedPairKey(int a, int b) => PairKey(Math.Min(a, b), Math.Max(a, b));
 
 		internal static string FilePath => System.IO.Path.Combine(DatabaseUtils.GetDatabaseFolderPath(), FileName);
 		internal static string InterruptedFilePath => System.IO.Path.Combine(DatabaseUtils.GetDatabaseFolderPath(), InterruptedFileName);
@@ -210,7 +217,7 @@ namespace VDF.Core.Utils {
 				}
 				Comparison complete = ReadComparison(r, stored, complete: true);
 				cache.comparisonCount = 0;
-				cache.Add(complete);
+				cache.Add(complete, complete: true);
 				status = "loaded";
 			}
 			catch (Exception ex) when (IsUnreadable(ex)) {
@@ -242,7 +249,7 @@ namespace VDF.Core.Utils {
 				return false;
 			}
 			foreach (Comparison comparison in interrupted.Where(c => c.Key == key))
-				Add(comparison);
+				Add(comparison, complete: false);
 			return interrupted.Any(c => c.Key == key);
 		}
 
