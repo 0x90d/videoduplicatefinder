@@ -24,18 +24,9 @@ namespace VDF.Web.Services {
 	/// selects the others for deletion, on top of what is selected already.
 	/// </summary>
 	public static class AutoSelection {
-		static readonly VDF.Core.Utils.QualityRanker.Criterion<DuplicateItem>[] Criteria = {
-			new("Duration",      d => d.Duration,        videoOnly: true),
-			new("Resolution",    d => d.FrameSizeInt,    videoOnly: false),
-			new("Bitrate",       d => d.BitRateKbs,      videoOnly: true),
-			new("FPS",           d => d.Fps,             videoOnly: true),
-			new("Audio Bitrate", d => d.AudioSampleRate, videoOnly: true),
-			new("Size",          d => d.SizeLong,        videoOnly: false, ascending: true),
-		};
-
 		/// <summary>The file "Keep best" keeps, and the one marked "Best" on the page.</summary>
 		public static DuplicateItem PickBest(List<DuplicateItem> items) =>
-			VDF.Core.Utils.QualityRanker.PickKeeper(items, Criteria, d => d.IsImage);
+			VDF.Core.Utils.QualityRanker.PickKeeper(items, VDF.Core.Utils.QualityCriteria.Default, d => d.IsImage);
 
 		public static void Apply(IReadOnlyCollection<DuplicateItem> all, AutoSelectMode mode,
 			Func<List<DuplicateItem>, DuplicateItem> pickHighestQuality, HashSet<DuplicateItem> selected) {

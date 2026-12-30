@@ -40,6 +40,9 @@ namespace VDF.Core.Utils {
 				Ascending = ascending;
 				NearTie = nearTie;
 			}
+			/// <summary>The same criterion for a type that wraps <typeparamref name="T"/>.</summary>
+			public Criterion<TOuter> For<TOuter>(Func<TOuter, T> inner) =>
+				new(Name, d => Accessor(inner(d)), VideoOnly, Ascending, NearTie);
 			internal bool Ties(IComparable a, IComparable b) => NearTie?.Invoke(a, b) ?? Equals(a, b);
 		}
 
