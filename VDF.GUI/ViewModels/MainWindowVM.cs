@@ -457,7 +457,8 @@ namespace VDF.GUI.ViewModels {
 			catch { Utils.ThumbCacheHelpers.Provider = null; }
 
 			try {
-				File.Delete(Path.Combine(CoreUtils.CurrentFolder, "log.txt"));
+				// Outside of a Mac app, a log in the user's folder may be the Web UI's or the CLI's.
+				File.Delete(CoreUtils.MacApp != null ? Logger.LogFilePath : Path.Combine(CoreUtils.CurrentFolder, "log.txt"));
 			}
 			catch { }
 			Logger.Instance.LogEntryAdded += Instance_LogEntryAdded;
@@ -690,6 +691,24 @@ namespace VDF.GUI.ViewModels {
 			while (ApplicationHelpers.MainWindow?.IsVisible != true)
 				await Task.Delay(200);
 			await MessageBoxService.Show(string.Format(App.Lang["Message.SettingsLoadFailed"], error));
+		}
+
+		/// <summary>
+		/// Tells what became of the data that was in the Mac app, and warns of a database folder that
+		/// is still in one. Logged here because the constructor deletes log.txt.
+		/// </summary>
+		public async void NotifyMacAppData() {
+			var messages = new List<string>(MacAppDataCopy.Messages);
+			if (OperatingSystem.IsMacOS() && MacAppData.IsInsideApp(SettingsFile.Instance.CustomDatabaseFolder))
+				messages.Add(string.Format(App.Lang["MacData.CustomFolderInApp"], SettingsFile.Instance.CustomDatabaseFolder));
+			if (MacAppDataCopy.LogText is { } text)
+				Logger.Instance.Info(text);
+			while (messages.Count > 0 && ApplicationHelpers.MainWindow?.IsVisible != true)
+				await Task.Delay(200);
+			foreach (string message in messages) {
+				Logger.Instance.Warn(message);
+				await MessageBoxService.Show(message);
+			}
 		}
 
 		public async void LoadDatabase() {

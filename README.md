@@ -137,6 +137,10 @@ xattr -cr "Video Duplicate Finder.app"
 codesign --force --deep --sign - "Video Duplicate Finder.app"
 ```
 
+**Where your data is:** the app keeps its scan database, caches, AI files and log in `~/Library/Application Support/VDF/` and its settings in `~/Library/Preferences/VDF/`, so replacing the app with a newer version leaves them alone.
+
+**Updating from a version that kept its data in the app:** earlier versions kept everything inside the app, where replacing it deletes the data. Open the new version once *before* you replace the old one, for example from your Downloads folder, with the old app still in `Applications` and closed. It copies your data out of the old app and changes nothing in there. If there was a library in the folder above already, the one with the newer database is used and the other is kept in `Previous library` in the same folder. What you do in the old version after that is not copied again.
+
 ---
 
 # CLI (Command-line Interface)

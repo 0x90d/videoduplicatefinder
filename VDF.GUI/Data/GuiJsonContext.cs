@@ -29,6 +29,7 @@ namespace VDF.GUI.Data {
 	[JsonSerializable(typeof(SettingsFile))]
 	[JsonSerializable(typeof(Dictionary<string, string>))]
 	[JsonSerializable(typeof(CustomSelectionData))]
+	[JsonSerializable(typeof(MacAppData.Manifest))]
 	[JsonSerializable(typeof(CleanupDryRunReport))]
 	internal partial class GuiJsonContext : JsonSerializerContext { }
 

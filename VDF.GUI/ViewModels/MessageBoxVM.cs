@@ -48,16 +48,16 @@ namespace VDF.GUI.ViewModels {
 		public string Message { get; set; } = string.Empty;
 		public string Title { get; set; } = "Video Duplicate Finder";
 		public ReactiveCommand<Unit, Unit> OKCommand => ReactiveCommand.Create(() => {
-			host?.Close(MessageBoxButtons.Ok);
+			host?.CloseWith(MessageBoxButtons.Ok);
 		});
 		public ReactiveCommand<Unit, Unit> YesCommand => ReactiveCommand.Create(() => {
-			host?.Close(MessageBoxButtons.Yes);
+			host?.CloseWith(MessageBoxButtons.Yes);
 		});
 		public ReactiveCommand<Unit, Unit> NoCommand => ReactiveCommand.Create(() => {
-			host?.Close(MessageBoxButtons.No);
+			host?.CloseWith(MessageBoxButtons.No);
 		});
 		public ReactiveCommand<Unit, Unit> CancelCommand => ReactiveCommand.Create(() => {
-			host?.Close(MessageBoxButtons.Cancel);
+			host?.CloseWith(MessageBoxButtons.Cancel);
 		});
 	}
 }

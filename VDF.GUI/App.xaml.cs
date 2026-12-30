@@ -41,6 +41,7 @@ namespace VDF.GUI {
 				AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
 				Dispatcher.UIThread.UnhandledException += OnDispatcherUnhandledException;
 				TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+				MacAppDataCopy.Run(desktop);
 				desktop.MainWindow = new MainWindow {
 					DataContext = new MainWindowVM(),
 				};

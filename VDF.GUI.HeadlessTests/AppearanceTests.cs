@@ -278,4 +278,36 @@ public class AppearanceTests {
 			HeadlessUi.Pump();
 		}
 	}));
+
+	/// <summary>The Mac app asks about its data before the settings are loaded, which replaces them (#999).</summary>
+	[Fact]
+	public Task Settings_LoadedAfterTheFirstMessage_AreFollowed() => HeadlessUi.Run(() => {
+		var before = SettingsFile.Instance;
+		string file = Path.GetTempFileName();
+		var themeBefore = Application.Current!.RequestedThemeVariant;
+		try {
+			var early = new MessageBoxView("early");
+			File.WriteAllText(file, "{\"ThemeMode\":2}");
+			SettingsFile.LoadSettings(file);
+			Assert.NotSame(before, SettingsFile.Instance);
+
+			var later = new MessageBoxView("later", MessageBoxButtons.Yes | MessageBoxButtons.No);
+			Assert.Equal(ThemeVariant.Dark, Application.Current.RequestedThemeVariant);
+			SettingsFile.Instance.ThemeMode = ThemeMode.Light;
+			Assert.Equal(ThemeVariant.Light, Application.Current.RequestedThemeVariant);
+
+			later.Show();
+			Assert.Null(later.Answer);
+			later.CloseWith(MessageBoxButtons.Yes);
+			Assert.Equal(MessageBoxButtons.Yes, later.Answer);
+			early.Close();
+		}
+		finally {
+			typeof(SettingsFile).GetField("instance", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.SetValue(null, before);
+			var restore = new MessageBoxView("restore"); // follows the shared settings again
+			restore.Close();
+			Application.Current.RequestedThemeVariant = themeBefore;
+			File.Delete(file);
+		}
+	});
 }

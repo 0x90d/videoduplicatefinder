@@ -37,9 +37,9 @@ namespace VDF.Core.Utils {
 		public delegate void LogEventHandler(LogEntry entry);
 		static readonly object lockObject = new();
 		static readonly Lazy<string> _logFilePath = new(() =>
-			Path.Combine(CoreUtils.IsCurrentFolderWritable
+			Path.Combine(CoreUtils.MacApp == null && CoreUtils.IsCurrentFolderWritable
 				? CoreUtils.CurrentFolder
-				: CoreUtils.GetDefaultStateFolder(), "log.txt"));
+				: CoreUtils.StateFolder, "log.txt"));
 		public static string LogFilePath => _logFilePath.Value;
 
 		public void Info(string text) => Add(new LogEntry(DateTime.Now, LogSeverity.Info, text));

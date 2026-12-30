@@ -82,6 +82,14 @@ namespace VDF.GUI.Views {
 		}
 
 
+		/// <summary>The button chosen, for a box that is not shown as a dialog; null while open or closed without one.</summary>
+		internal MessageBoxButtons? Answer { get; private set; }
+
+		internal void CloseWith(MessageBoxButtons answer) {
+			Answer = answer;
+			Close(answer);
+		}
+
 		void InitializeComponent() => AvaloniaXamlLoader.Load(this);
 	}
 
