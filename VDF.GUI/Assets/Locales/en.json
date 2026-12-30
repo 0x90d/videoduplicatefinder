@@ -263,7 +263,7 @@
 	"MainWindow.Selection.CheckNewest": "Check Newest",
 	"MainWindow.Selection.CheckOldest": "Check Oldest",
 	"MainWindow.Settings.AlwaysRetryFailedSampling": "Always retry failed sampling",
-	"MainWindow.Settings.AlwaysRetryFailedSamplingTooltip": "Files whose frame extraction failed once are normally skipped on every later scan. On = retry them every scan — useful after repairing or replacing broken files, at the cost of re-attempting genuinely broken ones each time. (Audio fingerprint failures are tracked separately.)",
+	"MainWindow.Settings.AlwaysRetryFailedSamplingTooltip": "Files whose frame extraction failed once are normally skipped on every later scan. On = retry them every scan — useful after repairing or replacing broken files, at the cost of re-attempting genuinely broken ones each time. Also applies to files whose audio could not be fingerprinted.",
 	"MainWindow.Settings.Appearance": "Appearance",
 	"MainWindow.Settings.AutoBackupScanResults": "Auto backup scan results",
 	"MainWindow.Settings.AutoBackupScanResultsTooltip": "Automatically save the results list to backup.scanresults (next to the database) whenever it changes. A crash or forced close mid-triage restores your progress on the next launch; the backup is removed after a clean save-and-exit.",
