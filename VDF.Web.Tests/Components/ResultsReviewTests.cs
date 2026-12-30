@@ -369,6 +369,21 @@ public sealed class ResultsReviewTests : BunitContext {
 		Assert.Contains("No duplicates found", page.Find(".done-msg").TextContent);
 	}
 
+	/// <summary>Building the file list has no total yet; the page showed nothing at all for as long as it took (#1002).</summary>
+	[Fact]
+	public void Progress_WhileTheFileListIsBuilt_CountsTheFilesFound() {
+		scan.ScanBegins();
+		var page = Render<ScanPage>();
+
+		Report("building file list", 1240, 0);
+		Assert.Contains("1,240 files found", page.Find(".numbers").TextContent);
+		Assert.Equal("film.mp4 (building file list)", page.Find(".file-folder").TextContent);
+		Assert.Equal("0", page.Find(".progress-bar-track").GetAttribute("aria-valuenow"));
+
+		Report("", 0, 4960);
+		Assert.DoesNotContain("found", page.Find(".numbers").TextContent);
+	}
+
 	[Fact]
 	public void Progress_PauseAndResumeAreOneButton() {
 		scan.ScanBegins();

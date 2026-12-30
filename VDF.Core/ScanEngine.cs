@@ -121,6 +121,12 @@ namespace VDF.Core {
 		// clock whenever real progress has gone quiet.
 		static readonly TimeSpan progressHeartbeatIntervall = TimeSpan.FromMilliseconds(500);
 		readonly Timer progressHeartbeat;
+		// What BuildFileList is reading at this moment, and the files found so far. Published by the
+		// heartbeat only: a report per folder would be throttled away, and then a folder that never
+		// answers (a slow or switched off network drive) is not the one on screen (#1002).
+		// Null outside of BuildFileList.
+		volatile string? fileListPath;
+		int fileListCount;
 		const int maxExcludedLogsPerReason = 5;
 		// On a network share each directory listing is a round trip, so listing several folders at once hides the latency.
 		const int networkFolderWalkParallelism = 8;
@@ -297,7 +303,10 @@ namespace VDF.Core {
 		/// </summary>
 		internal void EmitProgressHeartbeat() {
 			if (!ElapsedTimer.IsRunning) return; // a late tick must not repaint a finished scan
+			string? listing = fileListPath;
 			progress.Heartbeat(p => p with {
+				CurrentFile = listing ?? p.CurrentFile,
+				CurrentPosition = listing == null ? p.CurrentPosition : Volatile.Read(ref fileListCount),
 				Elapsed = ElapsedTimer.Elapsed,
 				Remaining = EstimateRemaining(p.CurrentPosition, p.MaxPosition),
 			});
@@ -611,6 +620,8 @@ namespace VDF.Core {
 
 		/// <summary>Replaceable so tests can see when the disk is asked.</summary>
 		internal Func<string, string> resolveOnDiskSpelling = FileUtils.ResolveOnDiskSpelling;
+		/// <summary>Replaceable so tests can play a drive that does not answer.</summary>
+		internal Func<string, bool> directoryExists = Directory.Exists;
 
 		/// <summary>
 		/// Gives the include and exclude folders their spelling on disk. Every scanned file path is
@@ -619,9 +630,13 @@ namespace VDF.Core {
 		/// every scan. Lists each folder's parents, and an unreachable server can take seconds to
 		/// give up, so this must run on a background thread.
 		/// </summary>
-		void ResolveScanPathSpellings() {
-			Settings.IncludeList = Settings.IncludeList.Select(resolveOnDiskSpelling).ToHashSet();
-			Settings.BlackList = Settings.BlackList.Select(resolveOnDiskSpelling).ToHashSet();
+		void ResolveScanPathSpellings(Action<string>? onFolder = null) {
+			string Resolve(string path) {
+				onFolder?.Invoke(path);
+				return resolveOnDiskSpelling(path);
+			}
+			Settings.IncludeList = Settings.IncludeList.Select(Resolve).ToHashSet();
+			Settings.BlackList = Settings.BlackList.Select(Resolve).ToHashSet();
 		}
 
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -789,9 +804,22 @@ namespace VDF.Core {
 			return flagged;
 		}
 
-		Task BuildFileList(CancellationToken cancellationToken) => Task.Run(() => {
+		internal Task BuildFileList(CancellationToken cancellationToken) => Task.Run(() => {
+			fileListCount = 0;
+			// How many files there are is only known at the end: a maximum of 0 says so.
+			InitProgress(0, T("Scan.Stage.BuildingFileList"));
+			try {
+				ReadFileList(cancellationToken);
+			}
+			finally {
+				fileListPath = null;
+			}
+		});
 
-			ResolveScanPathSpellings();
+		void ReadFileList(CancellationToken cancellationToken) {
+
+			ResolveScanPathSpellings(path => fileListPath = path);
+			fileListPath = string.Empty; // reading the database, no folder
 			DatabaseUtils.LoadDatabase();
 			QuarantineCrashSuspects();
 
@@ -809,7 +837,8 @@ namespace VDF.Core {
 			foreach (string path in Settings.IncludeList) {
 				if (cancellationToken.IsCancellationRequested)
 					return;
-				if (!Directory.Exists(path)) {
+				fileListPath = path;
+				if (!directoryExists(path)) {
 					// A disconnected network drive or removed folder would otherwise be
 					// skipped without a trace, making the scan look broken (0 files found).
 					Logger.Instance.Warn($"Search directory not found or inaccessible, skipping: '{path}'. If this is a network drive, make sure it is connected (or use the \\\\server\\share UNC path instead of a drive letter).");
@@ -818,9 +847,12 @@ namespace VDF.Core {
 
 				foreach (FileInfo file in FileUtils.GetFilesRecursive(path, Settings.IgnoreReadOnlyFolders, Settings.IgnoreReparsePoints,
 					Settings.IncludeSubDirectories, Settings.IncludeImages, Settings.BlackList.ToList(), cancellationToken,
-					FolderWalkParallelism(DriveScanPlanner.IsNetworkRoot(path), Settings.MaxDegreeOfParallelism))) {
+					FolderWalkParallelism(DriveScanPlanner.IsNetworkRoot(path), Settings.MaxDegreeOfParallelism),
+					folder => fileListPath = folder, () => Interlocked.Increment(ref fileListCount))) {
 					if (cancellationToken.IsCancellationRequested)
 						return;
+					// Looking for the old place of a moved file can wait for a drive that is gone.
+					fileListPath = file.FullName;
 					FileEntry fEntry;
 					try {
 						fEntry = new(file);
@@ -847,7 +879,7 @@ namespace VDF.Core {
 			Logger.Instance.Info($"Files in database: {DatabaseUtils.Database.Count:N0} ({DatabaseUtils.Database.Count - oldFileCount:N0} files added)");
 			if (relinkedCount > 0)
 				Logger.Instance.Info($"Detected {relinkedCount:N0} moved/renamed file(s) — reused existing analysis (no re-decode)");
-		});
+		}
 
 		// A path that is already in the database: decide whether its cached analysis survives this
 		// rescan. Size changed -> content changed -> re-analyze. Same size but timestamps moved is

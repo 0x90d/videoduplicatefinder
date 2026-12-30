@@ -16,6 +16,7 @@
   "Log.CrashQuarantine": "Uma sessão anterior travou ao processar '{0}'. O arquivo foi marcado e será ignorado a partir de agora; ative 'Sempre repetir amostragem com falha' nas configurações para tentar novamente.",
   "Log.SessionScan": "Varredura",
   "Log.SessionCompare": "Comparação",
+  "Scan.Stage.BuildingFileList": "construindo lista de arquivos",
   "Scan.Stage.Probing": "analisando metadados",
   "Scan.Stage.SamplingFrames": "amostrando quadros",
   "Scan.Stage.AudioFingerprint": "impressão digital de áudio",
