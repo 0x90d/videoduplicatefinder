@@ -34,6 +34,7 @@ public class PartialClipVisualCacheTests : IDisposable {
 	/// <summary>Files whose frame at this position fails to decode.</summary>
 	readonly HashSet<string> failingFrame = new();
 	readonly List<string> decodes = new();
+	int framesDecoded;
 
 	FfmpegEngine.GrayFrameSource path = FfmpegEngine.GrayFrameSource.Native;
 	FfmpegEngine.GrayFrameSource reportedPath = FfmpegEngine.GrayFrameSource.Native;
@@ -86,12 +87,20 @@ public class PartialClipVisualCacheTests : IDisposable {
 		return Enumerable.Range(0, length).Select(_ => (uint)rng.NextInt64(1, uint.MaxValue)).ToArray();
 	}
 
-	byte[]?[] Decode(string file, IReadOnlyList<double> times, bool extendedLogging, out FfmpegEngine.GrayFrameSource decodedBy) {
+	byte[]?[] Decode(string file, IReadOnlyList<double> times, bool extendedLogging, out FfmpegEngine.GrayFrameSource decodedBy, Func<int, byte[], bool>? keepDecoding) {
 		lock (decodes)
 			decodes.Add(Path.GetFileName(file));
 		decodedBy = reportedPath;
 		byte value = look[file];
-		return times.Select((_, i) => failingFrame.Contains(file) && i == 0 ? null : Enumerable.Repeat(value, 1024).ToArray()).ToArray();
+		var frames = new byte[]?[times.Count];
+		for (int i = 0; i < frames.Length; i++) {
+			Interlocked.Increment(ref framesDecoded);
+			if (failingFrame.Contains(file) && i == 0) continue;
+			byte[] frame = Enumerable.Repeat(value, 1024).ToArray();
+			frames[i] = frame;
+			if (keepDecoding?.Invoke(i, frame) == false) break;
+		}
+		return frames;
 	}
 
 	ScanEngine NewEngine(Action<Settings>? configure, bool withDecoder = true) {
@@ -222,7 +231,7 @@ public class PartialClipVisualCacheTests : IDisposable {
 	[Fact]
 	public void ChangedThreshold_DecodesNothing_AndMatchesAnUncachedRun() {
 		var (wrong, _, _) = AddBasicLibrary();
-		look[wrong.Path] = 80; // close to the clip: only a low threshold keeps it
+		look[wrong.Path] = 50; // close to the clip: only a low threshold keeps it, and all frames are needed to tell
 		var strict = Run();
 
 		void Lenient(Settings s) => s.PartialClipVisualThreshold = 0.5;
@@ -230,6 +239,98 @@ public class PartialClipVisualCacheTests : IDisposable {
 		Assert.Equal(0, lenient.decodes);
 		Assert.NotEqual(strict.result, lenient.result);
 		Assert.Equal(RunWithoutCache(Lenient), lenient.result);
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)] // FFmpeg's version is unknown, so the scan runs without the cache
+	public void Scan_StopsDecodingASourceItsFirstFrameRulesOut(bool withCache) {
+		AddBasicLibrary();
+		if (!withCache) build = null;
+		Run();
+		// source.mp4 in wrong.mp4 has three samples, clip.mp4 in either has two; clip.mp4 is decoded once.
+		Assert.Equal(new[] { "clip.mp4", "source.mp4", "source.mp4", "wrong.mp4", "wrong.mp4" }, decodes.Order());
+		int clipFrames = 3 + 2, confirmed = 2, ruledOut = 1 + 1; // instead of 3 + 2
+		Assert.Equal(clipFrames + confirmed + ruledOut, framesDecoded);
+	}
+
+	[Fact]
+	public void PairRuledOutEarly_IsDecodedAgainOnlyWhenTheThresholdDropsBelowWhatIsKnown() {
+		var (wrong, _, _) = AddBasicLibrary();
+		look[wrong.Path] = 146; // 47% alike: after the first of three frames at most 82.3% is possible, of two 73.4%
+		var first = Run();
+
+		Assert.Equal(0, Run().decodes);
+		Assert.Equal(0, Run(s => s.PartialClipVisualThreshold = 0.95).decodes);
+
+		void StillRuledOut(Settings s) => s.PartialClipVisualThreshold = 0.83;
+		var lower = Run(StillRuledOut);
+		Assert.Equal(0, lower.decodes);
+		Assert.Equal(first.result, lower.result);
+
+		void NowPasses(Settings s) => s.PartialClipVisualThreshold = 0.45;
+		var lowest = Run(NowPasses);
+		Assert.Contains("wrong.mp4", decodes);
+		Assert.NotEqual(first.result, lowest.result);
+		Assert.Equal(RunWithoutCache(NowPasses), lowest.result);
+
+		// The full similarity is known now, and answers every threshold.
+		Assert.Equal(0, Run(NowPasses).decodes);
+		Assert.Equal(0, Run().decodes);
+	}
+
+	[Fact]
+	public void CacheFileOfAnEarlierVersion_IsStillUsed() {
+		AddBasicLibrary();
+		var first = Run();
+
+		// What a version that decoded every frame wrote: the same file with only full similarities.
+		var key = new PartialClipVisualCache.SettingsKey(false, build!);
+		byte[] file = File.ReadAllBytes(CacheFile);
+		var (offset, count) = FirstResult(file);
+		int replaced = 0;
+		for (int k = 0; k < count; k++) {
+			var sim = file.AsSpan(offset + k * 21 + 17, 4); // two indices, the offset, the decoder, the similarity
+			if (BitConverter.ToSingle(sim) >= 0f) continue;
+			BitConverter.TryWriteBytes(sim, 1f - 240 / 256f);
+			replaced++;
+		}
+		Assert.Equal(2, replaced); // both pairs with the wrong source
+		File.WriteAllBytes(CacheFile, file);
+		PartialClipVisualCache.Load(CacheFile, key, out string status);
+		Assert.Equal("loaded", status);
+
+		var again = Run();
+		Assert.Equal(0, again.decodes);
+		Assert.Equal(first.result, again.result);
+		Assert.Equal(0, Run(s => s.PartialClipVisualThreshold = 0.5).decodes);
+	}
+
+	/// <summary>Where the result entries start in a cache file, and how many there are.</summary>
+	static (int offset, int count) FirstResult(byte[] file) {
+		using var r = new BinaryReader(new MemoryStream(file));
+		r.ReadInt32();
+		Assert.Equal(2, r.ReadInt32()); // the format version of the files in use: a bump discards them
+		r.ReadBoolean(); r.ReadString();
+		for (int ids = r.ReadInt32(); ids > 0; ids--) {
+			r.ReadString();
+			r.ReadBytes(8 + 4 + 8 + 8 + 8);
+		}
+		int count = r.ReadInt32();
+		return ((int)r.BaseStream.Position, count);
+	}
+
+	[Fact]
+	public void PairRuledOutDespiteAFailedFrame_IsCached() {
+		var (wrong, _, _) = AddBasicLibrary();
+		failingFrame.Add(wrong.Path);
+		var first = Run();
+		Assert.Contains("wrong.mp4", decodes);
+
+		// Whatever the failed frame shows, it cannot save the pair.
+		var second = Run();
+		Assert.Equal(0, second.decodes);
+		Assert.Equal(first.result, second.result);
 	}
 
 	[Fact]
