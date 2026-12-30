@@ -84,10 +84,15 @@ namespace VDF.Core.AI {
 				? record
 				: null;
 
-		/// <summary>Adopts the database's current spelling of each path (see <see cref="EmbeddingStoreKeys.Rekey{T}"/>).</summary>
-		internal void RekeyToDatabaseSpellings(IReadOnlySet<string> databasePaths) {
+		/// <summary>
+		/// Adopts the database's current path of each file: another spelling (<see cref="EmbeddingStoreKeys.Rekey{T}"/>)
+		/// or another place (<see cref="EmbeddingStoreKeys.RekeyMoved{T}"/>).
+		/// </summary>
+		internal void RekeyToDatabase(IReadOnlySet<string> databasePaths, IEnumerable<FileEntry> database) {
 			lock (saveLock) {
-				if (EmbeddingStoreKeys.Rekey(records, databasePaths) > 0)
+				int rekeyed = EmbeddingStoreKeys.Rekey(records, databasePaths) +
+					EmbeddingStoreKeys.RekeyMoved(records, databasePaths, database, r => (r.FileSize, r.MTimeUtcTicks));
+				if (rekeyed > 0)
 					dirty = true;
 			}
 		}

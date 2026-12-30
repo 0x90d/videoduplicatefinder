@@ -63,10 +63,15 @@ namespace VDF.Core.AI {
 
 		internal int Count => records.Count;
 
-		/// <summary>Adopts the database's current spelling of each path (see <see cref="EmbeddingStoreKeys.Rekey{T}"/>).</summary>
-		internal void RekeyToDatabaseSpellings(IReadOnlySet<string> databasePaths) {
-			lock (saveLock)
+		/// <summary>
+		/// Adopts the database's current path of each file: another spelling (<see cref="EmbeddingStoreKeys.Rekey{T}"/>)
+		/// or another place (<see cref="EmbeddingStoreKeys.RekeyMoved{T}"/>).
+		/// </summary>
+		internal void RekeyToDatabase(IReadOnlySet<string> databasePaths, IEnumerable<FileEntry> database) {
+			lock (saveLock) {
 				EmbeddingStoreKeys.Rekey(records, databasePaths);
+				EmbeddingStoreKeys.RekeyMoved(records, databasePaths, database, r => (r.FileSize, r.MTimeUtcTicks));
+			}
 		}
 
 		internal static DenseEmbeddingStore Load() {
