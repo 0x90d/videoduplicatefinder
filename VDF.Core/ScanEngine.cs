@@ -2466,7 +2466,9 @@ namespace VDF.Core {
 				return (new(), nearMisses.ToList());
 
 			Logger.Instance.Info($"Partial clip detection: {nearMisses.Count} pair(s) just below the threshold, reading the audio of {clips.Count} clip(s) again to compare them at sub-second offsets...");
-			InitProgress(clips.Count, T("Scan.Stage.PartialNearMiss"));
+			// Reading the file is the cost, as in GatherInfos: by the number of clips the estimate was hours off.
+			long ReadCost(int clipIdx) => Math.Max(1, videos[clipIdx].FileSize >> 20);
+			InitProgress(clips.Count, T("Scan.Stage.PartialNearMiss"), clips.Sum(c => ReadCost(c.Key)));
 			try {
 				// Reads files, so the media-read degree applies, as in RunPartialClipVisualGate.
 				Parallel.ForEach(clips, new ParallelOptions {
@@ -2498,7 +2500,7 @@ namespace VDF.Core {
 								checkedPairs.Add((sourceIdx, sources.Key));
 						}
 					}
-					IncrementProgress(Path.GetFileName(clip.Path));
+					IncrementProgress(Path.GetFileName(clip.Path), ReadCost(sources.Key));
 				});
 			}
 			catch (OperationCanceledException) { }
