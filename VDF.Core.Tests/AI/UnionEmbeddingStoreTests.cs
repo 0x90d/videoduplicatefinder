@@ -19,6 +19,7 @@ using VDF.Core.Utils;
 
 namespace VDF.Core.Tests.AI;
 
+[Collection("DatabaseUtils")] // MovedFileEmbeddingsTests redirects the same sidecar
 public class UnionEmbeddingStoreTests : IDisposable {
 	readonly string tempDir;
 
@@ -126,13 +127,13 @@ public class UnionEmbeddingStoreTests : IDisposable {
 	}
 
 	[Fact]
-	public void RekeyToDatabaseSpellings_MakesTheRecordFindableBeforeAnySave() {
+	public void RekeyToDatabase_MakesTheRecordFindableBeforeAnySave() {
 		var oldSpelling = Entry("a.mp4", folder: @"D:\media");
 		var newSpelling = Entry("a.mp4", folder: @"D:\Media");
 		var store = new UnionEmbeddingStore();
 		store.Put(oldSpelling, 12.5, Embedding(1));
 
-		store.RekeyToDatabaseSpellings(new HashSet<string>(new[] { newSpelling.Path }, StringComparer.Ordinal));
+		store.RekeyToDatabase(new HashSet<string>(new[] { newSpelling.Path }, StringComparer.Ordinal), new[] { newSpelling });
 
 		Assert.Equal(Embedding(1), store.GetEmbedding(newSpelling, 12.5));
 	}
@@ -143,7 +144,7 @@ public class UnionEmbeddingStoreTests : IDisposable {
 		store.Put(Entry("a.mp4", folder: @"D:\media"), 12.5, Embedding(1));
 		var newSpelling = Entry("a.mp4", fileSize: 2000, folder: @"D:\Media");
 
-		store.RekeyToDatabaseSpellings(new HashSet<string>(new[] { newSpelling.Path }, StringComparer.Ordinal));
+		store.RekeyToDatabase(new HashSet<string>(new[] { newSpelling.Path }, StringComparer.Ordinal), new[] { newSpelling });
 
 		Assert.Null(store.GetEmbedding(newSpelling, 12.5));
 	}

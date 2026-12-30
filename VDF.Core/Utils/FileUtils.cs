@@ -79,7 +79,14 @@ namespace VDF.Core.Utils {
 		// mark whole libraries +S, and an unconditional System skip hid every one of them (#876).
 		// Hidden alone has been scanned since 2021 (a1c4806).
 		const FileAttributes HiddenSystemFolder = FileAttributes.Hidden | FileAttributes.System;
-		internal static List<FileInfo> GetFilesRecursive(string initial, bool ignoreReadonly, bool ignoreReparsePoints, bool recursive, bool includeImages, List<string> excludeFolders, CancellationToken cancellationToken, int maxParallelFolders = 1) {
+		/// <param name="onFolder">
+		/// Called before a folder is read, from several threads when <paramref name="maxParallelFolders"/> is above 1.
+		/// Then also when one is done while others are still being read, with one of those: the last
+		/// call always names a folder the walk is waiting for.
+		/// </param>
+		/// <param name="onFileFound">Called for every file found, from the same threads.</param>
+		internal static List<FileInfo> GetFilesRecursive(string initial, bool ignoreReadonly, bool ignoreReparsePoints, bool recursive, bool includeImages, List<string> excludeFolders, CancellationToken cancellationToken, int maxParallelFolders = 1,
+			Action<string>? onFolder = null, Action? onFileFound = null) {
 			// Nothing is skipped by attribute here: a video marked +S or +H is still a video, and
 			// subfolders are filtered explicitly (below) so skipped folders can be counted and
 			// logged; an attribute-skipped folder silently hides its entire subtree otherwise (#876).
@@ -108,6 +115,7 @@ namespace VDF.Core.Utils {
 			// One listing per folder yields files and subfolders together: on a network share every
 			// opendir is a round trip, so reading each folder twice doubled the walk time.
 			void ProcessFolder(DirectoryInfo currentFolder, List<FileInfo> found, Action<DirectoryInfo> enqueue) {
+				onFolder?.Invoke(currentFolder.FullName);
 				List<DirectoryInfo> discovered = new();
 				bool listingFailed = false;
 				// File listing and subfolder discovery fail independently: a single
@@ -133,8 +141,10 @@ namespace VDF.Core.Utils {
 							break;
 						if (entry is DirectoryInfo directory)
 							discovered.Add(directory);
-						else
+						else {
 							found.Add((FileInfo)entry);
+							onFileFound?.Invoke();
+						}
 					}
 				}
 				catch (DirectoryNotFoundException) {
@@ -215,15 +225,27 @@ namespace VDF.Core.Utils {
 				}
 				// Dedicated threads: the workers block on network I/O and would starve the thread pool.
 				Task<List<FileInfo>>[] workers = new Task<List<FileInfo>>[maxParallelFolders];
+				string?[] reading = new string?[maxParallelFolders];
+				void FolderDone(int worker) {
+					lock (reading) {
+						reading[worker] = null;
+						if (Array.Find(reading, f => f != null) is { } other)
+							onFolder?.Invoke(other);
+					}
+				}
 				for (int i = 0; i < workers.Length; i++) {
+					int worker = i;
 					workers[i] = Task.Factory.StartNew(() => {
 						List<FileInfo> local = new();
 						try {
 							foreach (DirectoryInfo folder in queue.GetConsumingEnumerable(cancellationToken)) {
 								try {
+									lock (reading)
+										reading[worker] = folder.FullName;
 									ProcessFolder(folder, local, Enqueue);
 								}
 								finally {
+									FolderDone(worker);
 									if (Interlocked.Decrement(ref pending) == 0)
 										queue.CompleteAdding();
 								}

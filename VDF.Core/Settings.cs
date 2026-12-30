@@ -54,6 +54,13 @@ namespace VDF.Core {
 		internal bool IncludeMissingFiles => IncludeNonExistingFiles || RememberDeletedContent;
 		public bool ScanAgainstEntireDatabase;
 		public FolderMatchMode FolderMatchMode;
+		/// <summary>
+		/// What counts as the same folder for <see cref="FolderMatchMode"/>: 1 = the folder a file is in,
+		/// 2 = one level up (neighboring subfolders count as one folder), and so on.
+		/// </summary>
+		// Not saved as "SameFolderDepth" any more: that number compared folder names, where a higher
+		// one was stricter. Now it is looser, so an old value would hide matches; it goes back to 1.
+		[System.Text.Json.Serialization.JsonPropertyName("FolderMatchDepth")]
 		public int SameFolderDepth = 1;
 		public bool UsePHashing;
 		/// <summary>

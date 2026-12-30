@@ -55,9 +55,9 @@
             <option value="@VDF.Core.FolderMatchMode.DifferentFolderOnly" selected="@(Scan.Settings.FolderMatchMode == VDF.Core.FolderMatchMode.DifferentFolderOnly)">Different folders only</option>
         </select>
     </label>
-    @if (Scan.Settings.FolderMatchMode == VDF.Core.FolderMatchMode.SameFolderOnly) {
+    @if (Scan.Settings.FolderMatchMode != VDF.Core.FolderMatchMode.None) {
         <label>
-            Same-folder depth (parent levels treated as the same folder)
+            Folder depth (1 = the folder the file is in, 2 = one level up, so neighboring subfolders count as the same folder)
             <input type="number" min="1" max="10"
                    value="@Scan.Settings.SameFolderDepth"
                    @onchange="e => Scan.Settings.SameFolderDepth = Math.Max(1, ParseInt(e.Value))" />
@@ -320,6 +320,16 @@
         <input type="number" min="10" max="95" step="5"
                value="@WebSettings.ThumbnailJpegQuality"
                @onchange="e => WebSettings.ThumbnailJpegQuality = Math.Clamp(ParseInt(e.Value), 10, 95)" />
+    </label>
+</section>
+
+<section class="settings-section">
+    <h2>Playback</h2>
+    <label>
+        <input type="checkbox"
+               checked="@WebSettings.ConvertForPlayback"
+               @onchange="e => WebSettings.ConvertForPlayback = (bool)e.Value!" />
+        Convert videos the browser cannot play while the compare window shows them (720p at most, uses the processor of the server)
     </label>
 </section>
 

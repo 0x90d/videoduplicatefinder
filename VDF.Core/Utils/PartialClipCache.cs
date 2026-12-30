@@ -37,14 +37,15 @@ namespace VDF.Core.Utils {
 		/// Bump whenever <see cref="ScanEngine.SlidingWindowCompare"/>, the pair prefilters in
 		/// <see cref="ScanEngine.ScanForPartialDuplicates"/>, the near-miss check
 		/// (<see cref="ScanEngine.PartialClipNearMissSimilarity"/>,
-		/// <see cref="ScanEngine.CompareShiftedFingerprints"/>) or the shared candidate loop change
+		/// <see cref="ScanEngine.CompareShiftedFingerprints"/>), the folder check
+		/// (<see cref="ScanEngine.SameFolderAtDepth"/>) or the shared candidate loop change
 		/// behaviour: cached results from the old behaviour would otherwise be reused.
 		/// Not bumped when the shifted fingerprints of the near-miss check came to be made from the frames
 		/// of one pass over the audio (<see cref="FFTools.ChromaprintEngine.ShiftedFingerprints"/>) instead of
 		/// one pass per shift: they describe the same audio at starts at most 0.01 seconds apart, so a pair
 		/// settled either way is as valid as one settled now, and settling them all again takes hours.
 		/// </summary>
-		internal const int FormatVersion = 3;
+		internal const int FormatVersion = 4;
 
 		const int Magic = 0x43435056; // "VPCC"
 		internal const string FileName = "PartialClipCache.bin";
@@ -76,6 +77,12 @@ namespace VDF.Core.Utils {
 		internal bool IsOpenNearMiss(int sourceIdx, int clipIdx) => openNearMisses.Contains(PairKey(sourceIdx, clipIdx));
 
 		static long PairKey(int sourceIdx, int clipIdx) => ((long)sourceIdx << 32) | (uint)clipIdx;
+
+		/// <summary>
+		/// The source always comes first in the scan's order. Only equally long videos can be stored the
+		/// other way round: earlier versions took them in the order of the database.
+		/// </summary>
+		static long OrderedPairKey(int a, int b) => PairKey(Math.Min(a, b), Math.Max(a, b));
 
 		internal static string FilePath => System.IO.Path.Combine(DatabaseUtils.GetDatabaseFolderPath(), FileName);
 
@@ -166,7 +173,7 @@ namespace VDF.Core.Utils {
 					if ((uint)si >= (uint)count || (uint)ci >= (uint)count)
 						throw new InvalidDataException("bad match index");
 					if (mapped[si] >= 0 && mapped[ci] >= 0)
-						matches[PairKey(mapped[si], mapped[ci])] = (sim, offsetSec);
+						matches[OrderedPairKey(mapped[si], mapped[ci])] = (sim, mapped[si] < mapped[ci] ? offsetSec : 0);
 				}
 
 				int openCount = r.ReadInt32();
@@ -178,7 +185,7 @@ namespace VDF.Core.Utils {
 					if ((uint)si >= (uint)count || (uint)ci >= (uint)count)
 						throw new InvalidDataException("bad near-miss index");
 					if (mapped[si] >= 0 && mapped[ci] >= 0)
-						openNearMisses.Add(PairKey(mapped[si], mapped[ci]));
+						openNearMisses.Add(OrderedPairKey(mapped[si], mapped[ci]));
 				}
 				status = "loaded";
 				return new PartialClipCache(covered, matches, openNearMisses);

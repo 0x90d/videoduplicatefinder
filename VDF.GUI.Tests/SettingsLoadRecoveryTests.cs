@@ -25,6 +25,7 @@ namespace VDF.GUI.Tests;
 // the user found and deleted Settings.json by hand (issue #830, reported as "cannot
 // launch after switching language": the language switch is simply what rewrote the file).
 // Startup must survive any settings-file content.
+[Collection("SettingsFile")] // SettingsFile.Instance is static, and SettingsLoadRecoveryTests replaces it
 public class SettingsLoadRecoveryTests : IDisposable {
 	readonly string dir = Directory.CreateTempSubdirectory("vdf-settings-tests-").FullName;
 
@@ -125,6 +126,20 @@ public class SettingsLoadRecoveryTests : IDisposable {
 		SettingsFile.LoadSettings(path);
 
 		Assert.Equal(expected, SettingsFile.Instance.ThemeMode);
+	}
+
+	[Fact]
+	public void OlderSettings_FolderDepth_StartsAgainAtTheFolderItself() {
+		// The old number compared folder names and was stricter the higher it was; now it is looser.
+		string path = WriteSettingsFile("Settings.json", "{ \"FolderMatchMode\": 2, \"SameFolderDepth\": 3 }");
+		SettingsFile.LoadSettings(path);
+		Assert.Equal(VDF.Core.FolderMatchMode.DifferentFolderOnly, SettingsFile.Instance.FolderMatchMode);
+		Assert.Equal(1, SettingsFile.Instance.SameFolderDepth);
+
+		SettingsFile.Instance.SameFolderDepth = 2;
+		SettingsFile.SaveSettings(path);
+		SettingsFile.LoadSettings(path);
+		Assert.Equal(2, SettingsFile.Instance.SameFolderDepth);
 	}
 
 	[Fact]

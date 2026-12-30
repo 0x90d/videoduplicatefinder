@@ -16,6 +16,7 @@
   "Log.CrashQuarantine": "Eine frühere Sitzung ist bei der Verarbeitung von '{0}' abgestürzt. Die Datei wurde markiert und wird ab jetzt übersprungen; aktivieren Sie 'Fehlgeschlagene Abtastung immer wiederholen' in den Einstellungen, um sie erneut zu verarbeiten.",
   "Log.SessionScan": "Scan",
   "Log.SessionCompare": "Vergleich",
+  "Scan.Stage.BuildingFileList": "Dateiliste erstellen",
   "Scan.Stage.Probing": "Metadaten lesen",
   "Scan.Stage.SamplingFrames": "Frames abtasten",
   "Scan.Stage.AudioFingerprint": "Audio-Fingerabdruck",

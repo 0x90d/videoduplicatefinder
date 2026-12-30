@@ -109,4 +109,29 @@ public sealed class SettingsPageTests : BunitContext {
 		page.Find("input[min='48'][max='960']").Change("10");
 		Assert.Equal(48, webSettings.ThumbnailWidth);
 	}
+
+	[Theory]
+	[InlineData(VDF.Core.FolderMatchMode.None, false)]
+	[InlineData(VDF.Core.FolderMatchMode.SameFolderOnly, true)]
+	[InlineData(VDF.Core.FolderMatchMode.DifferentFolderOnly, true)] // applied there too, but was hidden
+	public void FolderDepth_IsShownWheneverItApplies(VDF.Core.FolderMatchMode mode, bool shown) {
+		scan.Settings.FolderMatchMode = mode;
+		var page = RenderPage();
+
+		var label = page.FindAll("label").SingleOrDefault(l => l.TextContent.Contains("Folder depth"));
+		Assert.Equal(shown, label != null);
+		if (label != null) {
+			label.QuerySelector("input")!.Change("2");
+			Assert.Equal(2, scan.Settings.SameFolderDepth);
+		}
+	}
+
+	[Fact]
+	public void FolderDepthSavedUnderTheOldMeaning_IsNotTakenOver() {
+		File.WriteAllText(WebSettingsService.TestOverrideSettingsPath!, """{"FolderMatchMode":"DifferentFolderOnly","SameFolderDepth":3}""");
+		using var service = new ScanService(new WebSettingsService());
+
+		Assert.Equal(VDF.Core.FolderMatchMode.DifferentFolderOnly, service.Settings.FolderMatchMode);
+		Assert.Equal(1, service.Settings.SameFolderDepth);
+	}
 }

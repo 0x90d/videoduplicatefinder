@@ -34,6 +34,9 @@
                 @* No value="@_filter": the answer to one key would overwrite the keys typed since then. *@
                 <input id="filter" type="search" placeholder="Filter by path (* and ? work)" aria-label="Filter by path"
                        @key="_filterField" @oninput="SetFilter" />
+                <input id="min-similarity" type="number" min="0" max="100" step="0.1" inputmode="decimal" placeholder="Min. similarity %"
+                       aria-label="Lowest similarity to show, in percent" title="Shows only the groups whose files are all at least this similar"
+                       @key="(_filterField, 1)" @oninput="SetMinSimilarity" />
                 <select id="sort" aria-label="Sort groups" @onchange="SetSort">
                     @foreach (var (key, name) in ResultOrder.GroupSorts) {
                         <option value="@key" selected="@(key == _sort)">Sort: @name</option>
@@ -206,83 +209,63 @@
     </div>
 </div>
 
-@* Fullsize comparison modal *@
+@* Compare window. player.js does what moves in it: the server only draws it, and again for other files. *@
 @if (_compareVisible && _compareItems != null && _compareItems.Count >= 2) {
     var itemA = _compareItems[_compareA];
     var itemB = _compareItems[_compareB];
-    int frameCount = FramePositions.FrameCount(itemA, itemB, Scan.Settings);
-    int frame = Math.Clamp(_compareFrame, 0, frameCount - 1);
-    var frames = FramePositions.AlignedPair(itemA, itemB, frame, Scan.Settings);
-    <div class="compare-overlay active" id="compare-modal" tabindex="0"
+    bool pictures = itemA.IsImage || itemB.IsImage;
+    <div class="compare-overlay active" id="compare-modal" tabindex="0" role="dialog" aria-labelledby="compare-title"
          @ref="_compareOverlay" @onkeydown="OnCompareKeyDown">
         <div class="compare-header">
-            <h3>Compare</h3>
+            <h3 id="compare-title">Compare group @_compareNumber</h3>
             <button class="compare-close" @onclick="CloseCompare" title="Close (Esc)" aria-label="Close">&#x2715;</button>
         </div>
-        <div class="compare-mode-tabs">
-            <button class="@(_compareMode == CompareMode.SideBySide ? "active" : "")" @onclick="() => SetCompareMode(CompareMode.SideBySide)">Side by Side</button>
-            <button class="@(_compareMode == CompareMode.Swipe ? "active" : "")" @onclick="() => SetCompareMode(CompareMode.Swipe)">Swipe</button>
-            @if (frameCount > 1) {
-                @* The frames the scan sampled; a partial clip is lined up with its place in the source. *@
-                <div class="compare-frames">
-                    <button class="compare-frame-prev" disabled="@(frame == 0)"
-                            @onclick="() => StepCompareFrame(-1)"
-                            title="Previous frame (Left arrow)" aria-label="Previous frame">&#x25C0;</button>
-                    <span class="compare-frame-count">Frame @(frame + 1) / @frameCount</span>
-                    <button class="compare-frame-next" disabled="@(frame == frameCount - 1)"
-                            @onclick="() => StepCompareFrame(1)"
-                            title="Next frame (Right arrow)" aria-label="Next frame">&#x25B6;</button>
-                </div>
-            }
+        <div class="compare-pick">
+            <div class="modes">
+                <button aria-pressed="@Pressed(_compareMode == CompareMode.SideBySide)" @onclick="() => SetCompareMode(CompareMode.SideBySide)">Side by side</button>
+                <button aria-pressed="@Pressed(_compareMode == CompareMode.Swipe)" @onclick="() => SetCompareMode(CompareMode.Swipe)">Swipe</button>
+            </div>
+            <div class="compare-thumbs">
+                @for (int i = 0; i < _compareItems.Count; i++) {
+                    int idx = i;
+                    string name = Path.GetFileName(_compareItems[idx].Path);
+                    <button class="@(idx == _compareA ? "ta" : idx == _compareB ? "tb" : "")" title="@name" @onclick="() => SelectCompareItem(idx)">
+                        <img src="@CardThumbUrl(_compareItems[idx])" alt="@(idx == _compareA ? "A" : idx == _compareB ? "B" : "")" /><span>@name</span>
+                    </button>
+                }
+            </div>
         </div>
-        <div class="compare-selector">
-            @for (int i = 0; i < _compareItems.Count; i++) {
-                int idx = i;
-                var ci = _compareItems[idx];
-                string cls = idx == _compareA ? "active-a" : idx == _compareB ? "active-b" : "";
-                <div class="compare-selector-item @cls"
-                     @onclick="() => SelectCompareItem(idx)">
-                    <img src="@CardThumbUrl(ci)" alt="" />
-                    <div class="sel-label">@System.IO.Path.GetFileName(ci.Path)</div>
-                </div>
-            }
-        </div>
-        <div class="compare-body">
-            @if (_compareMode == CompareMode.SideBySide) {
-                <div class="compare-side-by-side">
-                    <div class="compare-pane">
-                        <div class="compare-pane-img">
-                            <img src="@FullFrameUrl(itemA, frames.A)" alt="A" />
-                        </div>
-                        <div class="compare-pane-info">
-                            <div class="compare-pane-label">@System.IO.Path.GetFileName(itemA.Path)</div>
-                            <div class="compare-pane-meta">@if (!itemA.IsImage) {<span class="compare-frame-time">@FormatPosition(frames.A)</span><text> | </text>}@(itemA.FrameSize) | @ResultText.Size(itemA.SizeLong) | @itemA.BitRateKbs kbps</div>
-                        </div>
+        <div class="compare-play" @key="(itemA, itemB)">
+            <div class="stage @(_compareMode == CompareMode.Swipe ? "swipe" : "")">
+                @ComparePane(itemA, "a", pictures)
+                @ComparePane(itemB, "b", pictures)
+                <div class="line"></div>
+            </div>
+            @if (!pictures) {
+                <div class="bar">
+                    <div class="track" data-id="track" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0">
+                        <div class="rail"></div><div class="range" data-id="range" hidden></div><div class="fill" data-id="fill"></div><div class="marks" data-id="marks"></div><div class="knob" data-id="knob"></div>
                     </div>
-                    <div class="compare-pane-divider"></div>
-                    <div class="compare-pane">
-                        <div class="compare-pane-img">
-                            <img src="@FullFrameUrl(itemB, frames.B)" alt="B" />
+                    <div class="ctl">
+                        <button class="play" data-id="play" title="Space">Play</button>
+                        <div>
+                            <button class="b" data-id="prev" title="Previous picture of the scan (Left arrow)" aria-label="Previous picture of the scan">&#x25C0;</button>
+                            <span class="num" data-id="frame"></span>
+                            <button class="b" data-id="next" title="Next picture of the scan (Right arrow)" aria-label="Next picture of the scan">&#x25B6;</button>
                         </div>
-                        <div class="compare-pane-info">
-                            <div class="compare-pane-label">@System.IO.Path.GetFileName(itemB.Path)</div>
-                            <div class="compare-pane-meta">@if (!itemB.IsImage) {<span class="compare-frame-time">@FormatPosition(frames.B)</span><text> | </text>}@(itemB.FrameSize) | @ResultText.Size(itemB.SizeLong) | @itemB.BitRateKbs kbps</div>
+                        <span class="time"><b data-id="now"></b><span data-id="end"></span></span>
+                        <div class="push" role="group" aria-label="Sound"><span class="l">Sound</span>
+                            <div class="modes s"><button data-sound="">Off</button><button data-sound="a">A</button><button data-sound="b">B</button></div>
+                        </div>
+                        <div><label for="speed">Speed</label>
+                            <select id="speed" data-id="speed"><option value=".25">0.25x</option><option value=".5">0.5x</option><option value="1" selected>1x</option><option value="1.5">1.5x</option><option value="2">2x</option></select>
+                        </div>
+                        <div class="shift"><span class="l">Shift B</span>
+                            <button class="b" data-id="less" title="B 0.1 seconds back" aria-label="B 0.1 seconds back">&minus;</button>
+                            <span class="num" data-id="shift"></span>
+                            <button class="b" data-id="more" title="B 0.1 seconds ahead" aria-label="B 0.1 seconds ahead">+</button>
                         </div>
                     </div>
-                </div>
-            }
-            else {
-                <div class="compare-swipe" style="--swipe-pos: 50%">
-                    <div class="compare-swipe-img-a">
-                        <img src="@FullFrameUrl(itemA, frames.A)" alt="A" />
-                    </div>
-                    <div class="compare-swipe-img-b">
-                        <img src="@FullFrameUrl(itemB, frames.B)" alt="B" />
-                    </div>
-                    <div class="compare-swipe-line"></div>
-                    <div class="compare-swipe-handle">&#x2194;</div>
-                    <span class="compare-swipe-label label-a">A@(itemA.IsImage ? "" : " " + FormatPosition(frames.A))</span>
-                    <span class="compare-swipe-label label-b">B@(itemB.IsImage ? "" : " " + FormatPosition(frames.B))</span>
                 </div>
             }
         </div>
@@ -372,6 +355,8 @@
     string _filter = string.Empty;
     /// <summary>Another number makes a new, empty field.</summary>
     int _filterField;
+    /// <summary>In percent. Groups with a less similar file are not shown; 0 shows all.</summary>
+    float _minSimilarity;
     string _sort = "waste";
     bool _onlySelected;
     bool _compact;
@@ -423,8 +408,7 @@
                 _focusCompare = false;
                 await _compareOverlay.FocusAsync();
             }
-            if (_compareVisible && _compareMode == CompareMode.Swipe)
-                await JS.InvokeVoidAsync("vdf.initSwipe");
+            await PlayCompared();
         }
         // The browser is gone, or a script failed: the page itself still works.
         catch (Exception e) when (e is JSDisconnectedException or TaskCanceledException or JSException or ObjectDisposedException) { }
@@ -439,7 +423,7 @@
 
     sealed record View(IReadOnlyList<ResultGroup> Groups, int FileCount, long Savings);
     View? _view;
-    (object, string, string, object?) _viewOf;
+    (object, string, string, object?, float) _viewOf;
 
     /// <summary>
     /// The groups the filter shows, in order. Whatever acts on many files at once works on all of
@@ -447,9 +431,9 @@
     /// </summary>
     View CurrentView() {
         var only = _onlySelected ? Scan.Results.Selected : null;
-        var of = (Scan.Results.Groups, _filter, _sort, only);
+        var of = (Scan.Results.Groups, _filter, _sort, only, _minSimilarity);
         if (_view == null || !_viewOf.Equals(of)) {
-            var groups = ResultOrder.Groups(of.Groups, _filter, _sort, only);
+            var groups = ResultOrder.Groups(of.Groups, _filter, _sort, only, _minSimilarity);
             _view = new View(groups, groups.Sum(g => g.Files.Count), groups.Sum(g => g.Savings));
             _viewOf = of;
         }
@@ -478,6 +462,11 @@
         StartOver();
     }
 
+    void SetMinSimilarity(ChangeEventArgs e) {
+        _minSimilarity = ResultOrder.ParseSimilarity(e.Value?.ToString());
+        StartOver();
+    }
+
     void SetSort(ChangeEventArgs e) {
         _sort = e.Value?.ToString() ?? "waste";
         StartOver();
@@ -491,6 +480,7 @@
 
     void ShowAll() {
         _filter = string.Empty;
+        _minSimilarity = 0;
         _filterField++;
         _onlySelected = false;
         StartOver();
@@ -775,7 +765,9 @@
     int _compareB = 1;
     CompareMode _compareMode = CompareMode.SideBySide;
     bool _compareSelectingB;
-    int _compareFrame;
+    int _compareNumber;
+    /// <summary>What player.js was last told to show.</summary>
+    (DuplicateItem A, DuplicateItem B)? _played;
     ElementReference _compareOverlay;
     bool _focusCompare;
 
@@ -792,23 +784,49 @@
             if (_compareA == _compareB) _compareB = _compareA == 0 ? 1 : 0;
         }
         _compareSelectingB = false;
-        _compareFrame = FramePositions.MiddleFrame(CompareFrameCount());
+        _compareNumber = group.Number;
         _compareVisible = true;
         _focusCompare = true;
     }
 
-    int CompareFrameCount() =>
-        _compareItems == null ? 1 : FramePositions.FrameCount(_compareItems[_compareA], _compareItems[_compareB], Scan.Settings);
+    async Task PlayCompared() {
+        (DuplicateItem, DuplicateItem)? wanted = _compareVisible ? (_compareItems![_compareA], _compareItems[_compareB]) : null;
+        if (wanted == _played) return;
+        _played = wanted;
+        if (wanted is not var (a, b)) await JS.TryInvokeVoidAsync("vdf.player.close");
+        else await JS.TryInvokeVoidAsync("vdf.player.open", a.IsImage || b.IsImage ? null : Playback.Pair(a, b, Scan.Settings, WebSettings.ConvertForPlayback));
+    }
 
-    void StepCompareFrame(int delta) =>
-        _compareFrame = Math.Clamp(_compareFrame + delta, 0, CompareFrameCount() - 1);
+    // The tick box is the one of the results page.
+    RenderFragment ComparePane(DuplicateItem item, string side, bool pictures) => @<div class="pane" data-side="@side">
+        <div class="vid">
+            @if (pictures) {
+                <img src="@FullFrameUrl(item)" alt="@side.ToUpperInvariant()" />
+            }
+            else {
+                <video playsinline preload="auto"></video>
+                <img alt="@side.ToUpperInvariant()" />
+            }
+            <div class="badge"><i>@side.ToUpperInvariant()</i><span></span></div>
+            <div class="say" role="status"></div>
+        </div>
+        <div class="info @(Scan.Results.Selected.Contains(item) ? "on" : "")">
+            <label class="n" title="@item.Path"><input type="checkbox" checked="@Scan.Results.Selected.Contains(item)" @onchange="() => ToggleItem(item)" aria-label="@SelectLabel(item)" /><span>@Path.GetFileName(item.Path)</span></label>
+            <div class="m">@CompareFacts(item)</div>
+            @if (!pictures) { <div class="p"></div> }
+        </div>
+    </div>;
+
+    static string CompareFacts(DuplicateItem item) {
+        string frame = item.FrameSize?.Replace('x', '\u00d7') ?? "?", size = ResultText.Size(item.SizeLong);
+        return item.IsImage ? $"{frame} | {size}"
+            : FormattableString.Invariant($"{frame} | {size} | {ResultText.Codec(item.Format)} | {item.BitRateKbs:N0} kbps | {item.Fps:0.##} fps");
+    }
+
+    static string Pressed(bool on) => on ? "true" : "false";
 
     void OnCompareKeyDown(KeyboardEventArgs e) {
-        switch (e.Key) {
-            case "ArrowLeft": StepCompareFrame(-1); break;
-            case "ArrowRight": StepCompareFrame(1); break;
-            case "Escape": CloseCompare(); break;
-        }
+        if (e.Key == "Escape") CloseCompare();
     }
 
     // Built in code: Razor does not decode "&amp;" inside an attribute that mixes text and
@@ -819,10 +837,7 @@
         "&w=" + WebSettings.ThumbnailWidth + "&q=" + WebSettings.ThumbnailJpegQuality +
         "&t=" + FramePositions.ToQueryValue(FramePositions.DefaultTimestamp(item, Scan.Settings));
 
-    static string FullFrameUrl(DuplicateItem item, TimeSpan at) =>
-        "/thumbnail/full?path=" + Uri.EscapeDataString(item.Path) + "&t=" + FramePositions.ToQueryValue(at);
-
-    static string FormatPosition(TimeSpan at) => at.ToString(@"hh\:mm\:ss");
+    static string FullFrameUrl(DuplicateItem item) => "/thumbnail/full?path=" + Uri.EscapeDataString(item.Path);
 
     void SetCompareMode(CompareMode mode) {
         _compareMode = mode;
@@ -884,18 +899,16 @@
     };
 
     void SelectCompareItem(int idx) {
-        int framesBefore = CompareFrameCount();
+        // The file of the other side: they change places.
         if (_compareSelectingB) {
+            if (idx == _compareA) _compareA = _compareB;
             _compareB = idx;
         }
         else {
+            if (idx == _compareB) _compareB = _compareA;
             _compareA = idx;
         }
         _compareSelectingB = !_compareSelectingB;
-        // A partial clip steps through other frames than a plain duplicate: start over in the middle.
-        int framesNow = CompareFrameCount();
-        if (framesNow != framesBefore)
-            _compareFrame = FramePositions.MiddleFrame(framesNow);
     }
 
     public void Dispose() {
@@ -904,5 +917,6 @@
         if (_self == null) return;
         _self.Dispose();
         _ = JS.TryInvokeVoidAsync("vdf.leaveResults");
+        _ = JS.TryInvokeVoidAsync("vdf.player.close");
     }
 }

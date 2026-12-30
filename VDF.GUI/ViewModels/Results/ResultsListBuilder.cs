@@ -121,6 +121,10 @@ namespace VDF.GUI.ViewModels {
 					hasPHash |= m.ItemInfo.Flags.HasFlag(Core.DuplicateFlags.PHashMatched);
 				}
 
+				// The badge names the file worth keeping, which one already deleted is not.
+				var existing = hasTombstone ? members.Where(m => !isTombstone(m)).ToList() : members;
+				if (existing.Count == 0) existing = members;
+
 				var rows = members.Select(m => new ResultsItemRow(m)).ToList();
 				bool sameDuration = AllSame(members, m => m.ItemInfo.Duration);
 				bool sameFrameSize = AllSame(members, m => m.ItemInfo.FrameSizeInt);
@@ -153,7 +157,7 @@ namespace VDF.GUI.ViewModels {
 					row.Group = header;
 
 				if (request.PickBest != null && members.Count >= 2) {
-					var (best, tooltip) = request.PickBest(members);
+					var (best, tooltip) = request.PickBest(existing);
 					if (best != null) {
 						foreach (var row in rows) {
 							row.IsBest = ReferenceEquals(row.Item, best);

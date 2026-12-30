@@ -16,6 +16,7 @@
   "Log.CrashQuarantine": "Une session précédente a planté lors du traitement de '{0}'. Le fichier a été marqué et sera désormais ignoré ; activez 'Toujours réessayer l'échantillonnage échoué' dans les paramètres pour le retraiter.",
   "Log.SessionScan": "Analyse",
   "Log.SessionCompare": "Comparaison",
+  "Scan.Stage.BuildingFileList": "construction de la liste de fichiers",
   "Scan.Stage.Probing": "analyse des métadonnées",
   "Scan.Stage.SamplingFrames": "échantillonnage des images",
   "Scan.Stage.AudioFingerprint": "empreinte audio",
