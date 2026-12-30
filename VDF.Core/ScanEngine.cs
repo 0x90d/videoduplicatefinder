@@ -739,17 +739,18 @@ namespace VDF.Core {
 
 		/// <summary>
 		/// Whether an entry still needs an audio-fingerprint extraction pass.
-		/// Crash-quarantined entries (#861) carry AudioFingerprintError with a null
-		/// fingerprint; <paramref name="alwaysRetryFailedSampling"/> re-enables exactly
-		/// those, while completed failures stay blocked by their non-null (empty) fingerprint.
+		/// Failed entries carry AudioFingerprintError with an empty fingerprint, crash-quarantined
+		/// ones (#861) with a null one; <paramref name="alwaysRetryFailedSampling"/> re-enables both.
+		/// A usable fingerprint next to the flag is kept.
 		/// </summary>
 		internal static bool NeedsAudioFingerprint(FileEntry entry, bool partialClipDetectionEnabled, bool alwaysRetryFailedSampling) =>
 			partialClipDetectionEnabled &&
 			!entry.IsImage &&
 			!entry.Flags.Has(EntryFlags.NoAudioTrack) &&
-			(!entry.Flags.Has(EntryFlags.AudioFingerprintError) || alwaysRetryFailedSampling) &&
 			!entry.Flags.Has(EntryFlags.SilentAudioTrack) &&
-			entry.AudioFingerprint == null;
+			(entry.Flags.Has(EntryFlags.AudioFingerprintError)
+				? alwaysRetryFailedSampling && !(entry.AudioFingerprint?.Length > 0)
+				: entry.AudioFingerprint == null);
 
 		/// <summary>
 		/// Whether the partial-clip visual gate must not decode this pair. ThumbnailError marks
@@ -1491,9 +1492,10 @@ namespace VDF.Core {
 			// again. Leave the entry untouched and let the next scan retry it.
 			return;
 		}
+		// A retry that works must not leave the file marked.
+		entry.Flags.Set(EntryFlags.AudioFingerprintError, fp == null);
 		if (fp == null) {
 			// null = extraction failed (error or no audio stream)
-			entry.Flags.Set(EntryFlags.AudioFingerprintError);
 			entry.AudioFingerprint = Array.Empty<uint>();
 		}
 		else if (fp.Length == 0) {

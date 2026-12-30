@@ -260,7 +260,7 @@
 	"MainWindow.Selection.CheckNewest": "가장 최신 체크",
 	"MainWindow.Selection.CheckOldest": "가장 오래된 것 체크",
 	"MainWindow.Settings.AlwaysRetryFailedSampling": "실패한 샘플링 항상 재시도",
-	"MainWindow.Settings.AlwaysRetryFailedSamplingTooltip": "프레임 추출에 한 번 실패한 파일은 원래 이후 스캔에서 계속 건너뜁니다. 켜면 매 스캔 재시도 — 손상 파일을 고치거나 교체한 뒤 유용하지만, 진짜 깨진 파일도 매번 다시 시도하는 비용이 있습니다. (오디오 지문 실패는 별도로 관리됩니다.)",
+	"MainWindow.Settings.AlwaysRetryFailedSamplingTooltip": "프레임 추출에 한 번 실패한 파일은 원래 이후 스캔에서 계속 건너뜁니다. 켜면 매 스캔 재시도 — 손상 파일을 고치거나 교체한 뒤 유용하지만, 진짜 깨진 파일도 매번 다시 시도하는 비용이 있습니다. 오디오 지문 추출에 실패한 파일에도 적용됩니다.",
 	"MainWindow.Settings.Appearance": "모양",
 	"MainWindow.Settings.AutoBackupScanResults": "스캔 결과 자동 백업",
 	"MainWindow.Settings.AutoBackupScanResultsTooltip": "결과 목록이 바뀔 때마다 backup.scanresults(DB 폴더)에 자동 저장합니다. 효과: 정리 작업 중 강제 종료·크래시가 나도 다음 실행 때 진행 상태가 복원됩니다. 정상 저장 후 종료하면 백업은 삭제됩니다.",
