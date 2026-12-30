@@ -1410,7 +1410,9 @@ namespace VDF.Core.FFTools {
 				process.Start();
 				FFToolsUtils.LowerChildPriority(process);
 				process.ErrorDataReceived += (_, e) => {
-					if (e.Data?.Length > 0)
+					// FFmpeg waits while its errors are taken in: a damaged video can report so many
+					// that keeping all of the text stalls it and fills the memory with copies.
+					if (e.Data?.Length > 0 && errOut.Length < ChromaprintEngine.MaxErrOutputChars)
 						errOut += Environment.NewLine + e.Data;
 				};
 				process.BeginErrorReadLine();
