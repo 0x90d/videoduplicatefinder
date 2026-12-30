@@ -184,7 +184,7 @@ namespace VDF.Core {
 			// Its own stage: writing a multi-gigabyte sidecar is minutes of silence that
 			// otherwise sat behind the sampling phase's completed counters (#865).
 			InitProgress(1, T("Scan.Stage.AiPersist"));
-			store.Save(AllDatabasePaths());
+			store.Save(WithPathsOnMissingDrives(AllDatabasePaths(), store.Paths));
 			IncrementProgress(string.Empty);
 			if (cancelationTokenSource.IsCancellationRequested)
 				return;

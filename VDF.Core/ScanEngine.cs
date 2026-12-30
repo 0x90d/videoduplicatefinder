@@ -427,7 +427,7 @@ namespace VDF.Core {
 					aiEmbeddingPipeline = null;
 					// Persist whatever got embedded — also on cancel/error, the work is
 					// expensive. The store stays loaded for the chained compare phase.
-					unionEmbeddingStore?.Save(AllDatabasePaths());
+					unionEmbeddingStore?.Save(WithPathsOnMissingDrives(AllDatabasePaths(), unionEmbeddingStore.Paths));
 				}
 				Logger.Instance.Info(T("Log.FinishedGatheringHashes", SearchTimer.StopGetElapsedAndRestart()));
 				// Save before signaling completion: consumers (e.g. the CLI) may treat the
@@ -652,6 +652,27 @@ namespace VDF.Core {
 		static HashSet<string> AllDatabasePaths() =>
 			DatabaseUtils.Database.Select(e => e.Path).ToHashSet(
 				CoreUtils.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+		// Drives and shares are mounted below these. Without a mount there, a path says nothing about its file.
+		static readonly string[] mountContainers = ["/Volumes/", "/mnt/", "/media/", "/run/media/"];
+		/// <summary><see cref="IsDriveReady"/> for where the root is always "/", so it is always ready.</summary>
+		internal static bool IsOnMissingDrive(string path, IReadOnlyList<string> mountRoots) =>
+			!IsDriveReady(path) && !Directory.Exists(Path.GetPathRoot(path)) || // a share given as \\server\share is never "ready"
+			!CoreUtils.IsWindows && mountContainers.Any(c => path.StartsWith(c, StringComparison.Ordinal)) &&
+				DriveScanPlanner.GetRootKey(path, mountRoots) == "/";
+		/// <summary>
+		/// Adds the paths of <paramref name="stored"/> that are on a drive that is not connected: their
+		/// entries can be gone from the database, but computing their AI data again can take hours.
+		/// </summary>
+		internal static HashSet<string> WithPathsOnMissingDrives(IReadOnlySet<string> databasePaths, IEnumerable<string> stored) {
+			var keep = new HashSet<string>(databasePaths, CoreUtils.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+			var mountRoots = DriveScanPlanner.SnapshotMountRoots();
+			keep.UnionWith(stored.Where(p => !databasePaths.Contains(p))
+				.GroupBy(p => Path.GetDirectoryName(p)) // one drive check per folder
+				.Where(folder => IsOnMissingDrive(folder.First(), mountRoots))
+				.SelectMany(folder => folder));
+			return keep;
+		}
 
 		/// <param name="continuesSearch">
 		/// The compare is the second half of a running scan. That scan's pause and stop state stays

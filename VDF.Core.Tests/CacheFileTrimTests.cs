@@ -136,6 +136,63 @@ public class CacheFileTrimTests : IDisposable {
 		Assert.True(union.HasEmbedding(files[3], 0.5));
 	}
 
+	/// <summary>A path on a drive that is not connected.</summary>
+	static string DisconnectedPath(string name) => CoreUtils.IsWindows
+		? Enumerable.Range('A', 26).Select(c => $@"{(char)c}:\").Except(DriveInfo.GetDrives().Select(d => d.Name)).Last() + name
+		: "/Volumes/vdf-not-mounted/" + name;
+
+	[Fact]
+	public async Task Cleanup_AfterARename_KeepsTheAiDataUnderTheNewPath() {
+		WriteCaches();
+		string renamed = Path.Combine(dir, "renamed.mp4");
+		File.WriteAllBytes(renamed, new byte[] { 1 });
+		ScanEngine.UpdateFilePathInDatabase(renamed, files[1]);
+
+		await new ScanEngine().CleanupDatabase();
+
+		Assert.Equal(files[1], Assert.Single(DatabaseUtils.Database));
+		Assert.True(DenseEmbeddingStore.Load().TryGet(renamed, files[1].FileSize, 0, out _));
+		Assert.True(UnionEmbeddingStore.Load().HasEmbedding(files[1], 0.5));
+		Assert.Equal(1, DenseEmbeddingStore.Load().Count);
+		Assert.Equal(1, UnionEmbeddingStore.Load().Count);
+	}
+
+	/// <summary>The entry goes, but reading a whole library again for its AI data takes hours.</summary>
+	[Fact]
+	public async Task Cleanup_DriveNotConnected_KeepsItsAiData() {
+		File.WriteAllBytes(files[0].Path, new byte[] { 1 });
+		DatabaseUtils.Database.Remove(files[1]);
+		files[1]._Path = DisconnectedPath("1.mp4");
+		DatabaseUtils.Database.Add(files[1]);
+		WriteCaches();
+
+		await new ScanEngine().CleanupDatabase();
+
+		Assert.Equal(files[0], Assert.Single(DatabaseUtils.Database));
+		Assert.True(DenseEmbeddingStore.Load().TryGet(files[1].Path, files[1].FileSize, 0, out _));
+		Assert.True(UnionEmbeddingStore.Load().HasEmbedding(files[1], 0.5));
+		Assert.Equal(2, DenseEmbeddingStore.Load().Count);
+		Assert.Equal(2, UnionEmbeddingStore.Load().Count);
+
+		// With nothing else to drop, the next cleanup does not write gigabytes for it.
+		var written = new[] { DenseEmbeddingStore.StorePath, UnionEmbeddingStore.StorePath };
+		foreach (string f in written)
+			File.SetLastWriteTimeUtc(f, DateTime.UnixEpoch);
+		ScanEngine.TrimCacheFiles();
+		Assert.All(written, f => Assert.Equal(DateTime.UnixEpoch, File.GetLastWriteTimeUtc(f)));
+	}
+
+	[Fact]
+	public void DriveNotConnected_IsToldFromADeletedFile() {
+		string[] mounts = CoreUtils.IsWindows ? [] : ["/Volumes/Data", "/mnt/usb", "/"];
+		Assert.True(ScanEngine.IsOnMissingDrive(DisconnectedPath("a.mp4"), mounts));
+		Assert.False(ScanEngine.IsOnMissingDrive(files[0].Path, mounts));
+		if (CoreUtils.IsWindows) return;
+		Assert.False(ScanEngine.IsOnMissingDrive("/Volumes/Data/a.mp4", mounts));
+		Assert.True(ScanEngine.IsOnMissingDrive("/Volumes/Data-1/a.mp4", mounts));
+		Assert.True(ScanEngine.IsOnMissingDrive("/media/me/usb/a.mp4", mounts));
+	}
+
 	[Fact]
 	public void Trim_NothingRemoved_LeavesTheFilesAlone() {
 		WriteCaches();

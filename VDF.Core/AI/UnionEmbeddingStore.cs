@@ -57,6 +57,7 @@ namespace VDF.Core.AI {
 		internal static string? TestOverrideStorePath;
 
 		internal int Count => records.Count;
+		internal IEnumerable<string> Paths => records.Keys;
 
 		internal bool HasEmbedding(FileEntry entry, double positionKey) =>
 			TryGetCurrent(entry)?.Positions.ContainsKey(positionKey) == true;
@@ -186,16 +187,19 @@ namespace VDF.Core.AI {
 
 		/// <summary>
 		/// Drops the records of files that are not in <paramref name="databasePaths"/> and returns how
-		/// many. Records of files the database only spells differently are kept, see <see cref="Save"/>.
+		/// many. Records of renamed and moved files follow the database, and those of files on drives
+		/// that are not connected are kept.
 		/// </summary>
 		internal static int Trim(IReadOnlySet<string> databasePaths) {
 			var store = Load();
-			int before = store.Count;
-			if (store.records.Keys.All(databasePaths.Contains))
+			var before = store.records.Keys.ToHashSet(StringComparer.Ordinal);
+			store.RekeyToDatabase(databasePaths, Utils.DatabaseUtils.Database);
+			var keep = ScanEngine.WithPathsOnMissingDrives(databasePaths, store.records.Keys);
+			if (before.SetEquals(store.records.Keys) && before.All(keep.Contains))
 				return 0;
 			store.dirty = true;
-			store.Save(databasePaths);
-			return before - store.Count;
+			store.Save(keep);
+			return before.Count - store.Count;
 		}
 	}
 }
