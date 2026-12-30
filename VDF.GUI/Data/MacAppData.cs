@@ -35,8 +35,8 @@ namespace VDF.GUI.Data {
 		static readonly string[] DatabaseNames = { "ScannedFiles.db", "ScannedFiles_new.db" };
 		/// <summary>Belong to one database and stay with it; marks and settings make sense without it.</summary>
 		static readonly string[] LibraryNames = [
-			.. DatabaseNames, "ScannedFiles.fpheal1", "PartialClipCache.bin", "PartialClipVisualCache.bin",
-			"AiPartialVerifyCache.bin", "DenseEmbeddings.db", "UnionEmbeddings.db",
+			.. DatabaseNames, "ScannedFiles.fpheal1", "PartialClipCache.bin", "PartialClipCache.interrupted.bin",
+			"PartialClipVisualCache.bin", "AudioFrames.bin", "AiPartialVerifyCache.bin", "DenseEmbeddings.db", "UnionEmbeddings.db",
 			"backup.scanresults", "backup.scanresults.progress",
 		];
 

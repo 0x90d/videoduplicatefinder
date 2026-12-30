@@ -100,6 +100,18 @@ public class MacAppDataTests : IDisposable {
 		Assert.Equal(total, reported);
 	}
 
+	[Theory]
+	[InlineData("PartialClipCache.interrupted.bin")]
+	[InlineData("AudioFrames.bin")]
+	public void FilesOfTheScanDatabase_AreCopiedWithIt(string name) {
+		FillApp(New);
+		Write(app, name, "app data", New);
+
+		Create().Run();
+
+		Assert.Equal("app data", Read(state, name));
+	}
+
 	[Fact]
 	public void SecondStart_LeavesTheDataAlone_EvenWhenTheAppsIsNewer() {
 		FillApp(Old);
