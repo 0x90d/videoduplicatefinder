@@ -838,6 +838,7 @@
 	"Comparer.KeepLeft": "Keep left, check right",
 	"Comparer.KeepRight": "Keep right, check left",
 	"Comparer.NotAMatch": "Not a match",
+	"Comparer.SameFileMessage": "Both sides show the same file. Choose two different files first.",
 	"Comparer.CheckedMessage": "Checked: {0}",
 	"Comparer.NoMoreGroups": "No more groups — you're done.",
 	"Comparer.HintFrame": "frame",

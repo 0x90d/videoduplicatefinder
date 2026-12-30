@@ -838,6 +838,7 @@
 	"Comparer.KeepLeft": "Links behalten, rechts markieren",
 	"Comparer.KeepRight": "Rechts behalten, links markieren",
 	"Comparer.NotAMatch": "Kein Duplikat",
+	"Comparer.SameFileMessage": "Beide Seiten zeigen dieselbe Datei. Wählen Sie zuerst zwei verschiedene Dateien.",
 	"Comparer.CheckedMessage": "Markiert: {0}",
 	"Comparer.NoMoreGroups": "Keine weiteren Gruppen – fertig.",
 	"Comparer.HintFrame": "Frame",

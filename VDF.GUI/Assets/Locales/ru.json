@@ -838,6 +838,7 @@
 	"Comparer.KeepLeft": "Оставить левый, отметить правый",
 	"Comparer.KeepRight": "Оставить правый, отметить левый",
 	"Comparer.NotAMatch": "Не совпадают",
+	"Comparer.SameFileMessage": "С обеих сторон показан один и тот же файл. Сначала выберите два разных файла.",
 	"Comparer.CheckedMessage": "Отмечено: {0}",
 	"Comparer.NoMoreGroups": "Больше нет групп — вы закончили.",
 	"Comparer.HintFrame": "кадр",

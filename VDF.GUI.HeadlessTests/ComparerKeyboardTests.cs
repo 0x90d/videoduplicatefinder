@@ -14,6 +14,7 @@
 // */
 //
 
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
@@ -115,6 +116,85 @@ public class ComparerKeyboardTests {
 			Assert.False(items[0].Item.Checked);
 			Assert.Equal(0.5, vm.DiffSensitivity);
 		}));
+
+	[Theory]
+	[InlineData(PhysicalKey.ShiftLeft, 1)] // another key let go of
+	[InlineData(PhysicalKey.D, 2)]         // another decision in between
+	[InlineData(PhysicalKey.MetaLeft, 2)]  // macOS does not report that A was let go of while Cmd was down
+	public Task AKeyHeldDown_DecidesOnce_WhateverAnotherKeyDoes(PhysicalKey other, int decisions) => HeadlessUi.Run(() => {
+		HeadlessUi.Shell();
+		var group = Guid.NewGuid();
+		var items = Enumerable.Range(0, 6).Select(i => new LargeThumbnailDuplicateItem(new DuplicateItemVM(new DuplicateItem {
+			Path = TestPaths.Local($@"Z:\does\not\exist\{i}.mp4"), GroupId = group, Similarity = 98.4f,
+		}))).ToList();
+		var comparer = new ThumbnailComparer(items);
+		comparer.Show();
+		HeadlessUi.Pump();
+		try {
+			comparer.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.None);
+			comparer.KeyPressQwerty(other, RawInputModifiers.None);
+			comparer.KeyReleaseQwerty(other, RawInputModifiers.None);
+			comparer.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.None); // the keyboard repeats it
+
+			Assert.Equal(decisions, items.Count(i => i.Item.Checked));
+			comparer.KeyReleaseQwerty(PhysicalKey.A, RawInputModifiers.None);
+		}
+		finally {
+			comparer.Hide();
+			HeadlessUi.Pump();
+		}
+	});
+
+	/// <summary>The files can be told apart, and swapped for others, while their pictures load.</summary>
+	[Fact]
+	public Task TheLoadingPanel_LeavesTheControlsBelowThePicturesUsable() => HeadlessUi.Run(() =>
+		WithFocusedSensitivitySlider((comparer, vm, _, _) => {
+			var selectors = comparer.GetVisualDescendants().OfType<ComboBox>().Where(c => c.IsEffectivelyVisible && c.ItemsSource == vm.Items).ToList();
+			Assert.Equal(2, selectors.Count);
+			vm.IsLoadingThumbnails = true;
+			HeadlessUi.Pump();
+			for (int i = 0; i < 3; i++) { // hit tests go by the last frame drawn
+				AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+				HeadlessUi.Pump();
+			}
+			try {
+				Assert.All(selectors, selector => {
+					var center = selector.TranslatePoint(new Point(selector.Bounds.Width / 2, selector.Bounds.Height / 2), comparer)!.Value;
+					var hit = (Visual?)comparer.InputHitTest(center);
+					Assert.True(hit == selector || hit?.FindAncestorOfType<ComboBox>() == selector, $"{hit} lies over the file selector.");
+				});
+			}
+			finally {
+				vm.IsLoadingThumbnails = false;
+			}
+		}));
+
+	/// <summary>The keys no longer stop at a group that is loading, so a key held down would run through one group after another.</summary>
+	[Fact]
+	public Task AKeyHeldDown_DecidesOnce() => HeadlessUi.Run(() => {
+		HeadlessUi.Shell();
+		var group = Guid.NewGuid();
+		var items = Enumerable.Range(0, 4).Select(i => new LargeThumbnailDuplicateItem(new DuplicateItemVM(new DuplicateItem {
+			Path = TestPaths.Local($@"Z:\does\not\exist\{i}.mp4"), GroupId = group, Similarity = 98.4f,
+		}))).ToList();
+		var comparer = new ThumbnailComparer(items);
+		comparer.Show();
+		HeadlessUi.Pump();
+		try {
+			for (int i = 0; i < 3; i++)
+				comparer.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.None);
+			comparer.KeyReleaseQwerty(PhysicalKey.A, RawInputModifiers.None);
+			Assert.Equal([false, true, false, false], items.Select(i => i.Item.Checked));
+
+			comparer.KeyPressQwerty(PhysicalKey.A, RawInputModifiers.None);
+			comparer.KeyReleaseQwerty(PhysicalKey.A, RawInputModifiers.None);
+			Assert.Equal([false, true, true, false], items.Select(i => i.Item.Checked));
+		}
+		finally {
+			comparer.Hide();
+			HeadlessUi.Pump();
+		}
+	});
 
 	[Fact]
 	public Task KeepingASide_IsSaid_NotOnlyShown() => HeadlessUi.Run(() =>

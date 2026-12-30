@@ -838,6 +838,7 @@
 	"Comparer.KeepLeft": "保留左侧，勾选右侧",
 	"Comparer.KeepRight": "保留右侧，勾选左侧",
 	"Comparer.NotAMatch": "不是重复项",
+	"Comparer.SameFileMessage": "两侧显示的是同一个文件。请先选择两个不同的文件。",
 	"Comparer.CheckedMessage": "已勾选：{0}",
 	"Comparer.NoMoreGroups": "没有更多组——完成。",
 	"Comparer.HintFrame": "帧",
