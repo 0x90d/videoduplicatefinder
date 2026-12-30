@@ -142,4 +142,18 @@ public class PartialClipFolderGateTests : IDisposable {
 
 		Assert.Single(engine.Duplicates, d => d.Path == clip.Path);
 	}
+
+	[Theory]
+	[InlineData(FolderMatchMode.DifferentFolderOnly, 2)]
+	[InlineData(FolderMatchMode.SameFolderOnly, 0)]
+	public void FoldersWithTheSameNameInDifferentPlaces_AreDifferentFolders(FolderMatchMode mode, int expected) {
+		var engine = NewEngine(mode);
+		string root = @"C:\vdf-fgate-" + Guid.NewGuid().ToString("N");
+		Add(root + @"\photos\2020", "source.mp4", 100, SourceFingerprint);
+		Add(root + @"\backup\2020", "clip.mp4", 30, ClipFingerprint);
+
+		engine.ScanForPartialDuplicates();
+
+		Assert.Equal(expected, engine.Duplicates.Count);
+	}
 }

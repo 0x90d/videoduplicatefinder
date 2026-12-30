@@ -757,22 +757,16 @@
                 </DockPanel>
             </Border>
 
-            <!-- loading overlay. Starts BELOW the titlebar row: covering it made the
-                 window uncloseable while a slow load ran (the "✕ Close comparer"
-                 button and caption area sat under the hit-testable dim layer). -->
+            <!-- loading panel, over the still empty pictures. No dim layer around it: the pair can
+                 be told apart and decided on before its pictures are there, and over the titlebar
+                 row such a layer made the window uncloseable while a slow load ran. -->
             <Border
-                Grid.Row="1"
-                Grid.RowSpan="3"
-                HorizontalAlignment="Stretch"
-                VerticalAlignment="Stretch"
-                Background="#80000000"
+                Grid.Row="2"
                 IsVisible="{Binding IsLoadingThumbnails}">
-                <!-- On a surface of its own: written straight onto the dim layer, the light
-                     theme's dark text stood on mid grey at 3.3:1, and white would not have
-                     reached 4.5:1 there either. -->
                 <Border
+                    Margin="0,40,0,0"
                     HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
+                    VerticalAlignment="Top"
                     Padding="28,20"
                     Background="{actipro:ThemeResource Container1BackgroundBrush}"
                     BorderBrush="{actipro:ThemeResource Container3BorderBrush}"

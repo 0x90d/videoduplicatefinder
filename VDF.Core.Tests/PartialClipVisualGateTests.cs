@@ -179,7 +179,7 @@ public class PartialClipVisualGateTests {
 		};
 		var decodes = new List<string>();
 		var engine = new ScanEngine {
-			DecodeGrayFrames = (string path, IReadOnlyList<double> times, bool _, out FfmpegEngine.GrayFrameSource decodedBy) => {
+			DecodeGrayFrames = (string path, IReadOnlyList<double> times, bool _, out FfmpegEngine.GrayFrameSource decodedBy, Func<int, byte[], bool>? _) => {
 				decodedBy = FfmpegEngine.GrayFrameSource.Native;
 				lock (decodes)
 					decodes.Add(Path.GetFileName(path));
@@ -214,7 +214,7 @@ public class PartialClipVisualGateTests {
 		int clipDecodes = 0;
 		var engine = new ScanEngine {
 			// Source 0 must fail so source 1 is reached: its frames differ from the clip's.
-			DecodeGrayFrames = (string path, IReadOnlyList<double> times, bool _, out FfmpegEngine.GrayFrameSource decodedBy) => {
+			DecodeGrayFrames = (string path, IReadOnlyList<double> times, bool _, out FfmpegEngine.GrayFrameSource decodedBy, Func<int, byte[], bool>? _) => {
 				decodedBy = FfmpegEngine.GrayFrameSource.Native;
 				if (path.EndsWith("clip.mp4"))
 					Interlocked.Increment(ref clipDecodes);
@@ -235,6 +235,151 @@ public class PartialClipVisualGateTests {
 
 		Assert.Equal(1, Assert.Single(assignments).sourceIdx);
 		Assert.Equal(2, clipDecodes);
+	}
+
+	// ── Stopping once the average cannot reach the threshold any more ──
+
+	const int FramePixels = 1024;
+
+	/// <summary>A frame that differs from an all-zero one by <paramref name="difference"/> (0 to 255 per pixel).</summary>
+	static byte[] Frame(int difference) =>
+		Enumerable.Range(0, FramePixels).Select(p => (byte)(difference / FramePixels + (p < difference % FramePixels ? 1 : 0))).ToArray();
+
+	/// <summary>
+	/// An engine whose decoder hands out the given frames like GetGrayFrames does: one after the
+	/// other, asking after each; <paramref name="retried"/> frames fail natively and come last.
+	/// </summary>
+	static ScanEngine EngineWithFrames(byte[]?[] sourceFrames, byte[]?[] clipFrames, List<string> decoded, bool[]? retried = null) {
+		var engine = new ScanEngine {
+			DecodeGrayFrames = (string path, IReadOnlyList<double> times, bool _, out FfmpegEngine.GrayFrameSource decodedBy, Func<int, byte[], bool>? keepDecoding) => {
+				bool isSource = path.EndsWith("source.mp4");
+				var all = isSource ? sourceFrames : clipFrames;
+				Assert.Equal(all.Length, times.Count);
+				var result = new byte[]?[all.Length];
+				decodedBy = FfmpegEngine.GrayFrameSource.Native;
+				decoded.Add("open " + Path.GetFileName(path));
+				foreach (int i in Enumerable.Range(0, all.Length).OrderBy(i => isSource && retried?[i] == true)) {
+					if (isSource && retried?[i] == true) decodedBy = FfmpegEngine.GrayFrameSource.Mixed;
+					decoded.Add(Path.GetFileName(path));
+					result[i] = all[i];
+					if (all[i] is { } frame && keepDecoding?.Invoke(i, frame) == false)
+						break;
+				}
+				return result;
+			},
+		};
+		engine.Settings.UsePHashing = false;
+		return engine;
+	}
+
+	/// <summary>Clip durations for which 1, 2 and 3 frames are sampled.</summary>
+	static double ClipSecondsFor(int samples) => samples switch { 1 => 2, 2 => 6, _ => 60 };
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void StoppingEarly_NeverChangesTheVerdict(bool usePHash) {
+		var rng = new Random(85);
+		int stopped = 0, passed = 0, undecoded = 0;
+		for (int round = 0; round < 20000; round++) {
+			int samples = rng.Next(1, 4);
+			byte[] AnyFrame() {
+				if (!usePHash)
+					return Frame(rng.Next(3) == 0 ? rng.Next(FramePixels * 255 + 1) : rng.Next(FramePixels * 100));
+				var noise = new byte[FramePixels];
+				rng.NextBytes(noise);
+				return noise;
+			}
+			byte[]?[] source = Enumerable.Range(0, samples).Select(_ => rng.Next(6) == 0 ? null : AnyFrame()).ToArray();
+			byte[]?[] clip = Enumerable.Range(0, samples).Select(i => rng.Next(8) == 0 ? null
+				: usePHash && rng.Next(2) == 0 && source[i] != null ? source[i]
+				: usePHash ? AnyFrame() : new byte[FramePixels]).ToArray();
+			bool[] retried = Enumerable.Range(0, samples).Select(_ => rng.Next(5) == 0).ToArray();
+
+			// The definition: the average over the frames both sides have, compared with the threshold.
+			float sum = 0f;
+			int count = 0;
+			for (int i = 0; i < samples; i++) {
+				if (source[i] == null || clip[i] == null) continue;
+				if (usePHash) {
+					VDF.Core.pHash.PHashCompare.IsDuplicateByPercent(VDF.Core.pHash.PerceptualHash.ComputePHashFromGray32x32(source[i]!),
+						VDF.Core.pHash.PerceptualHash.ComputePHashFromGray32x32(clip[i]!), out float sim);
+					sum += sim;
+				}
+				else
+					sum += 1f - VDF.Core.Utils.GrayBytesUtils.PercentageDifference(source[i]!, clip[i]!);
+				count++;
+			}
+			float average = count == 0 ? 0f : sum / count;
+			// Also thresholds that are exactly the average, or one float step to either side of it.
+			double threshold = Math.Clamp(rng.Next(5) switch {
+				0 => average,
+				1 => MathF.BitIncrement(average),
+				2 => MathF.BitDecrement(average),
+				3 => 0.85,
+				_ => rng.NextDouble(),
+			}, 0, 1);
+			bool expected = count == 0 || average >= threshold;
+
+			var decoded = new List<string>();
+			var engine = EngineWithFrames(source, clip, decoded, retried);
+			engine.Settings.UsePHashing = usePHash;
+			engine.Settings.PartialClipVisualThreshold = threshold;
+			double seconds = ClipSecondsFor(samples);
+
+			bool actual = engine.VerifyPartialClipVisually(Video("source.mp4", 3000), Video("clip.mp4", seconds), 10, out float visualSim, out _, stopWhenHopeless: true);
+
+			Assert.True(expected == actual, $"round {round}: average {average:R}, threshold {threshold:R}, got {actual} ({visualSim:R})");
+			if (visualSim < 0f) {
+				stopped++;
+				Assert.False(actual);
+				Assert.True(-visualSim >= average, $"round {round}: bound {-visualSim:R} is below the average {average:R}");
+				Assert.True(-visualSim < threshold);
+				if (decoded.Count(d => d == "source.mp4") < samples) undecoded++;
+			}
+			else
+				Assert.Equal(average, visualSim);
+			if (actual) passed++;
+		}
+		Assert.True(stopped > 1000 && passed > 1000 && undecoded > 1000, $"stopped {stopped}, passed {passed}, frames saved in {undecoded}");
+	}
+
+	[Fact]
+	public void ClearlyDifferentPair_DecodesOneSourceFrame() {
+		var decoded = new List<string>();
+		var different = Enumerable.Range(0, 3).Select(_ => Frame(FramePixels * 128)).ToArray(); // 50% alike
+		var engine = EngineWithFrames(different, new[] { Frame(0), Frame(0), Frame(0) }, decoded);
+
+		bool pass = engine.VerifyPartialClipVisually(Video("source.mp4", 3000), Video("clip.mp4", 60), 10, out float visualSim, out var decodedBy, stopWhenHopeless: true);
+
+		Assert.False(pass);
+		Assert.Equal(-2.5f / 3f, visualSim, 0.00001f); // the other two could still have been 100%
+		Assert.Equal(FfmpegEngine.GrayFrameSource.Native, decodedBy);
+		Assert.Equal(new[] { "open clip.mp4", "clip.mp4", "clip.mp4", "clip.mp4", "open source.mp4", "source.mp4" }, decoded);
+	}
+
+	[Fact]
+	public void PairThatPasses_DecodesEveryFrameInOneSessionPerFile() {
+		var decoded = new List<string>();
+		var alike = new[] { Frame(0), Frame(0), Frame(0) };
+		var engine = EngineWithFrames(alike, alike, decoded);
+
+		Assert.True(engine.VerifyPartialClipVisually(Video("source.mp4", 3000), Video("clip.mp4", 60), 10, out float visualSim, out _, stopWhenHopeless: true));
+
+		Assert.Equal(1f, visualSim);
+		Assert.Equal(3, decoded.Count(d => d == "source.mp4"));
+		Assert.Single(decoded, d => d == "open source.mp4");
+	}
+
+	[Fact]
+	public void BoundFromFramesOfUnknownOrigin_IsNotReusable() {
+		var different = Enumerable.Range(0, 3).Select(_ => Frame(FramePixels * 128)).ToArray();
+		var engine = EngineWithFrames(different, new[] { Frame(0), Frame(0), Frame(0) }, new(), retried: new[] { true, true, true });
+
+		Assert.False(engine.VerifyPartialClipVisually(Video("source.mp4", 3000), Video("clip.mp4", 60), 10, out float visualSim, out var decodedBy, stopWhenHopeless: true));
+
+		Assert.True(visualSim < 0f);
+		Assert.Null(decodedBy);
 	}
 
 	/// <summary>The rounds-based algorithm this gate replaced, kept as the reference.</summary>

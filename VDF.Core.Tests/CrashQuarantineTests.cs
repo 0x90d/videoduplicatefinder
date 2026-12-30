@@ -197,12 +197,22 @@ public class NeedsAudioFingerprintTests {
 	}
 
 	[Fact]
-	public void CompletedAudioFailure_NotRetriedEvenWithAlwaysRetry() {
-		// A genuine (completed) extraction failure records flag + empty fingerprint;
-		// the non-null fingerprint keeps it blocked so only crash-quarantined entries retry.
+	public void CompletedAudioFailure_RetriedOnlyWithAlwaysRetry() {
+		// A completed extraction failure records flag + empty fingerprint.
 		var entry = VideoEntry();
 		entry.Flags.Set(EntryFlags.AudioFingerprintError);
 		entry.AudioFingerprint = Array.Empty<uint>();
+
+		Assert.False(ScanEngine.NeedsAudioFingerprint(entry, true, alwaysRetryFailedSampling: false));
+		Assert.True(ScanEngine.NeedsAudioFingerprint(entry, true, alwaysRetryFailedSampling: true));
+	}
+
+	[Fact]
+	public void FlaggedEntryWithUsableFingerprint_NotReExtracted() {
+		// The near-miss check read this file again and crashed on it; its fingerprint is fine.
+		var entry = VideoEntry();
+		entry.Flags.Set(EntryFlags.AudioFingerprintError);
+		entry.AudioFingerprint = new uint[] { 1, 2, 3 };
 
 		Assert.False(ScanEngine.NeedsAudioFingerprint(entry, true, alwaysRetryFailedSampling: true));
 	}
@@ -213,6 +223,7 @@ public class NeedsAudioFingerprintTests {
 	public void KnownAudiolessEntries_NotRetriedEvenWithAlwaysRetry(EntryFlags flag) {
 		var entry = VideoEntry();
 		entry.Flags.Set(flag);
+		entry.AudioFingerprint = Array.Empty<uint>();
 		Assert.False(ScanEngine.NeedsAudioFingerprint(entry, true, alwaysRetryFailedSampling: true));
 	}
 

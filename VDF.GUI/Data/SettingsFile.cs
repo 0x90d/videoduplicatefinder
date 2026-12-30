@@ -302,7 +302,9 @@ namespace VDF.GUI.Data {
 			}
 		}
 		public bool IsFolderMatchModeActive => FolderMatchMode != Core.FolderMatchMode.None;
-		[JsonPropertyName("SameFolderDepth")]
+		// Not saved as "SameFolderDepth" any more: that number compared folder names, where a higher
+		// one was stricter. Now it is looser, so an old value would hide matches; it goes back to 1.
+		[JsonPropertyName("FolderMatchDepth")]
 		public int SameFolderDepth {
 			get;
 			set => this.RaiseAndSetIfChanged(ref field, value);
@@ -670,6 +672,12 @@ namespace VDF.GUI.Data {
 			get;
 			set => this.RaiseAndSetIfChanged(ref field, value);
 		} = ["SizeLarger"];
+		/// <summary>The user's order of video codecs, best first, for the "Codec" criterion and item.IsBestCodec (#986).</summary>
+		[JsonPropertyName("PreferredCodecs")]
+		public List<string> PreferredCodecs {
+			get;
+			set => this.RaiseAndSetIfChanged(ref field, value ?? []);
+		} = ["av1", "hevc", "vp9", "h264"];
 
 		[JsonPropertyName("EnableScheduledScan")]
 		public bool EnableScheduledScan {

@@ -245,6 +245,15 @@ namespace VDF.Core.ViewModels {
 		[JsonInclude]
 		public string SubtitleLanguages { get; set; } = string.Empty;
 		public bool IsBestHdrFormat { get; set; }
+		/// <summary>
+		/// For the Expression Builder, which fills it in right before it evaluates (#986): the one
+		/// file of the group the quality ranking would keep.
+		/// </summary>
+		[JsonIgnore]
+		public bool IsBestQuality { get; set; }
+		/// <summary>Like <see cref="IsBestQuality"/>: no file of the group has a codec the user prefers to this one's.</summary>
+		[JsonIgnore]
+		public bool IsBestCodec { get; set; }
 		[JsonIgnore]
 		public int FolderDepth {
 			get {

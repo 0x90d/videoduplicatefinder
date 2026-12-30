@@ -40,5 +40,34 @@ namespace VDF.Core.AI {
 			}
 			return rekeyed;
 		}
+
+		/// <summary>
+		/// Re-keys the records of files that were moved or renamed. The scan database follows such a file
+		/// (by content hash on a scan, directly when VDF did the renaming), but these records only know its
+		/// old path. A move changes neither size nor modification time, which is what records are validated
+		/// by, so a record without a database path belongs to the one database file with the same two values
+		/// and no valid record of its own. Several records or several files with the same values are ambiguous
+		/// and left alone. Returns the number of records re-keyed.
+		/// </summary>
+		internal static int RekeyMoved<T>(ConcurrentDictionary<string, T> records, IReadOnlySet<string> databasePaths,
+			IEnumerable<FileEntry> database, Func<T, (long Size, long MTimeUtcTicks)> identity) where T : class {
+			var orphans = records.Where(r => !databasePaths.Contains(r.Key)).ToLookup(r => identity(r.Value), r => r.Key);
+			if (orphans.Count == 0)
+				return 0;
+			var candidates = database
+				.Where(e => orphans.Contains((e.FileSize, e.DateModified.Ticks)) &&
+					!(records.TryGetValue(e.Path, out T? own) && identity(own) == (e.FileSize, e.DateModified.Ticks)))
+				.ToLookup(e => (e.FileSize, e.DateModified.Ticks), e => e.Path);
+			int rekeyed = 0;
+			foreach (var orphan in orphans) {
+				var targets = candidates[orphan.Key].Take(2).ToList();
+				if (targets.Count == 1 && orphan.Take(2).Count() == 1 && records.TryRemove(orphan.Single(), out T? record)) {
+					// Overwrites on purpose: a record still there describes a file that was replaced by this one.
+					records[targets[0]] = record;
+					rekeyed++;
+				}
+			}
+			return rekeyed;
+		}
 	}
 }

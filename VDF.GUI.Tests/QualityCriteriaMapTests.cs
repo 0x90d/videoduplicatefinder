@@ -118,7 +118,7 @@ namespace VDF.GUI.Tests {
 			var item = Item("4k", 1200, frameSizeInt: 6000, bitrate: 13900, fps: 25);
 			item.ItemInfo.FrameSize = "3840x2160";
 
-			decimal bpp = MainWindowVM.BitsPerPixel(item.ItemInfo);
+			decimal bpp = QualityCriteria.BitsPerPixel(item.ItemInfo);
 
 			// 13,900 kb/s * 1000 / (3840 * 2160 * 25) = ~0.067 bits per pixel
 			Assert.InRange(bpp, 0.066m, 0.068m);
@@ -133,7 +133,7 @@ namespace VDF.GUI.Tests {
 			var item = Item("x", 1200, frameSizeInt: 3000, bitrate: (decimal)bitrate, fps: fps);
 			item.ItemInfo.FrameSize = frameSize;
 
-			Assert.Equal(0m, MainWindowVM.BitsPerPixel(item.ItemInfo));
+			Assert.Equal(0m, QualityCriteria.BitsPerPixel(item.ItemInfo));
 		}
 
 		// #848's report: a bitrate-starved 4K (13.9 Mb/s over 8.3M pixels) got BEST over

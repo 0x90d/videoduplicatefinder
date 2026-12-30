@@ -564,11 +564,16 @@ namespace VDF.Core.FFTools {
 
 		/// <param name="source">How the frames were decoded: native and process output differ
 		/// slightly, so a result computed from them is only reusable on the same path.</param>
-		internal static unsafe byte[]?[] GetGrayFrames(string filePath, IReadOnlyList<double> positionsSeconds, bool extendedLogging, out GrayFrameSource source) {
+		/// <param name="keepDecoding">Asked after every decoded frame (with its position's index)
+		/// whether the others are still needed; once it says no, their entries stay null. A position
+		/// that needs the fallback comes after the ones the native batch could decode.</param>
+		internal static unsafe byte[]?[] GetGrayFrames(string filePath, IReadOnlyList<double> positionsSeconds, bool extendedLogging, out GrayFrameSource source,
+			Func<int, byte[], bool>? keepDecoding = null) {
 			const int N = 32;
 			var frames = new byte[]?[positionsSeconds.Count];
 			bool native = ShouldUseNativeBinding;
 			bool fellBack = false;
+			bool stopped = false;
 			if (native) {
 				try {
 					FfmpegLogCapture.Reset();
@@ -583,7 +588,7 @@ namespace VDF.Core.FFTools {
 					Size converterSourceSize = default;
 					AVPixelFormat converterSrcFmt = AVPixelFormat.AV_PIX_FMT_NONE;
 					try {
-						for (int i = 0; i < positionsSeconds.Count; i++) {
+						for (int i = 0; i < positionsSeconds.Count && !stopped; i++) {
 							if (!vsd.TryDecodeFrame(out var srcFrame, TimeSpan.FromSeconds(positionsSeconds[i])))
 								continue;
 
@@ -605,7 +610,9 @@ namespace VDF.Core.FFTools {
 								converterSrcFmt = srcPixFmt;
 							}
 
-							frames[i] = vsd.GetOrientation(srcFrame).Apply(ExtractGray32FromFrame(converter.Convert(srcFrame)), N, N, 1);
+							byte[] frame = vsd.GetOrientation(srcFrame).Apply(ExtractGray32FromFrame(converter.Convert(srcFrame)), N, N, 1);
+							frames[i] = frame;
+							stopped = keepDecoding?.Invoke(i, frame) == false;
 						}
 					}
 					finally {
@@ -623,15 +630,17 @@ namespace VDF.Core.FFTools {
 				}
 			}
 
-			for (int i = 0; i < positionsSeconds.Count; i++) {
+			for (int i = 0; i < positionsSeconds.Count && !stopped; i++) {
 				if (frames[i] != null) continue;
 				fellBack = true;
-				frames[i] = GetThumbnail(new FfmpegSettings {
+				byte[]? frame = GetThumbnail(new FfmpegSettings {
 					File = filePath,
 					Position = TimeSpan.FromSeconds(positionsSeconds[i]),
 					GrayScale = 1,
 					SoftwareDecodeOnly = true
 				}, extendedLogging);
+				frames[i] = frame;
+				stopped = frame != null && keepDecoding?.Invoke(i, frame) == false;
 			}
 			// A per-frame fallback may itself decode natively or through the process; which one
 			// is not reported, so such frames are of unknown origin.
@@ -1410,7 +1419,9 @@ namespace VDF.Core.FFTools {
 				process.Start();
 				FFToolsUtils.LowerChildPriority(process);
 				process.ErrorDataReceived += (_, e) => {
-					if (e.Data?.Length > 0)
+					// FFmpeg waits while its errors are taken in: a damaged video can report so many
+					// that keeping all of the text stalls it and fills the memory with copies.
+					if (e.Data?.Length > 0 && errOut.Length < ChromaprintEngine.MaxErrOutputChars)
 						errOut += Environment.NewLine + e.Data;
 				};
 				process.BeginErrorReadLine();

@@ -154,6 +154,17 @@ public static class TestVideoGenerator {
 			$"-y -i \"{cleanInputPath}\" -c copy -bsf:v \"noise=amount=1\" \"{outputPath}\"");
 
 	/// <summary>
+	/// 20s H.264 of keyframes only, damaged so that FFmpeg reports several errors for nearly
+	/// every frame and still decodes the video.
+	/// </summary>
+	public static bool GenerateH264_DamagedKeyframes(string ffmpegPath, string cleanPath, string outputPath) =>
+		RunFfmpeg(ffmpegPath,
+			$"-y -f lavfi -i testsrc2=duration=20:size=320x240:rate=25 " +
+			$"-c:v libx264 -preset ultrafast -crf 23 -pix_fmt yuv420p -g 1 \"{cleanPath}\"") &&
+		RunFfmpeg(ffmpegPath,
+			$"-y -i \"{cleanPath}\" -c copy -bsf:v \"noise=amount=500\" \"{outputPath}\"");
+
+	/// <summary>
 	/// Tiny 1s 64x48 H.264 clip stamped with an explicit container <c>creation_time</c> tag.
 	/// Used to exercise <c>FFProbeEngine.GetCreationTime</c>, the HEIC EXIF-date fallback.
 	/// </summary>

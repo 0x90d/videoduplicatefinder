@@ -125,6 +125,42 @@ public class ResultListTests {
 		Assert.Equal(expected, string.Join(',', sorted.Select(g => ids.Single(i => i.Value == g.Id).Key)));
 	}
 
+	// A group is as similar as its least similar file, in the number the page writes for it.
+	[Theory]
+	[InlineData(0f, "almost,exact,far,mixed,near")]
+	[InlineData(80f, "almost,exact,far,mixed,near")]
+	[InlineData(90f, "almost,exact,mixed,near")]
+	[InlineData(95f, "almost,exact,near")] // 94.96 is written as 95
+	[InlineData(95.1f, "almost,exact")]
+	[InlineData(99.9f, "almost,exact")]
+	[InlineData(100f, "exact")] // 99.97 is not 100
+	public void MinimumSimilarity(float atLeast, string expected) {
+		var ids = new[] { "exact", "almost", "near", "mixed", "far" }.ToDictionary(name => name, _ => Guid.NewGuid());
+		DuplicateItem In(string group, int n, float difference) => Item($"{group}/{n}.mp4", ids[group], difference: difference);
+		var list = new ResultList();
+		list.Set([In("exact", 1, 0), In("exact", 2, 0),
+			In("almost", 1, 0), In("almost", 2, 0.0003f),
+			In("near", 1, 0.0504f), In("near", 2, 0.0504f),
+			In("mixed", 1, 0), In("mixed", 2, 0.08f),
+			In("far", 1, 0.2f), In("far", 2, 0.2f)], Now);
+
+		var shown = ResultOrder.Groups(list.Groups, "", "waste", null, atLeast);
+
+		Assert.Equal(expected, string.Join(',', shown.Select(g => ids.Single(i => i.Value == g.Id).Key).Order(StringComparer.Ordinal)));
+	}
+
+	[Theory]
+	[InlineData(null, 0f)]
+	[InlineData("", 0f)]
+	[InlineData("95", 95f)]
+	[InlineData("96.5", 96.5f)]
+	[InlineData("no number", 0f)]
+	[InlineData("-3", 0f)]
+	[InlineData("NaN", 0f)]
+	[InlineData("150", 100f)]
+	public void TypedSimilarity(string? typed, float expected) =>
+		Assert.Equal(expected, ResultOrder.ParseSimilarity(typed));
+
 	[Theory]
 	[InlineData("holiday", true)]
 	[InlineData("HOLIDAY", true)]
@@ -149,6 +185,7 @@ public class ResultListTests {
 			Assert.Equal("99.9", ResultText.Similarity(99.97f));
 			Assert.Equal("100", ResultText.Similarity(100f));
 			Assert.Equal("96.4", ResultText.Similarity(96.42f));
+			Assert.Equal(96.5f, ResultOrder.ParseSimilarity("96.5")); // the browser sends a point
 			Assert.Equal("26:03:04", ResultText.Time(new TimeSpan(26, 3, 4)));
 			Assert.Equal("2:05", ResultText.Time(TimeSpan.FromSeconds(125)));
 			Assert.Equal("28 December", ResultText.LongDay(new DateTime(DateTime.UtcNow.Year, 12, 28, 12, 0, 0, DateTimeKind.Utc)));

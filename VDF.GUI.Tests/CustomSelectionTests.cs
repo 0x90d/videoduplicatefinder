@@ -104,6 +104,58 @@ namespace VDF.GUI.Tests {
 			Assert.Empty(CheckedAfterKeepSmallest(identicalOnly, Item(g, "deleted1", size: 10), Item(g, "deleted2", size: 200)));
 		}
 
+		// ---- "already deleted" entries are no copy to keep ----
+
+		static bool Deleted(DuplicateItemVM d) => d.ItemInfo.Path.StartsWith("deleted");
+
+		[Theory]
+		[InlineData(0, 0)] // any, first one kept
+		[InlineData(0, 1)] // oldest kept
+		[InlineData(0, 2)] // newest kept
+		[InlineData(1, 0)] // identical
+		[InlineData(2, 0)] // identical except size
+		public void ADeletedEntry_IsNeverTheKeeper(int identical, int date) {
+			var g = Guid.NewGuid();
+			var deleted = Item(g, "deleted", created: new DateTime(date == 1 ? 2000 : 2025, 1, 1));
+			var copy = Item(g, "copy");
+			var plan = MainWindowVM.ComputeCustomSelection(new[] { deleted, copy },
+				Data(d => { d.IdenticalSelection = identical; d.DateTimeSelection = date; }), Deleted);
+			Assert.Equal(new[] { copy }, plan.Keepers);
+			Assert.Equal(new[] { deleted }, plan.ToCheck);
+		}
+
+		[Fact]
+		public void OnlyDeletedEntriesDoNotMatch_OneMatchedFileIsKept() {
+			// By path, the unmatched files are the ones that stay, but these are gone.
+			var g = Guid.NewGuid();
+			var deleted = Item(g, "deleted");
+			var in1 = Item(g, "in1");
+			var in2 = Item(g, "in2");
+			var onlyIn = Data(d => d.PathContains.Add("in*"));
+			var plan = MainWindowVM.ComputeCustomSelection(new[] { deleted, in1, in2 }, onlyIn, Deleted);
+			Assert.Equal(new[] { in1 }, plan.Keepers);
+			Assert.Equal(new[] { in2 }, plan.ToCheck);
+
+			// A real one outside: as before, everything that matched is checked.
+			plan = MainWindowVM.ComputeCustomSelection(new[] { deleted, in1, in2, Item(g, "outside") }, onlyIn, Deleted);
+			Assert.Empty(plan.Keepers);
+			Assert.Equal(new[] { in1, in2 }, plan.ToCheck);
+		}
+
+		[Fact]
+		public void Expression_ThatLeavesOnlyDeletedEntries_AsksFirst() {
+			var g = Guid.NewGuid();
+			var group = new List<DuplicateItemVM> { Item(g, "deleted"), Item(g, "in") };
+			var (partial, full) = MainWindowVM.PartitionExpressionMatches(new[] { group }, i => i.Path == "in", Deleted);
+			Assert.Empty(partial);
+			Assert.Equal(new[] { group[1] }, Assert.Single(full));
+
+			group.Add(Item(g, "outside"));
+			(partial, full) = MainWindowVM.PartitionExpressionMatches(new[] { group }, i => i.Path == "in", Deleted);
+			Assert.Equal(new[] { group[1] }, partial);
+			Assert.Empty(full);
+		}
+
 		// ---- keeper regression (the reference item used to end up checked too) ----
 
 		[Fact]
