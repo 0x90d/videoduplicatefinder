@@ -2018,10 +2018,7 @@ Non-Windows setup:
 		List<LargeThumbnailDuplicateItem> CreateComparerItems(IEnumerable<DuplicateItemVM> groupMembers) {
 			var list = groupMembers.Select(d => new LargeThumbnailDuplicateItem(d)).ToList();
 			if (list.Count >= 2) {
-				var keeper = VDF.Core.Utils.QualityRanker.PickKeeper(
-					list.Select(l => l.Item).ToList(),
-					ActiveQualityCriteria,
-					d => d.ItemInfo.IsImage);
+				var keeper = PickBestExisting(list.Select(l => l.Item).ToList(), ActiveQualityCriteria.ToList(), d => d.IsTombstone);
 				foreach (var entry in list)
 					entry.IsGroupBest = ReferenceEquals(entry.Item, keeper);
 			}
@@ -2039,10 +2036,7 @@ Non-Windows setup:
 			var groupItems = Duplicates.Where(d => d.ItemInfo.GroupId == groupId).ToList();
 			if (groupItems.Count < 2) return;
 
-			var keep = VDF.Core.Utils.QualityRanker.PickKeeper(
-				groupItems,
-				ActiveQualityCriteria,
-				d => d.ItemInfo.IsImage);
+			var keep = PickBestExisting(groupItems, ActiveQualityCriteria.ToList(), d => d.IsTombstone);
 
 			using var _ = BeginSelectionUndoBatch();
 			keep.Checked = false;

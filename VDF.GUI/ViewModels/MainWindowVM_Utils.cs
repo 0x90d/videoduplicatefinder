@@ -62,6 +62,11 @@ namespace VDF.GUI.ViewModels {
 		IEnumerable<QualityRanker.Criterion<DuplicateItemVM>> ActiveQualityCriteria =>
 			ResolveCriteria(QualityCriteriaOrder, Data.SettingsFile.Instance.QualityCriteriaDisabled);
 
+		/// <summary>The file the quality ranking keeps, never one that was already deleted while another still exists.</summary>
+		internal static DuplicateItemVM PickBestExisting(IReadOnlyCollection<DuplicateItemVM> items,
+				IReadOnlyCollection<QualityRanker.Criterion<DuplicateItemVM>> criteria, Func<DuplicateItemVM, bool> isTombstone) =>
+			QualityRanker.PickExisting(items, c => QualityRanker.PickKeeper(c, criteria, d => d.ItemInfo.IsImage), isTombstone);
+
 		/// <summary>
 		/// Fills in item.IsBestQuality and item.IsBestCodec for the Expression Builder (#986). A file
 		/// that no longer exists is never the best one: "!item.IsBestQuality" would check the last
@@ -72,14 +77,8 @@ namespace VDF.GUI.ViewModels {
 				Func<DuplicateItemVM, bool> isTombstone) {
 			var ranking = criteria.ToList();
 			foreach (var group in groups) {
-				var candidates = group.ToList();
-				DuplicateItemVM? best = null;
-				while (candidates.Count > 0) {
-					best = QualityRanker.PickKeeper(candidates, ranking, d => d.ItemInfo.IsImage);
-					if (!isTombstone(best)) break;
-					candidates.Remove(best);
-					best = null;
-				}
+				DuplicateItemVM? best = PickBestExisting(group, ranking, isTombstone);
+				if (isTombstone(best)) best = null;
 				int topCodec = group.Max(d => QualityCriteria.CodecRank(d.ItemInfo.Format, preferredCodecs));
 				foreach (var d in group) {
 					d.ItemInfo.IsBestQuality = ReferenceEquals(d, best);

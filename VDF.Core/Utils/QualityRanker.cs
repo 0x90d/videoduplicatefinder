@@ -56,6 +56,22 @@ namespace VDF.Core.Utils {
 			PickKeeperWithReason(items, criteria, isImage).Keeper;
 
 		/// <summary>
+		/// The file <paramref name="pick"/> keeps among those that still exist. Results can list files
+		/// that were already deleted; keeping one of those and checking the rest would delete the last
+		/// real copy. When none of them exists there is nothing to lose, and the plain pick stands.
+		/// Looks up only what was picked, not every file.
+		/// </summary>
+		public static T PickExisting<T>(IReadOnlyCollection<T> items, Func<List<T>, T> pick, Func<T, bool> isTombstone) where T : class {
+			var candidates = items.ToList();
+			while (candidates.Count > 0) {
+				T keep = pick(candidates);
+				if (!isTombstone(keep)) return keep;
+				candidates.RemoveAll(c => ReferenceEquals(c, keep));
+			}
+			return pick(items.ToList());
+		}
+
+		/// <summary>
 		/// Like PickKeeper, but also reports WHICH criterion produced the unique winner
 		/// (null when the candidates stayed effectively tied through every criterion).
 		/// Feeds the BEST badge tooltip (#839).
