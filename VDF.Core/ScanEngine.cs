@@ -121,6 +121,12 @@ namespace VDF.Core {
 		// clock whenever real progress has gone quiet.
 		static readonly TimeSpan progressHeartbeatIntervall = TimeSpan.FromMilliseconds(500);
 		readonly Timer progressHeartbeat;
+		// What BuildFileList is reading at this moment, and the files found so far. Published by the
+		// heartbeat only: a report per folder would be throttled away, and then a folder that never
+		// answers (a slow or switched off network drive) is not the one on screen (#1002).
+		// Null outside of BuildFileList.
+		volatile string? fileListPath;
+		int fileListCount;
 		const int maxExcludedLogsPerReason = 5;
 		// On a network share each directory listing is a round trip, so listing several folders at once hides the latency.
 		const int networkFolderWalkParallelism = 8;
@@ -297,7 +303,10 @@ namespace VDF.Core {
 		/// </summary>
 		internal void EmitProgressHeartbeat() {
 			if (!ElapsedTimer.IsRunning) return; // a late tick must not repaint a finished scan
+			string? listing = fileListPath;
 			progress.Heartbeat(p => p with {
+				CurrentFile = listing ?? p.CurrentFile,
+				CurrentPosition = listing == null ? p.CurrentPosition : Volatile.Read(ref fileListCount),
 				Elapsed = ElapsedTimer.Elapsed,
 				Remaining = EstimateRemaining(p.CurrentPosition, p.MaxPosition),
 			});
@@ -397,7 +406,7 @@ namespace VDF.Core {
 				try {
 					if (!cancelationTokenSource.IsCancellationRequested && Settings.UseAiMatching) {
 						unionEmbeddingStore = AI.UnionEmbeddingStore.Load();
-						unionEmbeddingStore.RekeyToDatabaseSpellings(AllDatabasePaths());
+						unionEmbeddingStore.RekeyToDatabase(AllDatabasePaths(), DatabaseUtils.Database);
 						aiEmbeddingPipeline = new AI.EmbeddingPipeline(AI.AiComponents.ModelPath, unionEmbeddingStore, cancelationTokenSource.Token);
 					}
 					Logger.Instance.Info(T("Log.GatheringMediaInfo"));
@@ -611,6 +620,8 @@ namespace VDF.Core {
 
 		/// <summary>Replaceable so tests can see when the disk is asked.</summary>
 		internal Func<string, string> resolveOnDiskSpelling = FileUtils.ResolveOnDiskSpelling;
+		/// <summary>Replaceable so tests can play a drive that does not answer.</summary>
+		internal Func<string, bool> directoryExists = Directory.Exists;
 
 		/// <summary>
 		/// Gives the include and exclude folders their spelling on disk. Every scanned file path is
@@ -619,9 +630,13 @@ namespace VDF.Core {
 		/// every scan. Lists each folder's parents, and an unreachable server can take seconds to
 		/// give up, so this must run on a background thread.
 		/// </summary>
-		void ResolveScanPathSpellings() {
-			Settings.IncludeList = Settings.IncludeList.Select(resolveOnDiskSpelling).ToHashSet();
-			Settings.BlackList = Settings.BlackList.Select(resolveOnDiskSpelling).ToHashSet();
+		void ResolveScanPathSpellings(Action<string>? onFolder = null) {
+			string Resolve(string path) {
+				onFolder?.Invoke(path);
+				return resolveOnDiskSpelling(path);
+			}
+			Settings.IncludeList = Settings.IncludeList.Select(Resolve).ToHashSet();
+			Settings.BlackList = Settings.BlackList.Select(Resolve).ToHashSet();
 		}
 
 		[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -739,17 +754,18 @@ namespace VDF.Core {
 
 		/// <summary>
 		/// Whether an entry still needs an audio-fingerprint extraction pass.
-		/// Crash-quarantined entries (#861) carry AudioFingerprintError with a null
-		/// fingerprint; <paramref name="alwaysRetryFailedSampling"/> re-enables exactly
-		/// those, while completed failures stay blocked by their non-null (empty) fingerprint.
+		/// Failed entries carry AudioFingerprintError with an empty fingerprint, crash-quarantined
+		/// ones (#861) with a null one; <paramref name="alwaysRetryFailedSampling"/> re-enables both.
+		/// A usable fingerprint next to the flag is kept.
 		/// </summary>
 		internal static bool NeedsAudioFingerprint(FileEntry entry, bool partialClipDetectionEnabled, bool alwaysRetryFailedSampling) =>
 			partialClipDetectionEnabled &&
 			!entry.IsImage &&
 			!entry.Flags.Has(EntryFlags.NoAudioTrack) &&
-			(!entry.Flags.Has(EntryFlags.AudioFingerprintError) || alwaysRetryFailedSampling) &&
 			!entry.Flags.Has(EntryFlags.SilentAudioTrack) &&
-			entry.AudioFingerprint == null;
+			(entry.Flags.Has(EntryFlags.AudioFingerprintError)
+				? alwaysRetryFailedSampling && !(entry.AudioFingerprint?.Length > 0)
+				: entry.AudioFingerprint == null);
 
 		/// <summary>
 		/// Whether the partial-clip visual gate must not decode this pair. ThumbnailError marks
@@ -788,17 +804,24 @@ namespace VDF.Core {
 			return flagged;
 		}
 
-		Task BuildFileList(CancellationToken cancellationToken) => Task.Run(() => {
+		internal Task BuildFileList(CancellationToken cancellationToken) => Task.Run(() => {
+			fileListCount = 0;
+			// How many files there are is only known at the end: a maximum of 0 says so.
+			InitProgress(0, T("Scan.Stage.BuildingFileList"));
+			try {
+				ReadFileList(cancellationToken);
+			}
+			finally {
+				fileListPath = null;
+			}
+		});
 
-			ResolveScanPathSpellings();
+		void ReadFileList(CancellationToken cancellationToken) {
+
+			ResolveScanPathSpellings(path => fileListPath = path);
+			fileListPath = string.Empty; // reading the database, no folder
 			DatabaseUtils.LoadDatabase();
 			QuarantineCrashSuspects();
-			if (DatabaseUtils.DbVersion < 2) {
-				// Legacy 16x16 gray data cannot produce pHashes — neither the pHash mode
-				// nor the combined mode (#842) can run on it.
-				Settings.UsePHashing = false;
-				Settings.CombineGrayscaleAndPHash = false;
-			}
 
 			int prunedSpellings = PruneStaleSpellings();
 			if (prunedSpellings > 0)
@@ -814,7 +837,8 @@ namespace VDF.Core {
 			foreach (string path in Settings.IncludeList) {
 				if (cancellationToken.IsCancellationRequested)
 					return;
-				if (!Directory.Exists(path)) {
+				fileListPath = path;
+				if (!directoryExists(path)) {
 					// A disconnected network drive or removed folder would otherwise be
 					// skipped without a trace, making the scan look broken (0 files found).
 					Logger.Instance.Warn($"Search directory not found or inaccessible, skipping: '{path}'. If this is a network drive, make sure it is connected (or use the \\\\server\\share UNC path instead of a drive letter).");
@@ -823,9 +847,12 @@ namespace VDF.Core {
 
 				foreach (FileInfo file in FileUtils.GetFilesRecursive(path, Settings.IgnoreReadOnlyFolders, Settings.IgnoreReparsePoints,
 					Settings.IncludeSubDirectories, Settings.IncludeImages, Settings.BlackList.ToList(), cancellationToken,
-					FolderWalkParallelism(DriveScanPlanner.IsNetworkRoot(path), Settings.MaxDegreeOfParallelism))) {
+					FolderWalkParallelism(DriveScanPlanner.IsNetworkRoot(path), Settings.MaxDegreeOfParallelism),
+					folder => fileListPath = folder, () => Interlocked.Increment(ref fileListCount))) {
 					if (cancellationToken.IsCancellationRequested)
 						return;
+					// Looking for the old place of a moved file can wait for a drive that is gone.
+					fileListPath = file.FullName;
 					FileEntry fEntry;
 					try {
 						fEntry = new(file);
@@ -852,7 +879,7 @@ namespace VDF.Core {
 			Logger.Instance.Info($"Files in database: {DatabaseUtils.Database.Count:N0} ({DatabaseUtils.Database.Count - oldFileCount:N0} files added)");
 			if (relinkedCount > 0)
 				Logger.Instance.Info($"Detected {relinkedCount:N0} moved/renamed file(s) — reused existing analysis (no re-decode)");
-		});
+		}
 
 		// A path that is already in the database: decide whether its cached analysis survives this
 		// rescan. Size changed -> content changed -> re-analyze. Same size but timestamps moved is
@@ -1507,9 +1534,10 @@ namespace VDF.Core {
 			// again. Leave the entry untouched and let the next scan retry it.
 			return;
 		}
+		// A retry that works must not leave the file marked.
+		entry.Flags.Set(EntryFlags.AudioFingerprintError, fp == null);
 		if (fp == null) {
 			// null = extraction failed (error or no audio stream)
-			entry.Flags.Set(EntryFlags.AudioFingerprintError);
 			entry.AudioFingerprint = Array.Empty<uint>();
 		}
 		else if (fp.Length == 0) {
@@ -1566,36 +1594,26 @@ namespace VDF.Core {
 			return phashes;
 		}
 
-		/// <summary>Returns true if the last <paramref name="depth"/> path segments of both folder paths are equal (case-insensitive).</summary>
-	static bool SameFolderAtDepth(ReadOnlySpan<char> a, ReadOnlySpan<char> b, int depth) {
-		for (int i = 0; i < depth; i++) {
-			while (a.Length > 0 && (a[^1] == Path.DirectorySeparatorChar || a[^1] == Path.AltDirectorySeparatorChar))
-				a = a[..^1];
-			while (b.Length > 0 && (b[^1] == Path.DirectorySeparatorChar || b[^1] == Path.AltDirectorySeparatorChar))
-				b = b[..^1];
+		/// <summary>
+		/// Whether two files count as being in the same folder. Depth 1 compares the folders the files are
+		/// in, depth 2 the folders one level above those, and so on, stopping at the root. Whole paths are
+		/// compared: comparing names only made "D:\Photos\2020" and "E:\Backup\2020" the same folder, so
+		/// "different folders only" never compared the two.
+		/// </summary>
+		internal static bool SameFolderAtDepth(ReadOnlySpan<char> a, ReadOnlySpan<char> b, int depth) =>
+			FolderAtDepth(a, depth).Equals(FolderAtDepth(b, depth),
+				CoreUtils.IsWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
-			int sepA = a.LastIndexOf(Path.DirectorySeparatorChar);
-			if (Path.DirectorySeparatorChar != Path.AltDirectorySeparatorChar) {
-				int alt = a.LastIndexOf(Path.AltDirectorySeparatorChar);
-				if (alt > sepA) sepA = alt;
+		static ReadOnlySpan<char> FolderAtDepth(ReadOnlySpan<char> folder, int depth) {
+			folder = Path.TrimEndingDirectorySeparator(folder);
+			for (int level = 1; level < depth; level++) {
+				var parent = Path.GetDirectoryName(folder);
+				if (parent.IsEmpty)
+					break;
+				folder = parent;
 			}
-			int sepB = b.LastIndexOf(Path.DirectorySeparatorChar);
-			if (Path.DirectorySeparatorChar != Path.AltDirectorySeparatorChar) {
-				int alt = b.LastIndexOf(Path.AltDirectorySeparatorChar);
-				if (alt > sepB) sepB = alt;
-			}
-
-			var segA = sepA >= 0 ? a[(sepA + 1)..] : a;
-			var segB = sepB >= 0 ? b[(sepB + 1)..] : b;
-
-			if (!segA.Equals(segB, StringComparison.OrdinalIgnoreCase))
-				return false;
-
-			a = sepA >= 0 ? a[..sepA] : ReadOnlySpan<char>.Empty;
-			b = sepB >= 0 ? b[..sepB] : ReadOnlySpan<char>.Empty;
+			return folder;
 		}
-		return true;
-	}
 
 		/// <summary>
 		/// Whether a pair of files is allowed to match under the configured folder match
@@ -1990,8 +2008,8 @@ namespace VDF.Core {
 					if (unionEmbeddingStore.Count == 0)
 						Logger.Instance.Info("AI matching: no cached embeddings found — the AI pass will abstain. Run a scan to compute them.");
 				}
-				// Also when the scan phase loaded it: PrepareCompareEntries may have respelled entries since.
-				unionEmbeddingStore?.RekeyToDatabaseSpellings(AllDatabasePaths());
+				// Also when the scan phase loaded it: entries may have been respelled or renamed since.
+				unionEmbeddingStore?.RekeyToDatabase(AllDatabasePaths(), DatabaseUtils.Database);
 				List<FileEntry> validated = new(ScanList.Count);
 				foreach (FileEntry entry in ScanList) {
 					if (TryBuildCompareSnapshot(entry, usePHashing)) {
@@ -2378,7 +2396,11 @@ namespace VDF.Core {
 						!e.Flags.Has(EntryFlags.SilentAudioTrack) &&
 						e.AudioFingerprint != null && e.AudioFingerprint.Length >= 2 &&
 						!IsSilentFingerprint(e.AudioFingerprint))
-				.OrderByDescending(e => e.mediaInfo?.Duration ?? TimeSpan.Zero));
+				.OrderByDescending(e => e.mediaInfo?.Duration ?? TimeSpan.Zero)
+				// Equally long videos need a fixed direction: the cache stores pairs as source and
+				// clip, and only the longer fingerprint can be the source.
+				.ThenByDescending(e => e.AudioFingerprint!.Length)
+				.ThenBy(e => e.Path, StringComparer.Ordinal));
 
 			if (videos.Count < 2) {
 				Logger.Instance.Info("Partial clip detection: fewer than 2 eligible videos, skipping.");
@@ -2491,7 +2513,9 @@ namespace VDF.Core {
 				return (new(), nearMisses.ToList());
 
 			Logger.Instance.Info($"Partial clip detection: {nearMisses.Count} pair(s) just below the threshold, reading the audio of {clips.Count} clip(s) again to compare them at sub-second offsets...");
-			InitProgress(clips.Count, T("Scan.Stage.PartialNearMiss"));
+			// Reading the file is the cost, as in GatherInfos: by the number of clips the estimate was hours off.
+			long ReadCost(int clipIdx) => Math.Max(1, videos[clipIdx].FileSize >> 20);
+			InitProgress(clips.Count, T("Scan.Stage.PartialNearMiss"), clips.Sum(c => ReadCost(c.Key)));
 			try {
 				// Reads files, so the media-read degree applies, as in RunPartialClipVisualGate.
 				Parallel.ForEach(clips, new ParallelOptions {
@@ -2523,7 +2547,7 @@ namespace VDF.Core {
 								checkedPairs.Add((sourceIdx, sources.Key));
 						}
 					}
-					IncrementProgress(Path.GetFileName(clip.Path));
+					IncrementProgress(Path.GetFileName(clip.Path), ReadCost(sources.Key));
 				});
 			}
 			catch (OperationCanceledException) { }
@@ -2694,6 +2718,8 @@ namespace VDF.Core {
 
 						double sourceSec = (videos[i].mediaInfo?.Duration ?? TimeSpan.Zero).TotalSeconds;
 						if (sourceSec >= 1.0) {
+							// Added once per row: bumped for every cached pair, the shared counter is what limits the loop.
+							long rowPairs = 0;
 							for (int j = i + 1; j < videos.Count; j++) {
 								if (cancelationTokenSource.IsCancellationRequested) break;
 								double clipSec = (videos[j].mediaInfo?.Duration ?? TimeSpan.Zero).TotalSeconds;
@@ -2702,10 +2728,11 @@ namespace VDF.Core {
 								// Centrally, so the audio AND the AI partial pass honor it (#870).
 								if (!PassesFolderMatchGate(videos[i], videos[j])) continue;
 								if (pairPrefilter != null && !pairPrefilter(i, j)) continue;
-								Interlocked.Increment(ref pairsChecked);
+								rowPairs++;
 								if (tryMatchPair(i, j) is { } match)
 									matches.Add((i, j, match.sim, match.offsetSec));
 							}
+							Interlocked.Add(ref pairsChecked, rowPairs);
 						}
 						IncrementProgress(Path.GetFileName(videos[i].Path), rowWork?.Invoke(i) ?? 0);
 					});
@@ -2730,7 +2757,7 @@ namespace VDF.Core {
 				// overwrite a good cache with one for "unavailable".
 				Logger.Instance.Info("Partial clip detection: visual check cache not used (FFmpeg's version could not be read), and the cache file is left as it is.");
 				return AssignAndVerifyPartialClips(videos, matches, (source, clip, offsetSec, clipFrames) => {
-					bool pass = VerifyPartialClipVisually(source, clip, offsetSec, out float visualSim, clipFrames);
+					bool pass = VerifyPartialClipVisually(source, clip, offsetSec, out float visualSim, out _, clipFrames, stopWhenHopeless: true);
 					return (pass, visualSim);
 				});
 			}
@@ -2748,11 +2775,11 @@ namespace VDF.Core {
 			var assignments = AssignAndVerifyPartialClips(videos, matches, (source, clip, offsetSec, clipFrames) => {
 				Interlocked.Increment(ref asked);
 				var pair = new PartialClipVisualCache.PairKey(identities[indexOf[source]], identities[indexOf[clip]], offsetSec, CurrentGrayFrameSource());
-				if (cache.TryGet(pair, out float cachedSim)) {
+				if (cache.TryGet(pair, Settings.PartialClipVisualThreshold, out float cachedSim)) {
 					Interlocked.Increment(ref reused);
 					return (cachedSim >= Settings.PartialClipVisualThreshold, cachedSim);
 				}
-				bool pass = VerifyPartialClipVisually(source, clip, offsetSec, out float visualSim, out var decodedBy, clipFrames);
+				bool pass = VerifyPartialClipVisually(source, clip, offsetSec, out float visualSim, out var decodedBy, clipFrames, stopWhenHopeless: true);
 				if (decodedBy is { } path) {
 					cache.Put(pair with { Decoder = path }, visualSim);
 					checkpoint.TryRun(() => cache.Save(file, key, keepOnly: null));
@@ -2871,7 +2898,8 @@ namespace VDF.Core {
 		/// </summary>
 		internal GrayFrameDecoder DecodeGrayFrames { get; set; } = FfmpegEngine.GetGrayFrames;
 
-		internal delegate byte[]?[] GrayFrameDecoder(string path, IReadOnlyList<double> positionsSeconds, bool extendedLogging, out FfmpegEngine.GrayFrameSource decodedBy);
+		internal delegate byte[]?[] GrayFrameDecoder(string path, IReadOnlyList<double> positionsSeconds, bool extendedLogging, out FfmpegEngine.GrayFrameSource decodedBy,
+			Func<int, byte[], bool>? keepDecoding = null);
 
 		/// <summary>
 		/// The decoding path a decode would take now, and the FFmpeg build (null when it cannot be
@@ -2940,7 +2968,7 @@ namespace VDF.Core {
 						}
 						Interlocked.Increment(ref dropped);
 						if (Settings.ExtendedFFToolsLogging && !aiPass)
-							Logger.Instance.Info($"[Partial] Visual gate dropped {System.IO.Path.GetFileName(clip.Path)} in {System.IO.Path.GetFileName(source.Path)}: visualSim={visualSim:P1} (threshold {Settings.PartialClipVisualThreshold:P0})");
+							Logger.Instance.Info($"[Partial] Visual gate dropped {System.IO.Path.GetFileName(clip.Path)} in {System.IO.Path.GetFileName(source.Path)}: visualSim={(visualSim < 0f ? "at most " : "")}{Math.Abs(visualSim):P1} (threshold {Settings.PartialClipVisualThreshold:P0})");
 					}
 					IncrementProgress(System.IO.Path.GetFileName(clip.Path));
 				});
@@ -2992,9 +3020,13 @@ namespace VDF.Core {
 
 		/// <param name="decodedBy">Set when <paramref name="visualSim"/> depends on nothing but the
 		/// two files, the offset and the decoding path: every sampled frame was decoded on both
-		/// sides, all on that one path. Null otherwise, and then the result must not be reused.</param>
+		/// sides, all on that one path. An upper bound allows for any frame that was not compared, so
+		/// it only needs the one path. Null otherwise, and then the result must not be reused.</param>
+		/// <param name="stopWhenHopeless">Stop decoding the source once the average can no longer
+		/// reach the threshold. The verdict is the same, but <paramref name="visualSim"/> is then
+		/// the most the similarity can be, as a negative number (-0.62: at most 62%).</param>
 		internal bool VerifyPartialClipVisually(FileEntry source, FileEntry clip, double offsetSec, out float visualSim,
-			out FfmpegEngine.GrayFrameSource? decodedBy, PartialClipFrameCache? clipFrames = null) {
+			out FfmpegEngine.GrayFrameSource? decodedBy, PartialClipFrameCache? clipFrames = null, bool stopWhenHopeless = false) {
 			visualSim = 0f;
 			decodedBy = null;
 			double sourceSec = (source.mediaInfo?.Duration ?? TimeSpan.Zero).TotalSeconds;
@@ -3020,9 +3052,7 @@ namespace VDF.Core {
 			// Breadcrumbs around each decode: if the decoder takes the process down (#863),
 			// the next scan quarantines the file that was in flight instead of dying on it
 			// again. Same mechanism as the sampling phase (#861).
-			ScanCrashJournal.Begin(ScanCrashJournal.PhasePartialVerify, source.Path);
-			byte[]?[] srcFrames = DecodeGrayFrames(source.Path, srcSampleTimes, Settings.ExtendedFFToolsLogging, out var srcDecodedBy);
-			ScanCrashJournal.End();
+			// The clip comes first, so that the source's frames can be judged as they are decoded.
 			byte[]?[] clipDecoded;
 			FfmpegEngine.GrayFrameSource clipDecodedBy;
 			if (clipFrames?.Frames != null && clipFrames.Times!.SequenceEqual(clipSampleTimes)) {
@@ -3040,11 +3070,7 @@ namespace VDF.Core {
 				}
 			}
 
-			for (int i = 0; i < srcSampleTimes.Count; i++) {
-				byte[]? srcFrame = srcFrames[i];
-				byte[]? clipFrame = clipDecoded[i];
-				if (srcFrame == null || clipFrame == null) continue;
-
+			float FrameSimilarity(byte[] srcFrame, byte[] clipFrame) {
 				float pairSim;
 				if (useP) {
 					ulong hSrc = pHash.PerceptualHash.ComputePHashFromGray32x32(srcFrame);
@@ -3055,13 +3081,51 @@ namespace VDF.Core {
 					float diff = GrayBytesUtils.PercentageDifference(srcFrame, clipFrame);
 					pairSim = 1f - diff;
 				}
-				simSum += pairSim;
+				return pairSim;
+			}
+
+			int judged = 0;
+			float judgedSum = 0f;
+			float? hopelessBound = null;
+			bool KeepDecoding(int i, byte[] srcFrame) {
+				if (clipDecoded[i] is not { } clipFrame) return true;
+				judgedSum += FrameSimilarity(srcFrame, clipFrame);
+				judged++;
+				int open = srcSampleTimes.Count - judged;
+				if (open == 0) return true;
+				// Counting every open frame as identical is the highest the average can get: one that
+				// fails to decode leaves the average, which a 100% frame would only have raised. The
+				// margin is far above the rounding error of the float average below.
+				float bound = (float)(((double)judgedSum + open) / srcSampleTimes.Count + 1e-6);
+				if (bound >= threshold) return true;
+				hopelessBound = bound;
+				return false;
+			}
+
+			ScanCrashJournal.Begin(ScanCrashJournal.PhasePartialVerify, source.Path);
+			byte[]?[] srcFrames = DecodeGrayFrames(source.Path, srcSampleTimes, Settings.ExtendedFFToolsLogging, out var srcDecodedBy,
+				stopWhenHopeless ? KeepDecoding : null);
+			ScanCrashJournal.End();
+			bool onePath = srcDecodedBy == clipDecodedBy && srcDecodedBy != FfmpegEngine.GrayFrameSource.Mixed;
+			if (hopelessBound is { } atMost) {
+				visualSim = -atMost;
+				if (onePath)
+					decodedBy = srcDecodedBy;
+				return false;
+			}
+
+			for (int i = 0; i < srcSampleTimes.Count; i++) {
+				byte[]? srcFrame = srcFrames[i];
+				byte[]? clipFrame = clipDecoded[i];
+				if (srcFrame == null || clipFrame == null) continue;
+
+				simSum += FrameSimilarity(srcFrame, clipFrame);
 				comparisons++;
 			}
 
 			if (comparisons == 0) return true;
 			visualSim = simSum / comparisons;
-			if (comparisons == srcSampleTimes.Count && srcDecodedBy == clipDecodedBy && srcDecodedBy != FfmpegEngine.GrayFrameSource.Mixed)
+			if (comparisons == srcSampleTimes.Count && onePath)
 				decodedBy = srcDecodedBy;
 			return visualSim >= threshold;
 		}

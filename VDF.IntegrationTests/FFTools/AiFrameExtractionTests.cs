@@ -17,6 +17,7 @@
 using VDF.Core;
 using VDF.Core.AI;
 using VDF.Core.FFTools;
+using VDF.Core.Utils;
 using VDF.IntegrationTests.Fixtures;
 using VDF.TestSupport;
 
@@ -218,6 +219,38 @@ public class AiFrameExtractionTests {
 
 		Assert.Equal(1, frameCount);
 		Assert.Equal(1, delivered);
+	}
+
+	/// <summary>
+	/// FFmpeg waits while VDF takes in its errors, so a damaged video took ever longer the more
+	/// errors it had when all of the text was kept.
+	/// </summary>
+	[SkippableFact]
+	public void StreamDenseAiFrames_DamagedVideo_LogsBoundedErrorText() {
+		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
+		string clean = Path.Combine(_fixture.TempDir, $"dense-clean_{Guid.NewGuid():N}.mp4");
+		string damaged = Path.Combine(_fixture.TempDir, $"dense-damaged_{Guid.NewGuid():N}.mp4");
+		Skip.If(!TestVideoGenerator.GenerateH264_DamagedKeyframes(FfmpegEngine.FFmpegPath, clean, damaged),
+			"Could not generate a damaged test video");
+
+		var messages = new List<string>();
+		void OnEntry(LogEntry entry) { lock (messages) messages.Add(entry.Message); }
+		using var guard = new FfmpegStaticStateGuard();
+		Logger.Instance.LogEntryAdded += OnEntry;
+		try {
+			int frameCount = FfmpegEngine.StreamDenseAiFrames(damaged, intervalSeconds: 1, maxFrames: 100,
+				extendedLogging: true, FramePool.Shared.Return);
+			Assert.True(frameCount >= 1);
+		}
+		finally {
+			Logger.Instance.LogEntryAdded -= OnEntry;
+		}
+
+		string errorText;
+		lock (messages)
+			errorText = Assert.Single(messages, m => m.Contains(damaged, StringComparison.Ordinal));
+		// Unbounded, this damage logs more than 50 KB. The lower bound shows that it is enough to test the limit.
+		Assert.InRange(errorText.Length, 8_192, 16_384);
 	}
 
 	[SkippableFact]

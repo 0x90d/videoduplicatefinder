@@ -152,7 +152,7 @@ public sealed class PartialClipNearMissScanTests : IDisposable {
 		// The same scan again answers the re-check and the visual confirmation from the caches.
 		var rescan = NewEngine(native);
 		rescan.extractShiftedFingerprints = (_, _) => throw new InvalidOperationException("audio read again");
-		rescan.DecodeGrayFrames = (string _, IReadOnlyList<double> _, bool _, out FfmpegEngine.GrayFrameSource _) => throw new InvalidOperationException("frames decoded again");
+		rescan.DecodeGrayFrames = (string _, IReadOnlyList<double> _, bool _, out FfmpegEngine.GrayFrameSource _, Func<int, byte[], bool>? _) => throw new InvalidOperationException("frames decoded again");
 		rescan.ScanForPartialDuplicates();
 		Assert.Equal(found.PartialClipOffset, Assert.Single(rescan.Duplicates, d => d.Path == clip.Path).PartialClipOffset);
 	}

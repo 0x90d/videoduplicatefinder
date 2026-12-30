@@ -24,18 +24,13 @@ namespace VDF.Web.Services {
 	/// selects the others for deletion, on top of what is selected already.
 	/// </summary>
 	public static class AutoSelection {
-		static readonly VDF.Core.Utils.QualityRanker.Criterion<DuplicateItem>[] Criteria = {
-			new("Duration",      d => d.Duration,        videoOnly: true),
-			new("Resolution",    d => d.FrameSizeInt,    videoOnly: false),
-			new("Bitrate",       d => d.BitRateKbs,      videoOnly: true),
-			new("FPS",           d => d.Fps,             videoOnly: true),
-			new("Audio Bitrate", d => d.AudioSampleRate, videoOnly: true),
-			new("Size",          d => d.SizeLong,        videoOnly: false, ascending: true),
-		};
-
 		/// <summary>The file "Keep best" keeps, and the one marked "Best" on the page.</summary>
 		public static DuplicateItem PickBest(List<DuplicateItem> items) =>
-			VDF.Core.Utils.QualityRanker.PickKeeper(items, Criteria, d => d.IsImage);
+			Existing(items, c => VDF.Core.Utils.QualityRanker.PickKeeper(c, VDF.Core.Utils.QualityCriteria.Default, d => d.IsImage));
+
+		/// <summary>A file that was already deleted is never kept while another one still exists.</summary>
+		static DuplicateItem Existing(List<DuplicateItem> items, Func<List<DuplicateItem>, DuplicateItem> pick) =>
+			VDF.Core.Utils.QualityRanker.PickExisting(items, pick, d => ScanEngine.PathIsTombstone(d.Path));
 
 		public static void Apply(IReadOnlyCollection<DuplicateItem> all, AutoSelectMode mode,
 			Func<List<DuplicateItem>, DuplicateItem> pickHighestQuality, HashSet<DuplicateItem> selected) {
@@ -47,11 +42,11 @@ namespace VDF.Web.Services {
 
 				DuplicateItem? keeper = mode switch {
 					AutoSelectMode.LowestQuality => pickHighestQuality(items),
-					AutoSelectMode.SmallestFile => items.OrderByDescending(d => d.SizeLong).First(),
+					AutoSelectMode.SmallestFile => Existing(items, c => c.MaxBy(d => d.SizeLong)!),
 					AutoSelectMode.LargestFile or AutoSelectMode.IdenticalExceptSize => Smallest(items),
-					AutoSelectMode.Oldest => items.OrderByDescending(d => d.DateCreated).First(),
-					AutoSelectMode.Newest => items.OrderBy(d => d.DateCreated).First(),
-					_ => items[0]
+					AutoSelectMode.Oldest => Existing(items, c => c.MaxBy(d => d.DateCreated)!),
+					AutoSelectMode.Newest => Existing(items, c => c.MinBy(d => d.DateCreated)!),
+					_ => Existing(items, c => c[0])
 				};
 				if (keeper != null)
 					SelectAllBut(keeper, items, selected);

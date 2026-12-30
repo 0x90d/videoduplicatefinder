@@ -131,8 +131,6 @@ namespace VDF.GUI.Views {
 			}
 			var dlg = new Views.ChooseAlgoView();
 			await dlg.ShowDialog(this);
-			if (dlg.FindControl<RadioButton>("Cb16x16")?.IsChecked == true)
-				VDF.Core.Utils.DatabaseUtils.Create16x16Database();
 		}
 
 		void MainWindow_Opened(object? sender, EventArgs e) {

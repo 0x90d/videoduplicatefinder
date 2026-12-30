@@ -272,6 +272,7 @@ input.input-invalid { border-color: var(--danger); }
 	flex: none;
 }
 .tools input { flex: 1 1 200px; max-width: 340px; }
+.tools #min-similarity { flex: 0 1 150px; }
 .tools .count { margin-left: auto; color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; }
 .banner {
 	display: flex;
@@ -456,7 +457,7 @@ input.input-invalid { border-color: var(--danger); }
 	.nav-links a { padding: 7px 9px; }
 	.content { padding: 1rem; }
 	.tools { padding: 9px 12px; }
-	.tools input { flex-basis: 100%; max-width: none; font-size: 16px; }
+	.tools input, .tools #min-similarity { flex-basis: 100%; max-width: none; font-size: 16px; }
 	.tools .count { margin-left: 0; flex-basis: 100%; order: 9; }
 	.group-head { padding: 9px 12px; }
 	.group-actions { margin-left: 0; flex-basis: 100%; }

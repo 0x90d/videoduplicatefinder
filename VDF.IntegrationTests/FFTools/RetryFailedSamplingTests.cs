@@ -156,4 +156,19 @@ public class RetryFailedSamplingTests {
 		Assert.True(FfmpegEngine.GetGrayBytesFromVideo(entry, Positions, 0, extendedLogging: false));
 		Assert.True(entry.Flags.Has(EntryFlags.ThumbnailError));
 	}
+
+	[SkippableFact]
+	public void SuccessfulAudioRetry_ClearsTheFailedMark() {
+		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
+
+		using var guard = NativeSoftwareDecode();
+		FileEntry entry = AudioOnlyEntry(AudioOnlyFile());
+		entry.Flags.Set(EntryFlags.AudioFingerprintError);
+		entry.AudioFingerprint = Array.Empty<uint>();
+
+		ScanEngine.ExtractAudioFingerprint(entry);
+
+		Assert.NotEmpty(entry.AudioFingerprint!);
+		Assert.False(entry.Flags.Has(EntryFlags.AudioFingerprintError));
+	}
 }

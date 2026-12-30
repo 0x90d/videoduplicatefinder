@@ -29,6 +29,9 @@ namespace VDF.Core.Utils {
 	/// match. The similarity (not pass/fail) is stored, so changing the visual threshold needs
 	/// no decoding. Only results with every sampled frame decoded on both sides are stored: a
 	/// missing frame (timeout, read error) makes the result depend on the moment.
+	/// A check that stopped early knows only the most the similarity can be, stored as a negative
+	/// number (-0.62: at most 62%). That holds whatever the frames it did not compare show, so it
+	/// needs no complete set, but it answers only for thresholds above it.
 	/// Persistence follows DenseEmbeddingStore: concurrent puts, periodic checkpoints that never
 	/// prune, a final save that drops pairs with a file that left the scan database or that this
 	/// scan saw changed. Pairs of files outside the current scan are kept: they are keyed by both
@@ -76,7 +79,10 @@ namespace VDF.Core.Utils {
 			return ids;
 		}
 
-		internal bool TryGet(PairKey key, out float visualSim) => results.TryGetValue(key, out visualSim);
+		/// <summary>False also when only an upper bound is stored and it does not settle
+		/// <paramref name="threshold"/>: the pair has to be decoded again.</summary>
+		internal bool TryGet(PairKey key, double threshold, out float visualSim) =>
+			results.TryGetValue(key, out visualSim) && (visualSim >= 0f || -visualSim < threshold);
 
 		internal void Put(PairKey key, float visualSim) => results[key] = visualSim;
 

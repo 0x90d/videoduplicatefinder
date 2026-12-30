@@ -129,6 +129,20 @@ public class SettingsLoadRecoveryTests : IDisposable {
 	}
 
 	[Fact]
+	public void OlderSettings_FolderDepth_StartsAgainAtTheFolderItself() {
+		// The old number compared folder names and was stricter the higher it was; now it is looser.
+		string path = WriteSettingsFile("Settings.json", "{ \"FolderMatchMode\": 2, \"SameFolderDepth\": 3 }");
+		SettingsFile.LoadSettings(path);
+		Assert.Equal(VDF.Core.FolderMatchMode.DifferentFolderOnly, SettingsFile.Instance.FolderMatchMode);
+		Assert.Equal(1, SettingsFile.Instance.SameFolderDepth);
+
+		SettingsFile.Instance.SameFolderDepth = 2;
+		SettingsFile.SaveSettings(path);
+		SettingsFile.LoadSettings(path);
+		Assert.Equal(2, SettingsFile.Instance.SameFolderDepth);
+	}
+
+	[Fact]
 	public void OlderSettings_DarkModeSwitch_IsNotWrittenBack() {
 		string path = WriteSettingsFile("Settings.json", "{ \"DarkMode\": false }");
 		SettingsFile.LoadSettings(path);

@@ -128,7 +128,14 @@ namespace VDF.Web.Services {
 			}
 			catch (OperationCanceledException) { } // the page has what it wanted
 			catch (Exception e) when (ended.IsCancellationRequested && e is IOException or ObjectDisposedException) { }
-			finally { Kill(process); }
+			finally {
+				Kill(process);
+				// Kill only asks for it: until FFmpeg has ended, Windows lets nobody move or delete the file.
+				// Unlike WaitForExit this also waits for the end of its messages, so for one behind a launcher.
+				using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+				try { await process.WaitForExitAsync(limit.Token); }
+				catch (Exception e) when (e is OperationCanceledException or InvalidOperationException) { } // still there, or never started
+			}
 
 			void Log(string what) {
 				lock (errors)
@@ -137,8 +144,9 @@ namespace VDF.Web.Services {
 		}
 
 		static void Kill(Process process) {
-			try { if (!process.HasExited) process.Kill(); }
-			catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { } // never started, or just ended
+			// With what it started: Chocolatey's ffmpeg.exe is a launcher, and FFmpeg itself goes on without it.
+			try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+			catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { } // never started, or just ended
 		}
 
 		/// <summary>The player reads some seconds ahead and then waits, which Kestrel takes for a dead connection.</summary>

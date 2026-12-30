@@ -16,44 +16,10 @@
 		Title="{Binding Source={x:Static app:App.Lang}, Path=[ChooseAlgo.Title]}">
 	<Grid RowDefinitions="*,Auto" RowSpacing="12">
 		<TabControl SelectedIndex="{Binding StepIndex, Mode=TwoWay}">
-			<TabItem AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[ChooseAlgo.Step.DatabaseSize]}">
-				<TabItem.Header>
-					<StackPanel Orientation="Horizontal" Spacing="6">
-						<TextBlock FontWeight="SemiBold" Text="1" />
-						<TextBlock Text="{Binding Source={x:Static app:App.Lang}, Path=[ChooseAlgo.Step.DatabaseSize]}" />
-					</StackPanel>
-				</TabItem.Header>
-				<Border
-				Padding="12"
-				Background="{actipro:ThemeResource Container1BackgroundBrush}"
-				BorderBrush="{actipro:ThemeResource Container1BorderBrush}"
-				BorderThickness="1"
-				CornerRadius="6">
-					<StackPanel>
-						<TextBlock Margin="0,5" TextWrapping="Wrap" Text="{Binding Source={x:Static app:App.Lang}, Path=[ChooseAlgo.Description]}" />
-						<RadioButton
-						x:Name="Cb16x16"
-						Margin="0,5"
-						Content="{Binding Source={x:Static app:App.Lang}, Path=[ChooseAlgo.Option16]}" />
-						<TextBlock
-						Margin="30,5"
-						Text="{Binding Source={x:Static app:App.Lang}, Path=[ChooseAlgo.Option16Details]}"
-						TextWrapping="Wrap" />
-						<RadioButton
-						x:Name="Cb32x32"
-						Content="{Binding Source={x:Static app:App.Lang}, Path=[ChooseAlgo.Option32]}"
-						IsChecked="true" />
-						<TextBlock
-						Margin="30,5"
-						Text="{Binding Source={x:Static app:App.Lang}, Path=[ChooseAlgo.Option32Details]}"
-						TextWrapping="Wrap" />
-					</StackPanel>
-				</Border>
-			</TabItem>
 			<TabItem AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[ChooseAlgo.Step.Folders]}">
 				<TabItem.Header>
 					<StackPanel Orientation="Horizontal" Spacing="6">
-						<TextBlock FontWeight="SemiBold" Text="2" />
+						<TextBlock FontWeight="SemiBold" Text="1" />
 						<TextBlock Text="{Binding Source={x:Static app:App.Lang}, Path=[ChooseAlgo.Step.Folders]}" />
 					</StackPanel>
 				</TabItem.Header>
@@ -68,7 +34,7 @@
 					<StackPanel Spacing="8">
 						<TextBlock FontWeight="SemiBold" Text="{Binding Source={x:Static app:App.Lang}, Path=[ChooseAlgo.FoldersTitle]}" />
 						<TextBlock
-						Foreground="{actipro:ThemeResource ControlBackgroundBrushSolidWarning}"
+						Opacity="{DynamicResource VdfTextMutedOpacity}"
 						Text="{Binding Source={x:Static app:App.Lang}, Path=[ChooseAlgo.FoldersHint]}"
 						TextWrapping="Wrap" />
 						<Grid RowDefinitions="Auto,*,Auto" RowSpacing="6" ColumnSpacing="8">
@@ -78,6 +44,7 @@
 							</StackPanel>
 							<ListBox
 							x:Name="ListboxOnboardingIncludes"
+							AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[ChooseAlgo.FoldersTitle]}"
 							Grid.Row="1"
 							BorderThickness="1"
 							MinHeight="200"
@@ -86,7 +53,7 @@
 							<TextBlock
 							Grid.Row="2"
 							Margin="4,6,0,0"
-							Foreground="{actipro:ThemeResource ControlBackgroundBrushSolidWarning}"
+							Opacity="{DynamicResource VdfTextMutedOpacity}"
 							Text="{Binding Source={x:Static app:App.Lang}, Path=[MainWindow.Settings.DragDropHint]}" />
 						</Grid>
 					</StackPanel>
@@ -95,7 +62,7 @@
 			<TabItem AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[ChooseAlgo.Step.BasicSettings]}">
 				<TabItem.Header>
 					<StackPanel Orientation="Horizontal" Spacing="6">
-						<TextBlock FontWeight="SemiBold" Text="3" />
+						<TextBlock FontWeight="SemiBold" Text="2" />
 						<TextBlock Text="{Binding Source={x:Static app:App.Lang}, Path=[ChooseAlgo.Step.BasicSettings]}" />
 					</StackPanel>
 				</TabItem.Header>

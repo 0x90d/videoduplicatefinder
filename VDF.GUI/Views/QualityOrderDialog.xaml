@@ -9,7 +9,7 @@
         xmlns:app="clr-namespace:VDF.GUI;assembly=VDF.GUI"
         x:DataType="vm:QualityOrderVM"
         CanResize="false"
-        MaxWidth="460"
+        MaxWidth="540"
         Icon="/Assets/icon.ico"
         SizeToContent="WidthAndHeight"
         WindowStartupLocation="CenterOwner"
@@ -55,6 +55,18 @@
                 </ListBox.ItemTemplate>
             </ListBox>
         </Border>
+        <StackPanel Spacing="4">
+            <TextBlock Text="{Binding Source={x:Static app:App.Lang}, Path=[QualityOrderDialog.Codecs]}"
+                       TextWrapping="Wrap" />
+            <TextBox x:Name="CodecsBox"
+                     Classes="code"
+                     AutomationProperties.Name="{Binding Source={x:Static app:App.Lang}, Path=[QualityOrderDialog.Codecs]}"
+                     AutomationProperties.HelpText="{Binding Source={x:Static app:App.Lang}, Path=[QualityOrderDialog.CodecsHint]}"
+                     Text="{Binding Codecs, Mode=TwoWay}" />
+            <TextBlock Opacity="{DynamicResource VdfTextDim80Opacity}"
+                       Text="{Binding Source={x:Static app:App.Lang}, Path=[QualityOrderDialog.CodecsHint]}"
+                       TextWrapping="Wrap" />
+        </StackPanel>
         <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
             <Button Content="{Binding Source={x:Static app:App.Lang}, Path=[QualityOrderDialog.BtnMoveUp]}"
                     Command="{Binding MoveUpCommand}"
