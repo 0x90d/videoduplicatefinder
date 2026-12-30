@@ -330,7 +330,7 @@
 	"MainWindow.Settings.ScanAgainstEntireDatabase": "扫描整个数据库",
 	"MainWindow.Settings.ScanAgainstEntireDatabaseTooltip": "选中后，扫描也会针对整个数据库进行，除非数据库文件被排除（如排除列表、路径必须包含等）",
 	"MainWindow.Settings.OnlySameFolderDuplicates": "文件夹匹配模式，深度：",
-	"MainWindow.Settings.OnlySameFolderDuplicatesTooltip": "启用后，只有当两个文件的文件夹名称在指定深度匹配时才视为重复（1 = 仅直接父文件夹，2 = 文件夹+父级，以此类推）。禁用时不影响扫描性能。",
+	"MainWindow.Settings.OnlySameFolderDuplicatesTooltip": "按文件所在的文件夹限制哪些文件会相互比较。\n- None：在所有文件夹之间比较\n- SameFolderOnly：仅比较同一文件夹中的文件\n- DifferentFolderOnly：仅比较不同文件夹中的文件\n深度决定什么算作同一文件夹：1 = 文件所在的文件夹，2 = 上一级，此时相邻的子文件夹算作同一文件夹，以此类推。",
 	"MainWindow.Settings.ScanAgainstNonExistingFiles": "扫描不存在的文件",
 	"MainWindow.Settings.ScanAgainstNonExistingFilesTooltip": "选中后，将包含不存在但拥有完整信息的文件",
 	"MainWindow.Settings.SearchDirectories": "搜索目录",

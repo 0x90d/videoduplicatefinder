@@ -335,7 +335,7 @@
 	"MainWindow.Settings.ScanAgainstEntireDatabase": "Scan against entire database",
 	"MainWindow.Settings.ScanAgainstEntireDatabaseTooltip": "Compare the scanned folders against EVERY file the database has ever seen, not just the current include list. Finds duplicates of files stored on other drives or previously scanned locations. WARNING: the gather stage then processes the entire database — the folder list no longer limits how much work a scan does.",
 	"MainWindow.Settings.OnlySameFolderDuplicates": "Folder match mode, depth:",
-	"MainWindow.Settings.OnlySameFolderDuplicatesTooltip": "Controls how folder relationships affect duplicate detection. Depth applies to both non-None modes (1 = immediate parent folder, 2 = folder + parent, etc.).\n- None: no folder restriction\n- SameFolderOnly: only flag duplicates within the same folder\n- DifferentFolderOnly: only flag duplicates across different folders",
+	"MainWindow.Settings.OnlySameFolderDuplicatesTooltip": "Limits which files are compared, by the folder they are in.\n- None: compare across all folders\n- SameFolderOnly: only files in the same folder\n- DifferentFolderOnly: only files in different folders\nDepth sets what counts as the same folder: 1 = the folder the file is in, 2 = one level up, so neighboring subfolders count as the same folder, and so on.",
 	"MainWindow.Settings.ScanAgainstNonExistingFiles": "Scan against non-existing files",
 	"MainWindow.Settings.ScanAgainstNonExistingFilesTooltip": "If checked non-existing files which have all necessary information are included",
 	"MainWindow.Settings.SearchDirectories": "Search Directories",

@@ -1550,36 +1550,26 @@ namespace VDF.Core {
 			return phashes;
 		}
 
-		/// <summary>Returns true if the last <paramref name="depth"/> path segments of both folder paths are equal (case-insensitive).</summary>
-	static bool SameFolderAtDepth(ReadOnlySpan<char> a, ReadOnlySpan<char> b, int depth) {
-		for (int i = 0; i < depth; i++) {
-			while (a.Length > 0 && (a[^1] == Path.DirectorySeparatorChar || a[^1] == Path.AltDirectorySeparatorChar))
-				a = a[..^1];
-			while (b.Length > 0 && (b[^1] == Path.DirectorySeparatorChar || b[^1] == Path.AltDirectorySeparatorChar))
-				b = b[..^1];
+		/// <summary>
+		/// Whether two files count as being in the same folder. Depth 1 compares the folders the files are
+		/// in, depth 2 the folders one level above those, and so on, stopping at the root. Whole paths are
+		/// compared: comparing names only made "D:\Photos\2020" and "E:\Backup\2020" the same folder, so
+		/// "different folders only" never compared the two.
+		/// </summary>
+		internal static bool SameFolderAtDepth(ReadOnlySpan<char> a, ReadOnlySpan<char> b, int depth) =>
+			FolderAtDepth(a, depth).Equals(FolderAtDepth(b, depth),
+				CoreUtils.IsWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
-			int sepA = a.LastIndexOf(Path.DirectorySeparatorChar);
-			if (Path.DirectorySeparatorChar != Path.AltDirectorySeparatorChar) {
-				int alt = a.LastIndexOf(Path.AltDirectorySeparatorChar);
-				if (alt > sepA) sepA = alt;
+		static ReadOnlySpan<char> FolderAtDepth(ReadOnlySpan<char> folder, int depth) {
+			folder = Path.TrimEndingDirectorySeparator(folder);
+			for (int level = 1; level < depth; level++) {
+				var parent = Path.GetDirectoryName(folder);
+				if (parent.IsEmpty)
+					break;
+				folder = parent;
 			}
-			int sepB = b.LastIndexOf(Path.DirectorySeparatorChar);
-			if (Path.DirectorySeparatorChar != Path.AltDirectorySeparatorChar) {
-				int alt = b.LastIndexOf(Path.AltDirectorySeparatorChar);
-				if (alt > sepB) sepB = alt;
-			}
-
-			var segA = sepA >= 0 ? a[(sepA + 1)..] : a;
-			var segB = sepB >= 0 ? b[(sepB + 1)..] : b;
-
-			if (!segA.Equals(segB, StringComparison.OrdinalIgnoreCase))
-				return false;
-
-			a = sepA >= 0 ? a[..sepA] : ReadOnlySpan<char>.Empty;
-			b = sepB >= 0 ? b[..sepB] : ReadOnlySpan<char>.Empty;
+			return folder;
 		}
-		return true;
-	}
 
 		/// <summary>
 		/// Whether a pair of files is allowed to match under the configured folder match

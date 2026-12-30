@@ -330,7 +330,7 @@
 	"MainWindow.Settings.ScanAgainstEntireDatabase": "Analyser l'ensemble de la base de données",
 	"MainWindow.Settings.ScanAgainstEntireDatabaseTooltip": "Si coché, l'analyse est également effectuée sur l'ensemble de la base de données, sauf si des fichiers de la base de données sont exclus (liste d'exclusion, le chemin doit contenir, etc.)",
 	"MainWindow.Settings.OnlySameFolderDuplicates": "Mode de correspondance des dossiers, profondeur :",
-	"MainWindow.Settings.OnlySameFolderDuplicatesTooltip": "Lorsqu'activé, deux fichiers ne sont considérés comme doublons que si leurs noms de dossier correspondent à la profondeur spécifiée (1 = dossier parent immédiat uniquement, 2 = dossier + parent, etc.). Aucun impact sur les performances lorsque désactivé.",
+	"MainWindow.Settings.OnlySameFolderDuplicatesTooltip": "Limite les fichiers comparés selon le dossier où ils se trouvent.\n- None : comparer entre tous les dossiers\n- SameFolderOnly : uniquement les fichiers du même dossier\n- DifferentFolderOnly : uniquement les fichiers de dossiers différents\nLa profondeur définit ce qui compte comme le même dossier : 1 = le dossier où se trouve le fichier, 2 = un niveau au-dessus, les sous-dossiers voisins comptent alors comme le même dossier, etc.",
 	"MainWindow.Settings.ScanAgainstNonExistingFiles": "Analyser les fichiers inexistants",
 	"MainWindow.Settings.ScanAgainstNonExistingFilesTooltip": "Si coché, les fichiers inexistants qui ont toutes les informations nécessaires sont inclus",
 	"MainWindow.Settings.SearchDirectories": "Répertoires de recherche",

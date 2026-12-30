@@ -335,7 +335,7 @@
 	"MainWindow.Settings.ScanAgainstEntireDatabase": "الفحص مقابل قاعدة البيانات بأكملها",
 	"MainWindow.Settings.ScanAgainstEntireDatabaseTooltip": "مقارنة المجلدات المفحوصة مقابل كل ملف شهدته قاعدة البيانات على الإطلاق، وليس فقط قائمة التضمين الحالية. يعثر على نسخ مكررة من الملفات المخزنة على محركات أقراص أخرى أو مواقع تم فحصها مسبقاً. تحذير: مرحلة التجميع ستقوم بعد ذلك بمعالجة قاعدة البيانات بأكملها — لم تعد قائمة المجلدات تحد من مقدار العمل الذي يقوم به الفحص.",
 	"MainWindow.Settings.OnlySameFolderDuplicates": "وضع مطابقة المجلد، العمق:",
-	"MainWindow.Settings.OnlySameFolderDuplicatesTooltip": "يتحكم في كيفية تأثير علاقات المجلدات على اكتشاف النسخ المكررة. ينطبق العمق على كلا الوضعين غير 'لا شيء' (1 = مجلد الأصل المباشر، 2 = المجلد + الأصل، إلخ).\n- لا شيء: لا يوجد قيد على المجلد\n- SameFolderOnly: الإبلاغ عن النسخ المكررة داخل نفس المجلد فقط\n- DifferentFolderOnly: الإبلاغ عن النسخ المكررة عبر مجلدات مختلفة فقط",
+	"MainWindow.Settings.OnlySameFolderDuplicatesTooltip": "يحدد الملفات التي تتم مقارنتها حسب المجلد الموجودة فيه.\n- None: المقارنة بين جميع المجلدات\n- SameFolderOnly: الملفات الموجودة في نفس المجلد فقط\n- DifferentFolderOnly: الملفات الموجودة في مجلدات مختلفة فقط\nيحدد العمق ما يُعد نفس المجلد: 1 = المجلد الذي يوجد فيه الملف، 2 = مستوى واحد أعلى، فتُعد المجلدات الفرعية المتجاورة نفس المجلد، وهكذا.",
 	"MainWindow.Settings.ScanAgainstNonExistingFiles": "الفحص مقابل الملفات غير الموجودة",
 	"MainWindow.Settings.ScanAgainstNonExistingFilesTooltip": "إذا تم التحديد، يتم تضمين الملفات غير الموجودة التي تحتوي على جميع المعلومات الضرورية",
 	"MainWindow.Settings.SearchDirectories": "أدلة البحث",

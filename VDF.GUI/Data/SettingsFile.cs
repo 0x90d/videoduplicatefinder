@@ -302,7 +302,9 @@ namespace VDF.GUI.Data {
 			}
 		}
 		public bool IsFolderMatchModeActive => FolderMatchMode != Core.FolderMatchMode.None;
-		[JsonPropertyName("SameFolderDepth")]
+		// Not saved as "SameFolderDepth" any more: that number compared folder names, where a higher
+		// one was stricter. Now it is looser, so an old value would hide matches; it goes back to 1.
+		[JsonPropertyName("FolderMatchDepth")]
 		public int SameFolderDepth {
 			get;
 			set => this.RaiseAndSetIfChanged(ref field, value);

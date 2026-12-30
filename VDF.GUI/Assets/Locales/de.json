@@ -330,7 +330,7 @@
 	"MainWindow.Settings.ScanAgainstEntireDatabase": "Gegen gesamte Datenbank scannen",
 	"MainWindow.Settings.ScanAgainstEntireDatabaseTooltip": "Wenn aktiviert, wird auch gegen die gesamte Datenbank gescannt, sofern Datenbankdateien nicht ausgeschlossen sind (z. B. Ausschlussliste, Dateipfad muss enthalten usw.).",
 	"MainWindow.Settings.OnlySameFolderDuplicates": "Ordner-Übereinstimmungsmodus, Tiefe:",
-	"MainWindow.Settings.OnlySameFolderDuplicatesTooltip": "Wenn aktiviert, gelten zwei Dateien nur dann als Duplikate, wenn ihre Ordnernamen bis zur angegebenen Tiefe übereinstimmen (1 = nur direkt übergeordneter Ordner, 2 = Ordner + übergeordneter Ordner usw.). Keine Auswirkung auf die Scan-Geschwindigkeit, wenn deaktiviert.",
+	"MainWindow.Settings.OnlySameFolderDuplicatesTooltip": "Legt fest, welche Dateien je nach Ordner miteinander verglichen werden.\n- None: über alle Ordner hinweg vergleichen\n- SameFolderOnly: nur Dateien im selben Ordner\n- DifferentFolderOnly: nur Dateien in verschiedenen Ordnern\nDie Tiefe bestimmt, was als derselbe Ordner gilt: 1 = der Ordner, in dem die Datei liegt, 2 = eine Ebene höher, sodass benachbarte Unterordner als derselbe Ordner gelten, usw.",
 	"MainWindow.Settings.ScanAgainstNonExistingFiles": "Gegen nicht vorhandene Dateien scannen",
 	"MainWindow.Settings.ScanAgainstNonExistingFilesTooltip": "Wenn aktiviert, werden nicht vorhandene Dateien einbezogen, die alle notwendigen Informationen haben",
 	"MainWindow.Settings.SearchDirectories": "Suchverzeichnisse",

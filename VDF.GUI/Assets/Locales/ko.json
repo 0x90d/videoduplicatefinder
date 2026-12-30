@@ -335,7 +335,7 @@
 	"MainWindow.Settings.ScanAgainstEntireDatabase": "전체 데이터베이스와 대조 스캔",
 	"MainWindow.Settings.ScanAgainstEntireDatabaseTooltip": "스캔 폴더를 현재 포함 목록만이 아니라 데이터베이스가 기억하는 모든 파일과 대조합니다. 효과: 다른 드라이브·과거에 스캔한 위치에 있는 사본까지 찾습니다. 주의: 수집/해싱 단계가 DB 전체를 처리하게 되어 폴더 목록으로 스캔 규모를 제한할 수 없게 됩니다.",
 	"MainWindow.Settings.OnlySameFolderDuplicates": "폴더 일치 모드, 깊이:",
-	"MainWindow.Settings.OnlySameFolderDuplicatesTooltip": "중복 쌍의 폴더 필터. SameFolderOnly: 경로 마지막 N개 구간이 같을 때만 보고(깊이 1=바로 상위 폴더명이 같음). DifferentFolderOnly: 반대로 같은 폴더 안 중복은 숨기고 서로 다른 위치의 사본만 표시. None: 필터 없음. 예: SameFolderOnly+깊이 1이면 각 앨범 폴더 안에서만 중복을 정리.",
+	"MainWindow.Settings.OnlySameFolderDuplicatesTooltip": "파일이 있는 폴더에 따라 비교할 파일을 제한합니다.\n- None: 모든 폴더의 파일을 비교\n- SameFolderOnly: 같은 폴더에 있는 파일만 비교\n- DifferentFolderOnly: 서로 다른 폴더에 있는 파일만 비교\n깊이는 같은 폴더로 보는 기준입니다. 1 = 파일이 있는 폴더, 2 = 한 단계 위 폴더(이웃한 하위 폴더도 같은 폴더로 취급), 이후도 같은 방식입니다.",
 	"MainWindow.Settings.ScanAgainstNonExistingFiles": "존재하지 않는 파일과도 대조 스캔",
 	"MainWindow.Settings.ScanAgainstNonExistingFilesTooltip": "파일이 더 이상 존재하지 않는 DB 항목도 비교에 포함합니다. 재다운로드 감지의 근간: 삭제한 콘텐츠의 지문이 묘비로 남아 같은 콘텐츠가 다시 나타나면 '이미 삭제함'으로 표시됩니다. 오프라인 드라이브는 삭제가 아니라 일시 부재로 취급됩니다.",
 	"MainWindow.Settings.SearchDirectories": "검색 디렉터리",

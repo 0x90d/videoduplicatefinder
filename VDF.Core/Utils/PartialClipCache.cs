@@ -37,10 +37,11 @@ namespace VDF.Core.Utils {
 		/// Bump whenever <see cref="ScanEngine.SlidingWindowCompare"/>, the pair prefilters in
 		/// <see cref="ScanEngine.ScanForPartialDuplicates"/>, the near-miss check
 		/// (<see cref="ScanEngine.PartialClipNearMissSimilarity"/>,
-		/// <see cref="ScanEngine.CompareShiftedFingerprints"/>) or the shared candidate loop change
+		/// <see cref="ScanEngine.CompareShiftedFingerprints"/>), the folder check
+		/// (<see cref="ScanEngine.SameFolderAtDepth"/>) or the shared candidate loop change
 		/// behaviour: cached results from the old behaviour would otherwise be reused.
 		/// </summary>
-		internal const int FormatVersion = 3;
+		internal const int FormatVersion = 4;
 
 		const int Magic = 0x43435056; // "VPCC"
 		internal const string FileName = "PartialClipCache.bin";

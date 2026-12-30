@@ -330,7 +330,7 @@
 	"MainWindow.Settings.ScanAgainstEntireDatabase": "Escanear contra todo o banco de dados",
 	"MainWindow.Settings.ScanAgainstEntireDatabaseTooltip": "Se marcado, a varredura também é feita contra todo o banco de dados, a menos que arquivos do banco estejam excluídos (ex.: lista de exclusão, caminho deve conter, etc.)",
 	"MainWindow.Settings.OnlySameFolderDuplicates": "Modo de correspondência de pasta, profundidade:",
-	"MainWindow.Settings.OnlySameFolderDuplicatesTooltip": "Quando ativado, dois arquivos só são considerados duplicatas se os nomes de suas pastas coincidirem na profundidade especificada (1 = apenas pasta pai imediata, 2 = pasta + pai, etc.). Sem impacto no desempenho quando desativado.",
+	"MainWindow.Settings.OnlySameFolderDuplicatesTooltip": "Limita quais arquivos são comparados, conforme a pasta em que estão.\n- None: comparar entre todas as pastas\n- SameFolderOnly: apenas arquivos na mesma pasta\n- DifferentFolderOnly: apenas arquivos em pastas diferentes\nA profundidade define o que conta como a mesma pasta: 1 = a pasta em que o arquivo está, 2 = um nível acima, de modo que subpastas vizinhas contam como a mesma pasta, etc.",
 	"MainWindow.Settings.ScanAgainstNonExistingFiles": "Escanear contra arquivos inexistentes",
 	"MainWindow.Settings.ScanAgainstNonExistingFilesTooltip": "Se marcado, arquivos inexistentes que possuem todas as informações necessárias são incluídos",
 	"MainWindow.Settings.SearchDirectories": "Diretórios de pesquisa",
