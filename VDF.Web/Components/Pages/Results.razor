@@ -34,6 +34,9 @@
                 @* No value="@_filter": the answer to one key would overwrite the keys typed since then. *@
                 <input id="filter" type="search" placeholder="Filter by path (* and ? work)" aria-label="Filter by path"
                        @key="_filterField" @oninput="SetFilter" />
+                <input id="min-similarity" type="number" min="0" max="100" step="0.1" inputmode="decimal" placeholder="Min. similarity %"
+                       aria-label="Lowest similarity to show, in percent" title="Shows only the groups whose files are all at least this similar"
+                       @key="(_filterField, 1)" @oninput="SetMinSimilarity" />
                 <select id="sort" aria-label="Sort groups" @onchange="SetSort">
                     @foreach (var (key, name) in ResultOrder.GroupSorts) {
                         <option value="@key" selected="@(key == _sort)">Sort: @name</option>
@@ -352,6 +355,8 @@
     string _filter = string.Empty;
     /// <summary>Another number makes a new, empty field.</summary>
     int _filterField;
+    /// <summary>In percent. Groups with a less similar file are not shown; 0 shows all.</summary>
+    float _minSimilarity;
     string _sort = "waste";
     bool _onlySelected;
     bool _compact;
@@ -418,7 +423,7 @@
 
     sealed record View(IReadOnlyList<ResultGroup> Groups, int FileCount, long Savings);
     View? _view;
-    (object, string, string, object?) _viewOf;
+    (object, string, string, object?, float) _viewOf;
 
     /// <summary>
     /// The groups the filter shows, in order. Whatever acts on many files at once works on all of
@@ -426,9 +431,9 @@
     /// </summary>
     View CurrentView() {
         var only = _onlySelected ? Scan.Results.Selected : null;
-        var of = (Scan.Results.Groups, _filter, _sort, only);
+        var of = (Scan.Results.Groups, _filter, _sort, only, _minSimilarity);
         if (_view == null || !_viewOf.Equals(of)) {
-            var groups = ResultOrder.Groups(of.Groups, _filter, _sort, only);
+            var groups = ResultOrder.Groups(of.Groups, _filter, _sort, only, _minSimilarity);
             _view = new View(groups, groups.Sum(g => g.Files.Count), groups.Sum(g => g.Savings));
             _viewOf = of;
         }
@@ -457,6 +462,11 @@
         StartOver();
     }
 
+    void SetMinSimilarity(ChangeEventArgs e) {
+        _minSimilarity = ResultOrder.ParseSimilarity(e.Value?.ToString());
+        StartOver();
+    }
+
     void SetSort(ChangeEventArgs e) {
         _sort = e.Value?.ToString() ?? "waste";
         StartOver();
@@ -470,6 +480,7 @@
 
     void ShowAll() {
         _filter = string.Empty;
+        _minSimilarity = 0;
         _filterField++;
         _onlySelected = false;
         StartOver();

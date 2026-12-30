@@ -151,7 +151,8 @@ namespace VDF.GUI.ViewModels {
 				PickBest = members => {
 					var (keep, decidedBy) = VDF.Core.Utils.QualityRanker.PickKeeperWithReason(
 						members.ToList(), ActiveQualityCriteria, d => d.ItemInfo.IsImage);
-					return (keep, BestBadgeTooltip(decidedBy));
+					// The only copy left was not ranked against anything.
+					return (keep, members.Count == 1 ? null : BestBadgeTooltip(decidedBy));
 				},
 				Formats = BuildGroupSummaryFormats(),
 				SpeechWords = BuildRowSpeechWords(),

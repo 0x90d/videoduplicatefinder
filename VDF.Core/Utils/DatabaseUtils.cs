@@ -73,7 +73,10 @@ namespace VDF.Core.Utils {
 
 			if (databaseFile.Exists && databaseFile.Length == 0) //invalid data
 			{
+				bool unfinishedSave = databaseFile.FullName == new FileInfo(TempDatabasePath).FullName;
 				databaseFile.Delete();
+				if (unfinishedSave) // the main file is still the one saved before
+					return ReadDatabase();
 				MigrateImageHashesIfNeeded();
 				return true;
 			}
@@ -187,10 +190,6 @@ namespace VDF.Core.Utils {
 			DbWrapper.ImageHashPipeline = CurrentImageHashPipeline;
 			if (cleared > 0)
 				Logger.Instance.Info($"Image hash migration: cleared cached hashes of {cleared:N0} image(s) — they will be re-hashed with the FFmpeg pipeline on the next scan.");
-		}
-		internal static void Create16x16Database() {
-			DbWrapper.Version = 1;
-			SaveDatabase();
 		}
 		const int fileCheckProgressInterval = 100;
 		/// <summary>Checks as many files at once as a scan lists folders on the same drive.</summary>

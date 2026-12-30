@@ -40,7 +40,7 @@ namespace VDF.Core.FFTools {
 		const int ReadBufferSize = 32_768;
 		// A file with damaged audio can make FFmpeg report an error per packet; the first few
 		// thousand characters say what is wrong, and appending all of it costs quadratic time.
-		const int MaxErrOutputChars = 8_192;
+		internal const int MaxErrOutputChars = 8_192;
 
 		/// <summary>
 		/// Extracts the audio fingerprint for <paramref name="filePath"/>.

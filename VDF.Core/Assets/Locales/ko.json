@@ -16,6 +16,7 @@
   "Log.CrashQuarantine": "이전 세션이 '{0}' 파일을 처리하는 중 비정상 종료되었습니다. 이 파일은 표시되어 앞으로 건너뜁니다. 다시 시도하려면 설정에서 '실패한 샘플링 항상 다시 시도'를 활성화하세요.",
   "Log.SessionScan": "스캔",
   "Log.SessionCompare": "비교",
+  "Scan.Stage.BuildingFileList": "파일 목록 작성 중",
   "Scan.Stage.Probing": "메타데이터 분석",
   "Scan.Stage.SamplingFrames": "프레임 샘플링",
   "Scan.Stage.AudioFingerprint": "오디오 지문",

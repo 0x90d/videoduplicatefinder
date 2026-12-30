@@ -272,6 +272,12 @@ namespace VDF.GUI.ViewModels {
 		}
 		/// <summary>Per-drive rows of the Scanning state (mockup .drives); rows exist only while the analysis phase reports drive data.</summary>
 		public ScanDrivesPresenter ScanDrives { get; } = new(() => App.Lang["Scan.FilesPerSec"]);
+		bool _HasScanTotal;
+		/// <summary>False while the number of files is still being found out, when there is no time left to show.</summary>
+		public bool HasScanTotal {
+			get => _HasScanTotal;
+			set => this.RaiseAndSetIfChanged(ref _HasScanTotal, value);
+		}
 		string _ScanProgressCount = string.Empty;
 		public string ScanProgressCount {
 			get => _ScanProgressCount;
@@ -764,10 +770,12 @@ namespace VDF.GUI.ViewModels {
 					: e.StageMax > 0 ? $"{e.CurrentStage} {e.StageCurrent}/{e.StageMax}" : e.CurrentStage;
 				ScanCurrentFile = e.CurrentFile;
 				RemainingTime = e.Remaining.Format();
-				ScanProgressValue = e.CurrentPosition;
-				ScanProgressCount = $"{e.CurrentPosition:N0} / {e.MaxPosition:N0}";
+				// While the file list is built nobody knows the total: the files found so far count up.
+				HasScanTotal = e.MaxPosition > 0;
+				ScanProgressValue = HasScanTotal ? e.CurrentPosition : 0;
+				ScanProgressCount = HasScanTotal ? $"{e.CurrentPosition:N0} / {e.MaxPosition:N0}" : $"{e.CurrentPosition:N0}";
 				TimeElapsed = e.Elapsed.Format();
-				ScanProgressMaxValue = e.MaxPosition;
+				ScanProgressMaxValue = Math.Max(1, e.MaxPosition);
 				ScanDrives.Update(e.Drives, DateTime.UtcNow);
 				AnnounceScanProgress(e, DateTime.UtcNow);
 			});
@@ -2022,10 +2030,7 @@ Non-Windows setup:
 		List<LargeThumbnailDuplicateItem> CreateComparerItems(IEnumerable<DuplicateItemVM> groupMembers) {
 			var list = groupMembers.Select(d => new LargeThumbnailDuplicateItem(d)).ToList();
 			if (list.Count >= 2) {
-				var keeper = VDF.Core.Utils.QualityRanker.PickKeeper(
-					list.Select(l => l.Item).ToList(),
-					ActiveQualityCriteria,
-					d => d.ItemInfo.IsImage);
+				var keeper = PickBestExisting(list.Select(l => l.Item).ToList(), ActiveQualityCriteria.ToList(), d => d.IsTombstone);
 				foreach (var entry in list)
 					entry.IsGroupBest = ReferenceEquals(entry.Item, keeper);
 			}
@@ -2043,10 +2048,7 @@ Non-Windows setup:
 			var groupItems = Duplicates.Where(d => d.ItemInfo.GroupId == groupId).ToList();
 			if (groupItems.Count < 2) return;
 
-			var keep = VDF.Core.Utils.QualityRanker.PickKeeper(
-				groupItems,
-				ActiveQualityCriteria,
-				d => d.ItemInfo.IsImage);
+			var keep = PickBestExisting(groupItems, ActiveQualityCriteria.ToList(), d => d.IsTombstone);
 
 			using var _ = BeginSelectionUndoBatch();
 			keep.Checked = false;

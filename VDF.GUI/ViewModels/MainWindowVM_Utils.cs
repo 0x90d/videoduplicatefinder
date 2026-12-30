@@ -22,56 +22,26 @@ using VDF.Core.ViewModels;
 namespace VDF.GUI.ViewModels {
 	public partial class MainWindowVM : ReactiveObject {
 
-		// Near-tie tolerances (#839): without them, near-continuous values decide alone —
-		// a re-encode 200ms longer beat a file with double the resolution because
-		// durations almost never tie to the tick. Values within tolerance pass the
-		// decision on to the next criterion. Meaningful differences (a trimmed copy vs.
-		// the full video, 25 vs. 50 fps) still decide.
-		static bool DurationTies(IComparable a, IComparable b) {
-			double x = ((TimeSpan)a).TotalSeconds, y = ((TimeSpan)b).TotalSeconds;
-			double diff = Math.Abs(x - y);
-			return diff <= 1 || diff <= Math.Max(x, y) * 0.01;
-		}
-		static bool FpsTies(IComparable a, IComparable b) => Math.Abs((float)a - (float)b) <= 0.5f;
-		static bool BitrateTies(IComparable a, IComparable b) {
-			decimal x = (decimal)a, y = (decimal)b;
-			return Math.Abs(x - y) <= Math.Max(x, y) * 0.05m;
-		}
+		internal static readonly Dictionary<string, QualityRanker.Criterion<DuplicateItemVM>> QualityCriteriaMap =
+			QualityCriteria.Default
+				.Append(QualityCriteria.SizeLarger)
+				.Append(QualityCriteria.Codec(() => Data.SettingsFile.Instance.PreferredCodecs))
+				.ToDictionary(c => c.Name, c => c.For<DuplicateItemVM>(d => d.ItemInfo));
 
 		/// <summary>
-		/// #848: bits per pixel = bitrate / (width * height * fps) - the cross-resolution
-		/// quality signal raw bitrate cannot give (a bitrate-starved 4K beats a healthy
-		/// 1080p on bitrate alone). Returns 0 when any component is unknown, so unknowns
-		/// tie and the decision falls through to the next criterion. Its default rank is
-		/// below Bitrate/FPS; ranking it above Resolution (Quality Order dialog) makes it
-		/// the cross-resolution judge.
+		/// Not in the saved order means off, unlike every other criterion (#986): settings from before
+		/// it existed have no way to say so, and it must not change anyone's best files on its own.
 		/// </summary>
-		internal static decimal BitsPerPixel(DuplicateItem item) {
-			if (item.BitRateKbs <= 0 || item.Fps <= 0)
-				return 0;
-			string? frameSize = item.FrameSize;
-			if (string.IsNullOrEmpty(frameSize))
-				return 0;
-			int split = frameSize.IndexOf('x');
-			if (split <= 0
-				|| !int.TryParse(frameSize.AsSpan(0, split), out int width)
-				|| !int.TryParse(frameSize.AsSpan(split + 1), out int height)
-				|| width <= 0 || height <= 0)
-				return 0;
-			return item.BitRateKbs * 1000m / ((decimal)width * height * (decimal)item.Fps);
-		}
+		internal const string OptInCriterion = "Codec";
 
-		internal static readonly Dictionary<string, QualityRanker.Criterion<DuplicateItemVM>> QualityCriteriaMap = new() {
-			["Duration"] = new("Duration", d => d.ItemInfo.Duration, videoOnly: true, nearTie: DurationTies),
-			["Resolution"] = new("Resolution", d => d.ItemInfo.FrameSizeInt, videoOnly: false),
-			["Bitrate"] = new("Bitrate", d => d.ItemInfo.BitRateKbs, videoOnly: true, nearTie: BitrateTies),
-			["FPS"] = new("FPS", d => d.ItemInfo.Fps, videoOnly: true, nearTie: FpsTies),
-			["Bits per pixel"] = new("Bits per pixel", d => BitsPerPixel(d.ItemInfo), videoOnly: true, nearTie: BitrateTies),
-			["Audio Bitrate"] = new("Audio Bitrate", d => d.ItemInfo.AudioBitRateKbs, videoOnly: true, nearTie: BitrateTies),
-			["Size"] = new("Size", d => d.ItemInfo.SizeLong, videoOnly: false, ascending: true),
-			// For archives, where the bigger file is the better one (PNG over JPG, #895).
-			["SizeLarger"] = new("SizeLarger", d => d.ItemInfo.SizeLong, videoOnly: false),
-		};
+		/// <summary>Every criterion, in the user's order, for the dialog. The codec starts right above the bitrate it corrects.</summary>
+		internal static List<string> CompleteOrder(IEnumerable<string> saved) {
+			var order = saved.Where(QualityCriteriaMap.ContainsKey).Distinct().ToList();
+			order.AddRange(QualityCriteriaMap.Keys.Where(k => k != OptInCriterion).Except(order).ToList());
+			if (!order.Contains(OptInCriterion))
+				order.Insert(order.IndexOf("Bitrate"), OptInCriterion);
+			return order;
+		}
 
 		// Yields criteria in the user's chosen order, then appends any map entries the
 		// user's saved list doesn't include. This lets newly added criteria (e.g. Size)
@@ -84,13 +54,38 @@ namespace VDF.GUI.ViewModels {
 				if (QualityCriteriaMap.TryGetValue(name, out var c) && seen.Add(name) && !disabled.Contains(name))
 					yield return c;
 			foreach (var kv in QualityCriteriaMap)
-				if (!seen.Contains(kv.Key) && !disabled.Contains(kv.Key))
+				if (kv.Key != OptInCriterion && !seen.Contains(kv.Key) && !disabled.Contains(kv.Key))
 					yield return kv.Value;
 		}
 
 		/// <summary>The criteria the quality ranking uses, in order: the user's order minus what they switched off.</summary>
 		IEnumerable<QualityRanker.Criterion<DuplicateItemVM>> ActiveQualityCriteria =>
 			ResolveCriteria(QualityCriteriaOrder, Data.SettingsFile.Instance.QualityCriteriaDisabled);
+
+		/// <summary>The file the quality ranking keeps, never one that was already deleted while another still exists.</summary>
+		internal static DuplicateItemVM PickBestExisting(IReadOnlyCollection<DuplicateItemVM> items,
+				IReadOnlyCollection<QualityRanker.Criterion<DuplicateItemVM>> criteria, Func<DuplicateItemVM, bool> isTombstone) =>
+			QualityRanker.PickExisting(items, c => QualityRanker.PickKeeper(c, criteria, d => d.ItemInfo.IsImage), isTombstone);
+
+		/// <summary>
+		/// Fills in item.IsBestQuality and item.IsBestCodec for the Expression Builder (#986). A file
+		/// that no longer exists is never the best one: "!item.IsBestQuality" would check the last
+		/// real copy of the group. Only the winner is looked up on disk.
+		/// </summary>
+		internal static void MarkBestForExpression(IEnumerable<List<DuplicateItemVM>> groups,
+				IEnumerable<QualityRanker.Criterion<DuplicateItemVM>> criteria, IReadOnlyList<string> preferredCodecs,
+				Func<DuplicateItemVM, bool> isTombstone) {
+			var ranking = criteria.ToList();
+			foreach (var group in groups) {
+				DuplicateItemVM? best = PickBestExisting(group, ranking, isTombstone);
+				if (isTombstone(best)) best = null;
+				int topCodec = group.Max(d => QualityCriteria.CodecRank(d.ItemInfo.Format, preferredCodecs));
+				foreach (var d in group) {
+					d.ItemInfo.IsBestQuality = ReferenceEquals(d, best);
+					d.ItemInfo.IsBestCodec = QualityCriteria.CodecRank(d.ItemInfo.Format, preferredCodecs) == topCodec;
+				}
+			}
+		}
 
 		/// <summary>
 		/// Whether the larger file counts as the better size: "Size (larger file wins)" is

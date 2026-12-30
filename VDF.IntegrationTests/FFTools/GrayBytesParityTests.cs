@@ -57,6 +57,59 @@ public class GrayBytesParityTests {
 		Assert.Equal(decodedBy, FfmpegEngine.CurrentGrayFrameSource);
 	}
 
+	/// <summary>
+	/// The visual check stops decoding once a pair is ruled out. Asking after every frame must
+	/// not turn the native batch into one open per frame: those come from the fallback, which
+	/// would report Mixed.
+	/// </summary>
+	[SkippableTheory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void GrayFrames_StopWhenToldTo(bool native) {
+		Skip.If(native && !_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
+		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
+		Skip.If(_fixture.H264_8bit == null, "H264 test video not generated");
+
+		using var guard = new FfmpegStaticStateGuard();
+		FfmpegEngine.UseNativeBinding = native;
+		var positions = new[] { 0.3, 0.8, 1.5 };
+		var all = FfmpegEngine.GetGrayFrames(_fixture.H264_8bit!, positions, extendedLogging: false);
+
+		for (int stopAfter = 1; stopAfter <= positions.Length; stopAfter++) {
+			var asked = new List<int>();
+			var frames = FfmpegEngine.GetGrayFrames(_fixture.H264_8bit!, positions, extendedLogging: false, out var decodedBy, (i, frame) => {
+				Assert.Equal(all[i], frame);
+				asked.Add(i);
+				return asked.Count < stopAfter;
+			});
+
+			Assert.Equal(Enumerable.Range(0, stopAfter), asked);
+			Assert.Equal(all.Select((f, i) => i < stopAfter ? f : null), frames);
+			Assert.Equal(native ? FfmpegEngine.GrayFrameSource.Native : FfmpegEngine.GrayFrameSource.Process, decodedBy);
+		}
+	}
+
+	[SkippableFact]
+	public void GrayFrames_StoppedNativeBatch_DoesNotRetryAnEarlierFailedFrame() {
+		Skip.If(!_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
+		Skip.If(_fixture.H264_8bit == null, "H264 test video not generated");
+
+		using var guard = new FfmpegStaticStateGuard();
+		FfmpegEngine.UseNativeBinding = true;
+		var positions = new[] { 1000.0, 0.5, 1.5 }; // the first lies past the end of the file
+		var asked = new List<int>();
+		var frames = FfmpegEngine.GetGrayFrames(_fixture.H264_8bit!, positions, extendedLogging: false, out var decodedBy, (i, _) => {
+			asked.Add(i);
+			return false;
+		});
+
+		Assert.Equal(new[] { 1 }, asked);
+		Assert.Null(frames[0]);
+		Assert.NotNull(frames[1]);
+		Assert.Null(frames[2]);
+		Assert.Equal(FfmpegEngine.GrayFrameSource.Native, decodedBy);
+	}
+
 	[SkippableFact]
 	public void GrayBytes_NativeVsProcess_H264_ProduceSimilarResults() {
 		Skip.If(!_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");

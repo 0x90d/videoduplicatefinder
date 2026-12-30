@@ -55,6 +55,9 @@ namespace VDF.Web.Services {
 			public bool ScanAgainstEntireDatabase { get; set; }
 			[JsonConverter(typeof(JsonStringEnumConverter<FolderMatchMode>))]
 			public FolderMatchMode FolderMatchMode { get; set; }
+			// Not saved as "SameFolderDepth" any more: that number compared folder names, where a higher
+			// one was stricter. Now it is looser, so an old value would hide matches; it goes back to 1.
+			[JsonPropertyName("FolderMatchDepth")]
 			public int SameFolderDepth { get; set; } = 1;
 			public double DurationDifferenceMinSeconds { get; set; }
 			public double DurationDifferenceMaxSeconds { get; set; }

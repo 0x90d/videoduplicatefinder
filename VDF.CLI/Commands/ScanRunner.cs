@@ -131,14 +131,7 @@ namespace VDF.CLI.Commands {
 			engine.BuildingHashesDone += (_, _) =>
 				Console.Error.WriteLine("[scan] Hashing complete.");
 
-			engine.Progress += (_, e) => {
-				int pct = e.MaxPosition > 0 ? (int)(100L * e.CurrentPosition / e.MaxPosition) : 0;
-				string eta = e.Remaining == TimeSpan.Zero ? "..." : e.Remaining.ToString(@"m\mss\s");
-				string stage = string.IsNullOrEmpty(e.CurrentStage)
-					? string.Empty
-					: e.StageMax > 0 ? $"  ({e.CurrentStage} {e.StageCurrent}/{e.StageMax})" : $"  ({e.CurrentStage})";
-				Console.Error.Write($"\r[{pct,3}%] {e.CurrentPosition}/{e.MaxPosition}  ETA {eta}  {TruncatePath(e.CurrentFile, 60)}{stage}    ");
-			};
+			engine.Progress += (_, e) => Console.Error.Write($"\r{FormatProgress(e)}    ");
 
 			engine.ScanDone += (_, _) => {
 				Console.Error.WriteLine();
@@ -151,6 +144,19 @@ namespace VDF.CLI.Commands {
 			};
 		}
 
+
+		internal static string FormatProgress(ScanProgressSnapshot e) {
+			string stage = string.IsNullOrEmpty(e.CurrentStage)
+				? string.Empty
+				: e.StageMax > 0 ? $"  ({e.CurrentStage} {e.StageCurrent}/{e.StageMax})" : $"  ({e.CurrentStage})";
+			string path = TruncatePath(e.CurrentFile, 60);
+			// The file list is still being built: how many files there will be is not known yet.
+			if (e.MaxPosition <= 0)
+				return $"[scan] {e.CurrentPosition} files  {path}{stage}";
+			int pct = (int)(100L * e.CurrentPosition / e.MaxPosition);
+			string eta = e.Remaining == TimeSpan.Zero ? "..." : e.Remaining.ToString(@"m\mss\s");
+			return $"[{pct,3}%] {e.CurrentPosition}/{e.MaxPosition}  ETA {eta}  {path}{stage}";
+		}
 
 		internal static Settings LoadOrCreateSettings(FileInfo? settingsFile) {
 			if (settingsFile == null || !settingsFile.Exists)

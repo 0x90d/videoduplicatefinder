@@ -55,9 +55,9 @@
             <option value="@VDF.Core.FolderMatchMode.DifferentFolderOnly" selected="@(Scan.Settings.FolderMatchMode == VDF.Core.FolderMatchMode.DifferentFolderOnly)">Different folders only</option>
         </select>
     </label>
-    @if (Scan.Settings.FolderMatchMode == VDF.Core.FolderMatchMode.SameFolderOnly) {
+    @if (Scan.Settings.FolderMatchMode != VDF.Core.FolderMatchMode.None) {
         <label>
-            Same-folder depth (parent levels treated as the same folder)
+            Folder depth (1 = the folder the file is in, 2 = one level up, so neighboring subfolders count as the same folder)
             <input type="number" min="1" max="10"
                    value="@Scan.Settings.SameFolderDepth"
                    @onchange="e => Scan.Settings.SameFolderDepth = Math.Max(1, ParseInt(e.Value))" />

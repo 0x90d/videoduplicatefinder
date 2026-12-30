@@ -119,7 +119,7 @@ public class CacheFileTrimTests : IDisposable {
 		Assert.False(pairs.IsOpenNearMiss(1, 3));
 
 		var visual = PartialClipVisualCache.Load(PartialClipVisualCache.FilePath, VisualSettings, out _);
-		Assert.True(visual.TryGet(VisualPair(files[0], files[2]), out float sim));
+		Assert.True(visual.TryGet(VisualPair(files[0], files[2]), 0.5, out float sim));
 		Assert.Equal(0.7f, sim);
 		Assert.Equal(1, visual.Count);
 
