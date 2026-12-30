@@ -74,6 +74,12 @@ namespace VDF.Core.Utils {
 
 		static long PairKey(int sourceIdx, int clipIdx) => ((long)sourceIdx << 32) | (uint)clipIdx;
 
+		/// <summary>
+		/// The source always comes first in the scan's order. Only equally long videos can be stored the
+		/// other way round: earlier versions took them in the order of the database.
+		/// </summary>
+		static long OrderedPairKey(int a, int b) => PairKey(Math.Min(a, b), Math.Max(a, b));
+
 		internal static string FilePath => System.IO.Path.Combine(DatabaseUtils.GetDatabaseFolderPath(), FileName);
 
 		/// <summary>
@@ -163,7 +169,7 @@ namespace VDF.Core.Utils {
 					if ((uint)si >= (uint)count || (uint)ci >= (uint)count)
 						throw new InvalidDataException("bad match index");
 					if (mapped[si] >= 0 && mapped[ci] >= 0)
-						matches[PairKey(mapped[si], mapped[ci])] = (sim, offsetSec);
+						matches[OrderedPairKey(mapped[si], mapped[ci])] = (sim, mapped[si] < mapped[ci] ? offsetSec : 0);
 				}
 
 				int openCount = r.ReadInt32();
@@ -175,7 +181,7 @@ namespace VDF.Core.Utils {
 					if ((uint)si >= (uint)count || (uint)ci >= (uint)count)
 						throw new InvalidDataException("bad near-miss index");
 					if (mapped[si] >= 0 && mapped[ci] >= 0)
-						openNearMisses.Add(PairKey(mapped[si], mapped[ci]));
+						openNearMisses.Add(OrderedPairKey(mapped[si], mapped[ci]));
 				}
 				status = "loaded";
 				return new PartialClipCache(covered, matches, openNearMisses);

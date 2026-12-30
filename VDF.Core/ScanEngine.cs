@@ -2349,7 +2349,11 @@ namespace VDF.Core {
 						!e.Flags.Has(EntryFlags.SilentAudioTrack) &&
 						e.AudioFingerprint != null && e.AudioFingerprint.Length >= 2 &&
 						!IsSilentFingerprint(e.AudioFingerprint))
-				.OrderByDescending(e => e.mediaInfo?.Duration ?? TimeSpan.Zero));
+				.OrderByDescending(e => e.mediaInfo?.Duration ?? TimeSpan.Zero)
+				// Equally long videos need a fixed direction: the cache stores pairs as source and
+				// clip, and only the longer fingerprint can be the source.
+				.ThenByDescending(e => e.AudioFingerprint!.Length)
+				.ThenBy(e => e.Path, StringComparer.Ordinal));
 
 			if (videos.Count < 2) {
 				Logger.Instance.Info("Partial clip detection: fewer than 2 eligible videos, skipping.");
