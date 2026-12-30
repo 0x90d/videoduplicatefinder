@@ -46,8 +46,8 @@ namespace VDF.GUI.ViewModels {
 		public override string ToString() => Display;
 	}
 
-	/// <summary>What the dialog hands back: the order, and the criteria switched off.</summary>
-	public sealed record QualityOrderResult(List<string> Order, List<string> Disabled);
+	/// <summary>What the dialog hands back: the order, the criteria switched off, and the preferred codecs.</summary>
+	public sealed record QualityOrderResult(List<string> Order, List<string> Disabled, List<string> Codecs);
 
 	public class QualityOrderVM : ReactiveObject {
 		public ObservableCollection<QualityCriterionOption> CriteriaOrder { get; }
@@ -58,11 +58,9 @@ namespace VDF.GUI.ViewModels {
 		public QualityOrderVM() {
 			var saved = ApplicationHelpers.MainWindowDataContext.QualityCriteriaOrder;
 			var disabled = Data.SettingsFile.Instance.QualityCriteriaDisabled;
-			var merged = new List<string>(saved.Where(MainWindowVM.QualityCriteriaMap.ContainsKey));
-			foreach (var name in MainWindowVM.QualityCriteriaMap.Keys)
-				if (!merged.Contains(name))
-					merged.Add(name);
-			CriteriaOrder = new ObservableCollection<QualityCriterionOption>(merged.Select(key => ToOption(key, !disabled.Contains(key))));
+			CriteriaOrder = new ObservableCollection<QualityCriterionOption>(MainWindowVM.CompleteOrder(saved).Select(key => ToOption(key,
+				!disabled.Contains(key) && (key != MainWindowVM.OptInCriterion || saved.Contains(key)))));
+			_codecs = string.Join(", ", Data.SettingsFile.Instance.PreferredCodecs);
 			MoveUpCommand = ReactiveCommand.Create<int>(MoveUp);
 			MoveDownCommand = ReactiveCommand.Create<int>(MoveDown);
 			_selectedItem = CriteriaOrder[0];
@@ -76,7 +74,15 @@ namespace VDF.GUI.ViewModels {
 
 		public QualityOrderResult Result => new(
 			CriteriaOrder.Select(o => o.Key).ToList(),
-			CriteriaOrder.Where(o => !o.IsEnabled).Select(o => o.Key).ToList());
+			CriteriaOrder.Where(o => !o.IsEnabled).Select(o => o.Key).ToList(),
+			VDF.Core.Utils.QualityCriteria.ParseCodecs(Codecs));
+
+		string _codecs;
+		/// <summary>The preferred codecs as typed, best first (#986).</summary>
+		public string Codecs {
+			get => _codecs;
+			set => this.RaiseAndSetIfChanged(ref _codecs, value);
+		}
 
 		public void ToggleSelected() {
 			if (SelectedItem != null)

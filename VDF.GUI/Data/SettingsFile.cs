@@ -672,6 +672,12 @@ namespace VDF.GUI.Data {
 			get;
 			set => this.RaiseAndSetIfChanged(ref field, value);
 		} = ["SizeLarger"];
+		/// <summary>The user's order of video codecs, best first, for the "Codec" criterion and item.IsBestCodec (#986).</summary>
+		[JsonPropertyName("PreferredCodecs")]
+		public List<string> PreferredCodecs {
+			get;
+			set => this.RaiseAndSetIfChanged(ref field, value ?? []);
+		} = ["av1", "hevc", "vp9", "h264"];
 
 		[JsonPropertyName("EnableScheduledScan")]
 		public bool EnableScheduledScan {

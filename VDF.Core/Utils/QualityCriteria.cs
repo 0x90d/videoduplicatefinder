@@ -14,6 +14,7 @@
 // */
 //
 
+using System.Linq;
 using VDF.Core.ViewModels;
 
 namespace VDF.Core.Utils {
@@ -74,5 +75,42 @@ namespace VDF.Core.Utils {
 
 		/// <summary>For archives, where the bigger file is the better one (PNG over JPG, #895). Off unless the user turns it on.</summary>
 		public static QualityRanker.Criterion<DuplicateItem> SizeLarger { get; } = new("SizeLarger", d => d.SizeLong, videoOnly: false);
+
+		/// <summary>
+		/// #986: the video codec by the user's own order of preference. A preference, not a measure
+		/// of quality (an HEVC copy made from an H.264 original is not the better file), so it is
+		/// off unless the user turns it on. Codecs the list does not name tie behind all it does.
+		/// </summary>
+		public static QualityRanker.Criterion<DuplicateItem> Codec(Func<IReadOnlyList<string>> preferred) =>
+			new("Codec", d => CodecRank(d.Format, preferred()), videoOnly: true);
+
+		/// <summary>Higher is better; 0 for a codec that is unknown or not in the list, best first.</summary>
+		public static int CodecRank(string? codec, IReadOnlyList<string> preferred) {
+			if (string.IsNullOrEmpty(codec)) return 0;
+			string name = CodecName(codec);
+			for (int i = 0; i < preferred.Count; i++)
+				if (CodecName(preferred[i]) == name)
+					return preferred.Count - i;
+			return 0;
+		}
+
+		/// <summary>The codecs of a typed list such as "AV1, H.265 > h264", each once.</summary>
+		public static List<string> ParseCodecs(string? text) =>
+			(text ?? string.Empty)
+				.Split([',', ';', '>', '/', ' ', '\t', '\r', '\n', '\u060C', '\uFF0C', '\u3001'], StringSplitOptions.RemoveEmptyEntries)
+				.DistinctBy(CodecName).ToList();
+
+		/// <summary>FFmpeg's name of a codec, also for the other names people know it by.</summary>
+		static string CodecName(string codec) {
+			string name = codec.Trim().ToLowerInvariant().Replace(".", "").Replace("-", "");
+			return name switch {
+				"h265" or "x265" or "hvc1" or "hev1" => "hevc",
+				"avc" or "avc1" or "x264" => "h264",
+				"xvid" or "divx" => "mpeg4",
+				"mpeg2" => "mpeg2video",
+				"mpeg1" => "mpeg1video",
+				_ => name
+			};
+		}
 	}
 }

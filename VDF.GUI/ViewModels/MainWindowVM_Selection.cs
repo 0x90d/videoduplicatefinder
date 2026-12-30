@@ -92,6 +92,10 @@ namespace VDF.GUI.ViewModels {
 							.Select(g => g.ToList())
 							.ToList();
 
+			// Both depend on the settings and on which files are shown, so they are worked out here.
+			if (expression.Contains(nameof(DuplicateItem.IsBestQuality)) || expression.Contains(nameof(DuplicateItem.IsBestCodec)))
+				MarkBestForExpression(groups, ActiveQualityCriteria, SettingsFile.Instance.PreferredCodecs, d => d.IsTombstone);
+
 			var (partialMatches, fullGroups) = PartitionExpressionMatches(groups, interpreter);
 
 			bool includeFullGroups = false;
@@ -207,6 +211,7 @@ namespace VDF.GUI.ViewModels {
 			if (result == null || result.Order.Count == 0) return;
 			QualityCriteriaOrder = result.Order;
 			SettingsFile.Instance.QualityCriteriaDisabled = result.Disabled;
+			SettingsFile.Instance.PreferredCodecs = result.Codecs;
 			// The BEST badges and the green size follow the new order at once.
 			RebuildResultsList();
 

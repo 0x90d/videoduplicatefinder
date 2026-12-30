@@ -23,7 +23,25 @@ namespace VDF.GUI.ViewModels {
 	public partial class MainWindowVM : ReactiveObject {
 
 		internal static readonly Dictionary<string, QualityRanker.Criterion<DuplicateItemVM>> QualityCriteriaMap =
-			QualityCriteria.Default.Append(QualityCriteria.SizeLarger).ToDictionary(c => c.Name, c => c.For<DuplicateItemVM>(d => d.ItemInfo));
+			QualityCriteria.Default
+				.Append(QualityCriteria.SizeLarger)
+				.Append(QualityCriteria.Codec(() => Data.SettingsFile.Instance.PreferredCodecs))
+				.ToDictionary(c => c.Name, c => c.For<DuplicateItemVM>(d => d.ItemInfo));
+
+		/// <summary>
+		/// Not in the saved order means off, unlike every other criterion (#986): settings from before
+		/// it existed have no way to say so, and it must not change anyone's best files on its own.
+		/// </summary>
+		internal const string OptInCriterion = "Codec";
+
+		/// <summary>Every criterion, in the user's order, for the dialog. The codec starts right above the bitrate it corrects.</summary>
+		internal static List<string> CompleteOrder(IEnumerable<string> saved) {
+			var order = saved.Where(QualityCriteriaMap.ContainsKey).Distinct().ToList();
+			order.AddRange(QualityCriteriaMap.Keys.Where(k => k != OptInCriterion).Except(order).ToList());
+			if (!order.Contains(OptInCriterion))
+				order.Insert(order.IndexOf("Bitrate"), OptInCriterion);
+			return order;
+		}
 
 		// Yields criteria in the user's chosen order, then appends any map entries the
 		// user's saved list doesn't include. This lets newly added criteria (e.g. Size)
@@ -36,13 +54,39 @@ namespace VDF.GUI.ViewModels {
 				if (QualityCriteriaMap.TryGetValue(name, out var c) && seen.Add(name) && !disabled.Contains(name))
 					yield return c;
 			foreach (var kv in QualityCriteriaMap)
-				if (!seen.Contains(kv.Key) && !disabled.Contains(kv.Key))
+				if (kv.Key != OptInCriterion && !seen.Contains(kv.Key) && !disabled.Contains(kv.Key))
 					yield return kv.Value;
 		}
 
 		/// <summary>The criteria the quality ranking uses, in order: the user's order minus what they switched off.</summary>
 		IEnumerable<QualityRanker.Criterion<DuplicateItemVM>> ActiveQualityCriteria =>
 			ResolveCriteria(QualityCriteriaOrder, Data.SettingsFile.Instance.QualityCriteriaDisabled);
+
+		/// <summary>
+		/// Fills in item.IsBestQuality and item.IsBestCodec for the Expression Builder (#986). A file
+		/// that no longer exists is never the best one: "!item.IsBestQuality" would check the last
+		/// real copy of the group. Only the winner is looked up on disk.
+		/// </summary>
+		internal static void MarkBestForExpression(IEnumerable<List<DuplicateItemVM>> groups,
+				IEnumerable<QualityRanker.Criterion<DuplicateItemVM>> criteria, IReadOnlyList<string> preferredCodecs,
+				Func<DuplicateItemVM, bool> isTombstone) {
+			var ranking = criteria.ToList();
+			foreach (var group in groups) {
+				var candidates = group.ToList();
+				DuplicateItemVM? best = null;
+				while (candidates.Count > 0) {
+					best = QualityRanker.PickKeeper(candidates, ranking, d => d.ItemInfo.IsImage);
+					if (!isTombstone(best)) break;
+					candidates.Remove(best);
+					best = null;
+				}
+				int topCodec = group.Max(d => QualityCriteria.CodecRank(d.ItemInfo.Format, preferredCodecs));
+				foreach (var d in group) {
+					d.ItemInfo.IsBestQuality = ReferenceEquals(d, best);
+					d.ItemInfo.IsBestCodec = QualityCriteria.CodecRank(d.ItemInfo.Format, preferredCodecs) == topCodec;
+				}
+			}
+		}
 
 		/// <summary>
 		/// Whether the larger file counts as the better size: "Size (larger file wins)" is
