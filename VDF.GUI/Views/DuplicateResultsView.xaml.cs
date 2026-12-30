@@ -66,7 +66,7 @@ namespace VDF.GUI.Views {
 		// here the view model's type name. Set in code, not by a binding in a style: the three
 		// row types share no base, and the checked state changes while the row is on screen.
 		// Containers are recycled, so the subscription lives exactly as long as the pairing.
-		readonly Dictionary<Control, (DuplicateItemVM Item, System.ComponentModel.PropertyChangedEventHandler Handler)> rowNameSubscriptions = new();
+		readonly Dictionary<Control, Action> rowNameSubscriptions = new();
 
 		void OnResultsContainerPrepared(object? sender, ContainerPreparedEventArgs e) {
 			ReleaseRowName(e.Container);
@@ -85,8 +85,15 @@ namespace VDF.GUI.Views {
 						if (container.IsFocused)
 							ViewModel?.Announce(App.Lang[row.Item.Checked ? "Comparer.CheckedTag" : "A11y.Row.Unchecked"]);
 					}
+					void OnRowChanged(object? s, System.ComponentModel.PropertyChangedEventArgs a) {
+						if (a.PropertyName == nameof(ResultsItemRow.AccessibleName)) Update();
+					}
 					row.Item.PropertyChanged += OnItemChanged;
-					rowNameSubscriptions[container] = (row.Item, OnItemChanged);
+					row.PropertyChanged += OnRowChanged;
+					rowNameSubscriptions[container] = () => {
+						row.Item.PropertyChanged -= OnItemChanged;
+						row.PropertyChanged -= OnRowChanged;
+					};
 					Update();
 					break;
 				case ResultsGroupHeader header:
@@ -101,8 +108,7 @@ namespace VDF.GUI.Views {
 		void OnResultsContainerClearing(object? sender, ContainerClearingEventArgs e) => ReleaseRowName(e.Container);
 
 		void ReleaseRowName(Control container) {
-			if (!rowNameSubscriptions.Remove(container, out var subscription)) return;
-			subscription.Item.PropertyChanged -= subscription.Handler;
+			if (rowNameSubscriptions.Remove(container, out var release)) release();
 		}
 
 		/// <summary>

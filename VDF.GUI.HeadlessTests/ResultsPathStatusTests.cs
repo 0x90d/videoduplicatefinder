@@ -15,6 +15,7 @@
 //
 
 using System.Collections.Concurrent;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
 using VDF.Core;
@@ -225,6 +226,79 @@ public sealed class ResultsPathStatusTests : IDisposable {
 			vm.RebuildResultsList();
 		}
 	}));
+
+	/// <summary>The badge would name a deleted file as the one to keep.</summary>
+	[Fact]
+	public Task BestFileGone_TheBadgeMovesToTheBestOneLeft() => HeadlessUi.Run(async () => {
+		var vm = new MainWindowVM();
+		var group = Guid.NewGuid();
+		var items = new[] { 9000, 5000, 1000 }.Select(bitrate => {
+			var item = Add(vm, group, $"{bitrate}.mp4");
+			item.ItemInfo.BitRateKbs = bitrate;
+			return item;
+		}).ToList();
+		var window = HeadlessUi.Show(new DuplicateResultsView { DataContext = vm });
+		try {
+			vm.RebuildResultsList();
+			HeadlessUi.Pump();
+			string best = App.Lang["Results.Row.Best"], deleted = App.Lang["DupList.AlreadyDeleted"];
+			// What a screen reader gets, and the badge as shown.
+			string Name(DuplicateItemVM item) => AutomationProperties.GetName(Container(window, item))!;
+			bool Badge(DuplicateItemVM item) => Container(window, item).GetVisualDescendants().OfType<TextBlock>()
+				.Any(t => t.Text == best && t.IsEffectivelyVisible);
+			void AssertBest(DuplicateItemVM expected) {
+				Assert.Equal(new[] { expected }, items.Where(i => Row(vm, i).IsBest));
+				Assert.Equal(new[] { expected }, items.Where(Badge));
+				Assert.Equal(new[] { expected }, items.Where(i => Name(i).Contains(best)));
+			}
+			async Task DeleteAndCheck(DuplicateItemVM item) {
+				File.Delete(item.ItemInfo.Path);
+				vm.RebuildResultsList();
+				var rows = vm.ResultsRows.ToList();
+				HeadlessUi.Pump();
+				Assert.DoesNotContain(deleted, Name(item));
+				await vm.RememberedFilesCheck;
+				HeadlessUi.Pump();
+				Assert.Equal(rows, vm.ResultsRows);
+				Assert.Contains(deleted, Name(item));
+			}
+			AssertBest(items[0]);
+			string? tooltip = Row(vm, items[0]).BestTooltip;
+			Assert.Contains(App.Lang["QualityCriteria.Bitrate"], tooltip);
+
+			using (var gate = new ManualResetEventSlim()) {
+				vm.RememberedFileExists = Gated(gate);
+				var check = DeleteAndCheck(items[0]);
+				gate.Set();
+				await check;
+			}
+			AssertBest(items[1]);
+			Assert.Null(Row(vm, items[0]).BestTooltip);
+			Assert.Equal(tooltip, Row(vm, items[1]).BestTooltip);
+			items[1].Checked = true; // the name the view adds the checked state to is the new one
+			Assert.Contains(best, Name(items[1]));
+			Assert.Contains(App.Lang["Comparer.CheckedTag"], Name(items[1]));
+
+			using (var gate = new ManualResetEventSlim()) {
+				vm.RememberedFileExists = Gated(gate);
+				File.Delete(items[2].ItemInfo.Path);
+				var check = DeleteAndCheck(items[1]);
+				gate.Set();
+				await check;
+			}
+			// All gone: ranked among all of them again, as a rebuild does.
+			AssertBest(items[0]);
+			vm.RebuildResultsList();
+			HeadlessUi.Pump();
+			AssertBest(items[0]);
+		}
+		finally {
+			window.Close();
+		}
+	});
+
+	static ListBoxItem Container(Window window, DuplicateItemVM item) =>
+		window.GetVisualDescendants().OfType<ListBoxItem>().Single(c => c.DataContext is ResultsItemRow row && row.Item == item);
 
 	/// <summary>They decide what "delete checked" applies to.</summary>
 	[Fact]

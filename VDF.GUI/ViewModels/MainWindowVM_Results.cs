@@ -115,6 +115,13 @@ namespace VDF.GUI.ViewModels {
 				? App.Lang["Results.Row.BestTipTied"]
 				: string.Format(App.Lang["Results.Row.BestTip"], App.Lang[$"QualityCriteria.{decidedBy.Name}"]);
 
+		(DuplicateItemVM? Best, string? Tooltip) PickBestForBadge(IReadOnlyList<DuplicateItemVM> members) {
+			var (keep, decidedBy) = VDF.Core.Utils.QualityRanker.PickKeeperWithReason(
+				members.ToList(), ActiveQualityCriteria, d => d.ItemInfo.IsImage);
+			// The only copy left was not ranked against anything.
+			return (keep, members.Count == 1 ? null : BestBadgeTooltip(decidedBy));
+		}
+
 		GroupSummaryFormats BuildGroupSummaryFormats() => new() {
 			GroupTitle = App.Lang["Results.GroupTitle"],
 			Files = App.Lang["Results.Summary.Files"],
@@ -166,12 +173,7 @@ namespace VDF.GUI.ViewModels {
 				BestFirst = SettingsFile.Instance.ResultsBestFirst,
 				CollapsedGroups = collapsedResultsGroups,
 				ExpandedDetails = expandedResultsDetails,
-				PickBest = members => {
-					var (keep, decidedBy) = VDF.Core.Utils.QualityRanker.PickKeeperWithReason(
-						members.ToList(), ActiveQualityCriteria, d => d.ItemInfo.IsImage);
-					// The only copy left was not ranked against anything.
-					return (keep, members.Count == 1 ? null : BestBadgeTooltip(decidedBy));
-				},
+				PickBest = PickBestForBadge,
 				Formats = BuildGroupSummaryFormats(),
 				SpeechWords = BuildRowSpeechWords(),
 			});
@@ -211,14 +213,28 @@ namespace VDF.GUI.ViewModels {
 					})
 					.ToDictionary(f => f.Item, f => (f.Path, f.Offline), ReferenceEqualityComparer<DuplicateItemVM>.Instance));
 				if (missing.Count == 0) continue;
+				var changedGroups = new HashSet<ResultsGroupHeader>();
 				foreach (var row in resultsGroups.SelectMany(g => g.Rows)) {
 					// The file may have been renamed, moved or deleted by the app meanwhile.
 					if (!missing.TryGetValue(row.Item, out var gone) || !row.Item.IsSeenOnDisk || row.Item.ItemInfo.Path != gone.Path) continue;
 					row.Item.ForgetSeenOnDisk();
 					row.IsOffline = gone.Offline;
 					row.IsTombstone = !gone.Offline;
-					row.AccessibleName = ResultsAccessibleText.DescribeItem(row.Item.ItemInfo, row.IsBest,
-						row.IsTombstone, row.IsOffline, BuildRowSpeechWords(), System.Globalization.CultureInfo.CurrentCulture);
+					changedGroups.Add(row.Group);
+				}
+				var words = BuildRowSpeechWords();
+				foreach (var group in changedGroups) {
+					if (group.Rows.Count >= 2) { // as the builder: on a file that exists, if there is one
+						var existing = group.Rows.Where(r => !r.IsTombstone).Select(r => r.Item).ToList();
+						var (best, tooltip) = PickBestForBadge(existing.Count > 0 ? existing : group.Rows.Select(r => r.Item).ToList());
+						foreach (var row in group.Rows) {
+							row.IsBest = ReferenceEquals(row.Item, best);
+							row.BestTooltip = row.IsBest ? tooltip : null;
+						}
+					}
+					foreach (var row in group.Rows)
+						row.AccessibleName = ResultsAccessibleText.DescribeItem(row.Item.ItemInfo, row.IsBest,
+							row.IsTombstone, row.IsOffline, words, System.Globalization.CultureInfo.CurrentCulture);
 				}
 			}
 		}
