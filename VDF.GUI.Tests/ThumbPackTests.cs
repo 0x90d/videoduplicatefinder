@@ -68,16 +68,18 @@ namespace VDF.GUI.Tests {
 
 			using var encodeStarted = new ManualResetEventSlim();
 			using var releaseEncode = new ManualResetEventSlim();
-			var writer = Task.Run(() => pack.AppendIfMissing("slow", s => {
+			// Threads of their own, and less than the writer's 10 seconds to go by: a busy machine can take a while to get to them.
+			var writer = Task.Factory.StartNew(() => pack.AppendIfMissing("slow", s => {
 				encodeStarted.Set();
 				releaseEncode.Wait(TimeSpan.FromSeconds(10));
 				s.WriteByte(42);
-			}));
+			}), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 			Assert.True(encodeStarted.Wait(TimeSpan.FromSeconds(5)));
 
-			var reader = Task.Run(() => pack.TryGetEntry("seed", out _, out _));
+			var reader = Task.Factory.StartNew(() => pack.TryGetEntry("seed", out _, out _),
+				CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 			try {
-				Assert.True(await reader.WaitAsync(TimeSpan.FromSeconds(2)));
+				Assert.True(await reader.WaitAsync(TimeSpan.FromSeconds(5)));
 			}
 			catch (TimeoutException) {
 				releaseEncode.Set();
