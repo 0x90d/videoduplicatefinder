@@ -190,7 +190,7 @@ public sealed class ResultsReviewTests : BunitContext {
 	}
 
 	[Fact]
-	public void Question_IsAboutTheFilesItNamed() {
+	public async Task Question_IsAboutTheFilesItNamed() {
 		SeedPairs(3);
 		foreach (var file in scan.Duplicates) File.WriteAllText(file.Path, "");
 		var page = Render<Results>();
@@ -198,7 +198,7 @@ public sealed class ResultsReviewTests : BunitContext {
 		Click(page, "Delete permanently", "#delete-menu");
 
 		// Another tab, while the question is open.
-		page.InvokeAsync(() => scan.Results.Select(s => s.UnionWith(scan.Duplicates))).GetAwaiter().GetResult();
+		await page.InvokeAsync(() => scan.Results.Select(s => s.UnionWith(scan.Duplicates)));
 		Click(page, "Delete permanently", ".dialog");
 
 		page.WaitForAssertion(() => Assert.Equal(["002-large.mp4", "002-small.mp4", "003-large.mp4", "003-small.mp4"],

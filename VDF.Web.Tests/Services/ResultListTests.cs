@@ -76,7 +76,7 @@ public class ResultListTests {
 	}
 
 	[Fact]
-	public void PagesCanDrawWhileFilesAreRemoved() {
+	public async Task PagesCanDrawWhileFilesAreRemoved() {
 		var list = new ResultList();
 		var items = Enumerable.Range(0, 2000).SelectMany(_ => {
 			Guid group = Guid.NewGuid();
@@ -97,7 +97,7 @@ public class ResultListTests {
 		}
 		stop.Cancel();
 
-		drawing.GetAwaiter().GetResult();
+		await drawing;
 		Assert.All(list.Selected, f => Assert.Contains(f, list.Files));
 	}
 

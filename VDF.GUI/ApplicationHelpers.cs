@@ -21,9 +21,11 @@ using VDF.GUI.Views;
 namespace VDF.GUI {
 	static class ApplicationHelpers {
 		public static IClassicDesktopStyleApplicationLifetime CurrentApplicationLifetime =>
-			(IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!;
+			Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop
+				? desktop
+				: throw new InvalidOperationException("VDF is not running as a desktop application, so there is no main window.");
 		public static MainWindow MainWindow =>
-			(MainWindow)((IClassicDesktopStyleApplicationLifetime)Application.Current!.ApplicationLifetime!)!.MainWindow!;
+			(MainWindow)CurrentApplicationLifetime.MainWindow!;
 
 		public static ViewModels.MainWindowVM MainWindowDataContext =>
 			(ViewModels.MainWindowVM)MainWindow.DataContext!;
