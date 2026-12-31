@@ -249,4 +249,38 @@ public class ScanProgressSavingTests : IDisposable {
 		engine.IncrementProgress("b");
 		Assert.Equal(written, File.GetLastWriteTimeUtc(DatabaseFile));
 	}
+
+	[Fact]
+	public void HashesComputedByTheComparison_AreSaved() {
+		var entry = new FileEntry {
+			_Path = Path.Combine(dir, "a.mp4"), Folder = dir, FileSize = 1,
+			mediaInfo = new MediaInfo { Duration = TimeSpan.FromSeconds(4) },
+		};
+		entry.grayBytes[2] = new byte[GrayBytesUtils.Side * GrayBytesUtils.Side];
+		DatabaseUtils.Database.Add(entry);
+		var engine = NewEngine();
+		engine.positionList.Add(0.5f);
+
+		Assert.True(engine.TryBuildCompareSnapshot(entry, usePHashing: true));
+		engine.SaveProgress();
+
+		Assert.True(File.Exists(DatabaseFile));
+	}
+
+	/// <summary>Loading migrates old entries: a comparison stopped right after it must not do that for nothing.</summary>
+	[Fact]
+	public void DatabaseLoadedByTheComparison_IsSaved() {
+		DatabaseUtils.Database.Add(new FileEntry { _Path = Path.Combine(dir, "a.mp4"), Folder = dir, FileSize = 1 });
+		DatabaseUtils.SaveDatabase();
+		DatabaseUtils.Database.Clear();
+		File.SetLastWriteTimeUtc(DatabaseFile, DateTime.UnixEpoch);
+		var engine = NewEngine();
+		engine.Settings.CustomDatabaseFolder = dir;
+
+		engine.PrepareCompareEntries();
+		engine.SaveProgress();
+
+		Assert.NotEqual(DateTime.UnixEpoch, File.GetLastWriteTimeUtc(DatabaseFile));
+		Assert.Single(DatabaseUtils.Database);
+	}
 }

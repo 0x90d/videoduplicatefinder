@@ -19,6 +19,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using VDF.GUI.Data;
 using VDF.GUI.Utils;
+using VDF.GUI.Views;
 
 namespace VDF.GUI.HeadlessTests;
 
@@ -78,8 +79,30 @@ public class ShutdownCleanupTests {
 		}
 	});
 
-	static void Invoke(ClassicDesktopStyleApplicationLifetime lifetime, string method, params object?[] arguments) =>
-		typeof(ClassicDesktopStyleApplicationLifetime)
+	static void Invoke<T>(T target, string method, params object?[] arguments) =>
+		typeof(T)
 			.GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!
-			.Invoke(lifetime, arguments);
+			.Invoke(target, arguments);
+
+	/// <summary>A scan can still be running or paused when the app is closed.</summary>
+	[Fact]
+	public Task ClosingTheApp_SavesTheScansProgress() => HeadlessUi.Run(() => {
+		var (window, vm) = HeadlessUi.Shell();
+		string settings = Path.Combine(Path.GetTempPath(), $"vdf_{Guid.NewGuid():N}.json");
+		var hasExited = typeof(MainWindow).GetField("hasExited", BindingFlags.Instance | BindingFlags.NonPublic)!;
+		int saves = 0;
+		Action registered = vm.Scanner.BeginProgressSaves(() => saves++);
+		SettingsFile.SetSettingsPath(settings); // closing saves them too
+		try {
+			// Not a full Shutdown(), see above.
+			Invoke(window, "MainWindow_Exit", null, new ControlledApplicationLifetimeExitEventArgs(0));
+			Assert.Equal(1, saves);
+		}
+		finally {
+			SettingsFile.SetSettingsPath(null);
+			vm.Scanner.FinishProgressSaves(registered, () => { });
+			hasExited.SetValue(window, false);
+			File.Delete(settings);
+		}
+	});
 }
