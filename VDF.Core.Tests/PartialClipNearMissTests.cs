@@ -325,6 +325,32 @@ public class PartialClipNearMissTests : IDisposable {
 		Assert.Equal(new[] { "a.mp4", "b.mp4", "source.mp4" }, engine.Duplicates.Select(d => Path.GetFileName(d.Path)).Order());
 	}
 
+	/// <summary>Stop reports the end at once, so the next scan can start while the stopped one is still finishing.</summary>
+	[Fact]
+	public void NextScanStartedRightAfterAStop_DoesNotMakeTheStoppedOneLookComplete() {
+		uint[] first = RandomBlocks(80), second = RandomBlocks(60);
+		Add("first.mp4", first);
+		Add("second.mp4", second);
+		Add("near.mp4", Excerpt(first, 10, NearMissBits, 20));
+		var match = Add("match.mp4", Excerpt(second, 5, MatchingBits, 21));
+		var stopped = NewEngine(_ => ShiftedByHalfASecond(first, 11));
+		stopped.Settings.MatchingMaxDegreeOfParallelism = 1;
+		stopped.PartialSourceDone = i => {
+			if (i != 0)
+				return;
+			stopped.cancelationTokenSource.Cancel();
+			stopped.cancelationTokenSource = new CancellationTokenSource(); // what the next scan starts with
+		};
+
+		stopped.ScanForPartialDuplicates();
+
+		Assert.Empty(reads);
+		Assert.Empty(stopped.Duplicates); // they are the next scan's by now
+		Assert.False(File.Exists(PartialClipCache.FilePath), "the comparison was not complete");
+		var (engine, _) = Scan(_ => ShiftedByHalfASecond(first, 11));
+		Assert.Contains(engine.Duplicates, d => d.Path == match.Path);
+	}
+
 	[Fact]
 	public void KilledDuringTheRecheck_KeepsWhatTheLastCheckpointHad() {
 		uint[] source = RandomBlocks(60);

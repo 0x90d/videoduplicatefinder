@@ -566,6 +566,56 @@ public class PartialClipCacheTests : IDisposable {
 		Assert.Equal(all - firstSources, Run().computed);
 	}
 
+	/// <summary>
+	/// Stop reports the end at once, so the next scan can start while a thread of the stopped one is still
+	/// busy. When that one ends, the running scan keeps its saves and nobody is told that it is over.
+	/// </summary>
+	[Fact]
+	public async Task StoppedScanEndingLate_LeavesTheRunningScanAlone() {
+		AddRandomLibrary(10, 14);
+		var expected = RunWithoutCache();
+		File.Delete(CacheFile);
+
+		var engine = NewEngine(s => s.CustomDatabaseFolder = dbFolder);
+		engine.Settings.MatchingMaxDegreeOfParallelism = 1;
+		using ManualResetEventSlim oldBusy = new(), oldGoesOn = new(), newBusy = new(), newGoesOn = new();
+		int calls = 0;
+		engine.PartialSourceDone = _ => {
+			switch (Interlocked.Increment(ref calls)) {
+				case 1: oldBusy.Set(); oldGoesOn.Wait(TimeSpan.FromSeconds(30)); break;
+				case 2: newBusy.Set(); newGoesOn.Wait(TimeSpan.FromSeconds(30)); break;
+			}
+		};
+		int aborted = 0, done = 0;
+		engine.ScanAborted += (_, _) => Interlocked.Increment(ref aborted);
+		engine.ScanDone += (_, _) => Interlocked.Increment(ref done);
+		try {
+			engine.StartCompare();
+			Assert.True(oldBusy.Wait(TimeSpan.FromSeconds(30)));
+			engine.Stop();
+			engine.StartCompare();
+			Assert.True(newBusy.Wait(TimeSpan.FromSeconds(30)));
+
+			oldGoesOn.Set();
+			Assert.True(SpinWait.SpinUntil(() => File.Exists(InterruptedFile), TimeSpan.FromSeconds(30))); // it still saves what it did
+			await Task.Delay(500);
+
+			Assert.Equal(1, aborted); // by Stop
+			Assert.Equal(0, done);
+			Assert.True(engine.IsScanRunning);
+			File.Delete(InterruptedFile);
+			engine.SaveProgress();
+			Assert.True(File.Exists(InterruptedFile), "the running scan has nothing registered to save any more");
+		}
+		finally {
+			oldGoesOn.Set();
+			newGoesOn.Set();
+		}
+		Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref done) + Volatile.Read(ref aborted) > 1, TimeSpan.FromSeconds(30)));
+		Assert.Equal((1, 1), (aborted, done));
+		Assert.Equal(expected.result, Normalize(engine));
+	}
+
 	long PairsOfFirstSources(int count) {
 		long pairs = RunStoppedAfter(count - 1);
 		File.Delete(InterruptedFile);

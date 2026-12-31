@@ -456,29 +456,31 @@ namespace VDF.Core {
 		/// file (#803).
 		/// </param>
 		public async void StartSearch(bool searchAndCompare = true) {
+			CancellationTokenSource? scan = null;
 			try {
 				PrepareSearch();
+				scan = cancelationTokenSource;
 				SearchTimer.Start();
 				ElapsedTimer.Start();
 				Logger.Instance.BeginSession(T("Log.SessionScan"));
 				compareIsChainedToSearch = true;
 				Logger.Instance.Info(T("Log.BuildingFileList"));
-				await BuildFileList(cancelationTokenSource.Token);
+				await BuildFileList(scan.Token);
 				Logger.Instance.Info(T("Log.FinishedBuildingFileList", SearchTimer.StopGetElapsedAndRestart()));
 				FilesEnumerated?.Invoke(this, new EventArgs());
 				Action progressSaves = BeginProgressSaves(SaveGatheringProgress);
 				try {
-					if (!cancelationTokenSource.IsCancellationRequested && Settings.UseAiMatching) {
+					if (!scan.IsCancellationRequested && Settings.UseAiMatching) {
 						unionEmbeddingStore = AI.UnionEmbeddingStore.Load();
 						if (unionEmbeddingStore.LoadFailed)
 							Logger.Instance.Warn(T("Log.AiMatchingSkipped")); // the compare finds the empty store and abstains
 						else {
 							unionEmbeddingStore.RekeyToDatabase(AllDatabasePaths(), DatabaseUtils.Database);
-							aiEmbeddingPipeline = new AI.EmbeddingPipeline(AI.AiComponents.ModelPath, unionEmbeddingStore, cancelationTokenSource.Token);
+							aiEmbeddingPipeline = new AI.EmbeddingPipeline(AI.AiComponents.ModelPath, unionEmbeddingStore, scan.Token);
 						}
 					}
 					Logger.Instance.Info(T("Log.GatheringMediaInfo"));
-					if (!cancelationTokenSource.IsCancellationRequested)
+					if (!scan.IsCancellationRequested)
 						await GatherInfos();
 					if (aiEmbeddingPipeline != null) {
 						// The bounded queue keeps this drain short, but on a slow CPU a few
@@ -503,8 +505,10 @@ namespace VDF.Core {
 					unionEmbeddingStore?.Save(WithPathsOnMissingDrives(AllDatabasePaths(), unionEmbeddingStore.Paths));
 					SaveDatabaseChanges();
 				});
+				if (IsReplaced(scan))
+					return;
 				BuildingHashesDone?.Invoke(this, new EventArgs());
-				if (!cancelationTokenSource.IsCancellationRequested) {
+				if (!scan.IsCancellationRequested) {
 					if (searchAndCompare)
 						RunCompare(continuesSearch: true);
 					else
@@ -517,7 +521,7 @@ namespace VDF.Core {
 				}
 			}
 			catch (Exception ex) {
-				AbortScanOnError(ex);
+				AbortScanOnError(ex, scan);
 			}
 		}
 
@@ -534,6 +538,7 @@ namespace VDF.Core {
 		public void StartCompare() => RunCompare(continuesSearch: false);
 
 		async void RunCompare(bool continuesSearch) {
+			CancellationTokenSource? scan = null;
 			try {
 				// Standalone compare runs (GUI compare-only rescan, CLI compare command) get
 				// their own log session; a compare chained to StartSearch stays in the scan's.
@@ -541,27 +546,28 @@ namespace VDF.Core {
 					Logger.Instance.BeginSession(T("Log.SessionCompare"));
 				compareIsChainedToSearch = false;
 				PrepareCompare(continuesSearch);
+				scan = cancelationTokenSource;
 				if (!pauseTokenSource.IsPaused) { // otherwise Resume starts them
 					SearchTimer.Start();
 					ElapsedTimer.Start();
 				}
 				await Task.Run(PrepareCompareEntries);
 				Logger.Instance.Info(T("Log.ScanForDuplicates"));
-				if (!cancelationTokenSource.IsCancellationRequested)
-					await Task.Run(ScanForDuplicates, cancelationTokenSource.Token);
-				if (!cancelationTokenSource.IsCancellationRequested && Settings.EnablePartialClipDetection)
-					await Task.Run(ScanForPartialDuplicates, cancelationTokenSource.Token);
+				if (!scan.IsCancellationRequested)
+					await Task.Run(ScanForDuplicates, scan.Token);
+				if (!scan.IsCancellationRequested && Settings.EnablePartialClipDetection)
+					await Task.Run(ScanForPartialDuplicates, scan.Token);
 				// After the audio pass: of what it already grouped only one file is compared, the
 				// visual pass only adds pairs audio could not see (no/replaced audio, music-only).
-				if (!cancelationTokenSource.IsCancellationRequested && Settings.EnableAiPartialDetection)
-					await Task.Run(ScanForPartialDuplicatesVisual, cancelationTokenSource.Token);
-				if (!cancelationTokenSource.IsCancellationRequested)
-					await Task.Run(BackfillTrackLanguages, cancelationTokenSource.Token);
-				if (cancelationTokenSource.IsCancellationRequested) {
+				if (!scan.IsCancellationRequested && Settings.EnableAiPartialDetection)
+					await Task.Run(ScanForPartialDuplicatesVisual, scan.Token);
+				if (!scan.IsCancellationRequested)
+					await Task.Run(BackfillTrackLanguages, scan.Token);
+				if (scan.IsCancellationRequested) {
 					// The passes swallow their internal OperationCanceledExceptions, so a
 					// Stop pressed during any of them would otherwise fall through to
 					// ScanDone and present partial results as a completed scan.
-					AbortScanOnError(new OperationCanceledException());
+					AbortScanOnError(new OperationCanceledException(), scan);
 					return;
 				}
 				SearchTimer.Stop();
@@ -578,9 +584,17 @@ namespace VDF.Core {
 				Logger.Instance.Info(T("Log.ScanDone"));
 			}
 			catch (Exception ex) {
-				AbortScanOnError(ex);
+				AbortScanOnError(ex, scan);
 			}
 		}
+
+		/// <summary>
+		/// Whether another scan has started since <paramref name="scan"/> did. <see cref="Stop"/> reports
+		/// the end while the threads are still finishing, so the next scan can start before the stopped one
+		/// has ended. What is shared belongs to the new one from then on: its state, its saves, its results
+		/// and the events that tell how it ends.
+		/// </summary>
+		bool IsReplaced(CancellationTokenSource? scan) => scan != null && !ReferenceEquals(scan, cancelationTokenSource);
 
 		/// <summary>
 		/// Terminates a scan whose task died on an exception. StartSearch/StartCompare are
@@ -594,7 +608,13 @@ namespace VDF.Core {
 		/// user's good database file with an empty one. <see cref="SaveProgress"/> only writes what
 		/// a stage registered or changed, which none does before the database is loaded.
 		/// </summary>
-		void AbortScanOnError(Exception ex) {
+		/// <param name="scan">The cancel source of the scan that ends, null when it did not get that far.</param>
+		void AbortScanOnError(Exception ex, CancellationTokenSource? scan) {
+			if (IsReplaced(scan)) {
+				if (ex is not OperationCanceledException)
+					Logger.Instance.Error($"The scan stopped before this one ended with an error: {ex}");
+				return;
+			}
 			compareIsChainedToSearch = false;
 			// Normally cleared when gathering ends; a file list that died first must not leave
 			// stale "seen on disk" paths for a later compare-only run on this engine.
@@ -2492,6 +2512,7 @@ namespace VDF.Core {
 		/// </summary>
 		internal void ScanForPartialDuplicates() {
 			Logger.Instance.Info("Partial clip detection: building fingerprint index...");
+			CancellationTokenSource scan = cancelationTokenSource;
 
 			// Collect eligible videos: not an image, has a usable fingerprint; of a group found
 			// before, one file.
@@ -2582,15 +2603,19 @@ namespace VDF.Core {
 				: $"Partial clip detection: comparison cache not used ({cacheStatus}).");
 			// The pair comparison is the expensive part. Neither a Stop nor a crash, during it or while
 			// the near misses' files are read, may lose it.
+			bool complete = sourceDone.All(done => done);
 			FinishProgressSaves(progressSaves, () => {
-				if (!sourceDone.All(done => done))
+				if (!complete)
 					SaveCompared();
 				else if (PartialClipCache.Save(PartialClipCache.FilePath, cacheKey, identities, matches, nearMisses))
 					PartialClipCache.DeleteInterrupted(PartialClipCache.InterruptedFilePath);
 			});
 
-			// Reached with an incomplete comparison only after Stop, when it reads and saves nothing.
-			var (recheckedMatches, _) = RecheckNearMisses(videos, nearMisses, simThreshold, (found, open) =>
+			if (IsReplaced(scan))
+				return;
+			// Its saves go to the complete cache, where every pair counts as compared: after a Stop that
+			// would hide the matches of all pairs that were not.
+			var (recheckedMatches, _) = RecheckNearMisses(videos, complete ? nearMisses : [], simThreshold, (found, open) =>
 				PartialClipCache.Save(PartialClipCache.FilePath, cacheKey, identities, matches.Concat(found), open));
 			foreach (var match in recheckedMatches)
 				matches.Add(match);
