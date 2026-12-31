@@ -252,5 +252,42 @@ namespace VDF.Core.Utils {
 				try { File.Delete(temp); } catch (Exception) { }
 			}
 		}
+
+		/// <summary>
+		/// Drops the files that are not in <paramref name="keepOnly"/> (database paths) and returns how
+		/// many. What is left was still compared with each other. A file that cannot be read is left alone.
+		/// </summary>
+		internal static int Trim(string file, IReadOnlySet<string> keepOnly) {
+			if (!File.Exists(file))
+				return 0;
+			SettingsKey key;
+			var kept = new List<Identity>();
+			int count;
+			try {
+				using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+				using var r = new BinaryReader(stream);
+				if (r.ReadInt32() != Magic || r.ReadInt32() != FormatVersion)
+					return 0;
+				key = new SettingsKey(r.ReadSingle(), r.ReadDouble(), r.ReadInt32(), r.ReadInt32());
+				count = r.ReadInt32();
+				for (int k = 0; k < count; k++) {
+					var id = new Identity(r.ReadString(), r.ReadUInt64(), r.ReadInt32(), r.ReadInt64());
+					if (keepOnly.Contains(id.Path))
+						kept.Add(id);
+				}
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or FormatException) {
+				return 0;
+			}
+			if (kept.Count == count)
+				return 0;
+			var cache = Load(file, key, kept.ToArray(), out string status);
+			if (status != "loaded")
+				return 0;
+			static (int, int) Pair(long pairKey) => ((int)(pairKey >> 32), (int)pairKey);
+			Save(file, key, kept.ToArray(),
+				cache.matches.Select(m => (Pair(m.Key).Item1, Pair(m.Key).Item2, m.Value.sim, m.Value.offsetSec)), cache.openNearMisses.Select(Pair));
+			return count - kept.Count;
+		}
 	}
 }

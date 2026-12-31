@@ -73,6 +73,36 @@ public sealed class MovedFileAiRescanTests : IDisposable {
 		Assert.True(second.Any("(2 cached, 0 computed"));
 	}
 
+	/// <summary>A database cleanup removes the entries of such a drive, but leaves this data (#991).</summary>
+	[SkippableFact]
+	public async Task Scan_KeepsTheAiDataOfADriveThatIsNotConnected() {
+		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
+		using var guard = new FfmpegStaticStateGuard();
+		Assert.True(TestVideoGenerator.GenerateH264(FfmpegEngine.FFmpegPath, Path.Combine(scanDir, "a.mp4"), 320, 240, 6));
+		Assert.True(TestVideoGenerator.GenerateH264(FfmpegEngine.FFmpegPath, Path.Combine(scanDir, "b.mp4"), 320, 240, 20));
+		DatabaseUtils.CustomDatabaseFolder = dbDir;
+		DatabaseUtils.InvalidateDatabaseFolder();
+		string unplugged = OperatingSystem.IsWindows()
+			? Enumerable.Range('A', 26).Select(c => $@"{(char)c}:\").Except(DriveInfo.GetDrives().Select(d => d.Name)).Last() + "x.mp4"
+			: "/Volumes/vdf-not-mounted/x.mp4";
+		string deleted = Path.Combine(scanDir, "deleted.mp4");
+		var dense = new DenseEmbeddingStore();
+		var union = new UnionEmbeddingStore();
+		foreach (string path in new[] { unplugged, deleted }) {
+			dense.Put(path, new DenseEmbeddingStore.DenseRecord(1, 2, 5f, new[] { new byte[EmbeddingMath.Dimensions] }));
+			union.Put(new FileEntry { _Path = path, FileSize = 1 }, 5, new byte[EmbeddingMath.Dimensions]);
+		}
+		dense.Save(keepOnly: null);
+		union.Save(keepOnly: null);
+
+		await ScanAsync();
+
+		Assert.True(DenseEmbeddingStore.Load().TryGet(unplugged, 1, 2, out _));
+		Assert.False(DenseEmbeddingStore.Load().TryGet(deleted, 1, 2, out _));
+		Assert.Equal(3, DenseEmbeddingStore.Load().Count);
+		Assert.Equal(3, UnionEmbeddingStore.Load().Count);
+	}
+
 	async Task ScanAsync() {
 		var engine = new ScanEngine();
 		engine.Settings.CustomDatabaseFolder = dbDir;

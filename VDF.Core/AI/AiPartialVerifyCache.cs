@@ -105,5 +105,14 @@ namespace VDF.Core.AI {
 				try { File.Delete(temp); } catch { }
 			}
 		}
+
+		/// <summary>Drops the pairs with a file that is not in <paramref name="keepOnly"/> (database paths) and returns how many.</summary>
+		internal static int Trim(string file, IReadOnlySet<string> keepOnly) {
+			var cache = Load(file);
+			int stale = cache.results.Keys.Count(k => !keepOnly.Contains(k.Source.Path) || !keepOnly.Contains(k.Clip.Path));
+			if (stale > 0)
+				cache.Save(file, keepOnly);
+			return stale;
+		}
 	}
 }

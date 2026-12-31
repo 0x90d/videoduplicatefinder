@@ -56,12 +56,13 @@ namespace VDF.Core.AI {
 
 		internal static string StorePath =>
 			TestOverrideStorePath ??
-			FileUtils.SafePathCombine(CoreUtils.ResolveDatabaseFolder(Utils.DatabaseUtils.CustomDatabaseFolder), "DenseEmbeddings.db");
+			FileUtils.SafePathCombine(Utils.DatabaseUtils.GetDatabaseFolderPath(), "DenseEmbeddings.db");
 
 		/// <summary>Test hook: isolates store tests from the real database folder.</summary>
 		internal static string? TestOverrideStorePath;
 
 		internal int Count => records.Count;
+		internal IEnumerable<string> Paths => records.Keys;
 
 		/// <summary>
 		/// Adopts the database's current path of each file: another spelling (<see cref="EmbeddingStoreKeys.Rekey{T}"/>)
@@ -179,6 +180,22 @@ namespace VDF.Core.AI {
 				Logger.Instance.Warn($"Failed to save the dense embedding cache (will recompute next time): {e.Message}");
 				try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
 			}
+		}
+
+		/// <summary>
+		/// Drops the records of files that are not in <paramref name="databasePaths"/> and returns how
+		/// many. Records of renamed and moved files follow the database, and those of files on drives
+		/// that are not connected are kept.
+		/// </summary>
+		internal static int Trim(IReadOnlySet<string> databasePaths) {
+			var store = Load();
+			var before = store.records.Keys.ToHashSet(StringComparer.Ordinal);
+			store.RekeyToDatabase(databasePaths, Utils.DatabaseUtils.Database);
+			var keep = ScanEngine.WithPathsOnMissingDrives(databasePaths, store.records.Keys);
+			if (before.SetEquals(store.records.Keys) && before.All(keep.Contains))
+				return 0;
+			store.Save(keep);
+			return before.Count - store.Count;
 		}
 	}
 }

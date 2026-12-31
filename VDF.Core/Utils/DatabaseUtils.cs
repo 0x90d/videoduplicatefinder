@@ -16,6 +16,7 @@
 
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Linq;
 using System.Text.Json;
@@ -56,6 +57,7 @@ namespace VDF.Core.Utils {
 		const string DatabaseName = "ScannedFiles.db";
 		const string TempDatabaseName = "ScannedFiles_new.db";
 		static string CurrentDatabasePath => FileUtils.SafePathCombine(DatabaseFolder, DatabaseName);
+		internal static bool DatabaseFileExists => File.Exists(CurrentDatabasePath) || File.Exists(TempDatabasePath);
 		static string TempDatabasePath => FileUtils.SafePathCombine(DatabaseFolder, TempDatabaseName);
 
 		internal static bool LoadDatabase() {
@@ -189,12 +191,34 @@ namespace VDF.Core.Utils {
 			if (cleared > 0)
 				Logger.Instance.Info($"Image hash migration: cleared cached hashes of {cleared:N0} image(s) — they will be re-hashed with the FFmpeg pipeline on the next scan.");
 		}
-		internal static void CleanupDatabase(bool preserveDeletedContentMemory = false) {
+		const int fileCheckProgressInterval = 100;
+		/// <summary>Checks as many files at once as a scan lists folders on the same drive.</summary>
+		internal static HashSet<FileEntry> FindMissingFiles(int maxDegreeOfParallelism, IProgress<(int Checked, int Total)>? progress, Func<string, bool>? fileExists = null) {
+			fileExists ??= File.Exists;
+			int total = Database.Count;
+			int done = 0;
+			var reporting = new object();
+			var missing = new ConcurrentBag<FileEntry>();
+			foreach (var drive in DriveScanPlanner.PartitionByDrive(Database)) {
+				int parallelism = ScanEngine.FolderWalkParallelism(DriveScanPlanner.IsNetworkRoot(drive.Root), maxDegreeOfParallelism);
+				Parallel.ForEach(drive.Entries, new ParallelOptions { MaxDegreeOfParallelism = parallelism }, entry => {
+					if (!fileExists(entry.Path))
+						missing.Add(entry);
+					lock (reporting) // or a lower count could be reported after a higher one
+						if (++done % fileCheckProgressInterval == 0 && done < total)
+							progress?.Report((done, total));
+				});
+			}
+			progress?.Report((total, total));
+			return missing.ToHashSet();
+		}
+		internal static void CleanupDatabase(bool preserveDeletedContentMemory = false, int maxDegreeOfParallelism = -1, IProgress<(int Checked, int Total)>? progress = null) {
 			int oldCount = Database.Count;
 			var st = Stopwatch.StartNew();
+			var missing = FindMissingFiles(maxDegreeOfParallelism, progress);
 
 			if (!preserveDeletedContentMemory) {
-				Database.RemoveWhere(a => !File.Exists(a.Path) || a.Flags.Any(EntryFlags.MetadataError | EntryFlags.ThumbnailError));
+				Database.RemoveWhere(a => missing.Contains(a) || a.Flags.Any(EntryFlags.MetadataError | EntryFlags.ThumbnailError));
 			}
 			else {
 				// Remember-deleted-content mode: a missing file on a mounted drive whose entry
@@ -207,7 +231,7 @@ namespace VDF.Core.Utils {
 				Database.RemoveWhere(a => {
 					if (a.Flags.Any(EntryFlags.MetadataError | EntryFlags.ThumbnailError))
 						return true;
-					if (File.Exists(a.Path))
+					if (!missing.Contains(a))
 						return false;
 					bool hasComparableData = a.AudioFingerprint != null;
 					if (!hasComparableData && a.grayBytes != null)

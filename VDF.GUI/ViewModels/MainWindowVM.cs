@@ -917,10 +917,14 @@ namespace VDF.GUI.ViewModels {
 			})?.Dispose();
 		});
 
-		public ReactiveCommand<Unit, Unit> CleanDatabaseCommand => ReactiveCommand.Create(() => {
+		public ReactiveCommand<Unit, Unit> CleanDatabaseCommand => ReactiveCommand.CreateFromTask(async () => {
 			IsBusy = true;
 			IsBusyOverlayText = App.Lang["Busy.CleaningDatabase"];
-			Scanner.CleanupDatabase();
+			SyncCoreSettings();
+			await Scanner.CleanupDatabase(new Progress<(int Checked, int Total)>(p =>
+				IsBusyOverlayText = p.Checked < p.Total
+					? string.Format(App.Lang["Busy.CheckingFilesExist"], p.Checked, p.Total)
+					: App.Lang["Busy.CleaningDatabase"]));
 		});
 
 		// Removes "ghost" entries: file gone from a MOUNTED drive + no comparable fingerprint data
