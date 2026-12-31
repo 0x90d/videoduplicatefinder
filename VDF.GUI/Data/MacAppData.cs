@@ -19,6 +19,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using VDF.GUI.Utils;
 
 namespace VDF.GUI.Data {
 	/// <summary>
@@ -78,7 +79,8 @@ namespace VDF.GUI.Data {
 				if (File.Exists(InState(MarkerName)))
 					return new(Result.NothingToDo);
 				committed = Directory.Exists(InState(CopiedName));
-				if (!committed && FindSource() == null)
+				// Known before anything is written: a failure below has to name the app the library is in.
+				if (!committed && (source = FindSource()) == null)
 					return new(Result.NothingToDo);
 				using FileStream _ = WaitForLock();
 				if (File.Exists(InState(MarkerName))) // another instance was faster
@@ -102,7 +104,13 @@ namespace VDF.GUI.Data {
 		}
 
 		/// <summary>The user starts VDF although the copy failed: what they save now must not count as newer than that app's library.</summary>
-		internal void GoOnWithoutLibrary(string source) => File.WriteAllText(InState(SkippedName), source);
+		internal void GoOnWithoutLibrary(string source) {
+			try {
+				File.WriteAllText(InState(SkippedName), source);
+			}
+			// Then nothing newer can be saved there either.
+			catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+		}
 
 		bool HasOwnData() => LibraryTime(state, settings) != null || File.Exists(Target(SettingsName));
 
@@ -160,19 +168,36 @@ namespace VDF.GUI.Data {
 		/// </summary>
 		static DateTime? LibraryTime(string folder, string settingsFolder) {
 			string settingsFile = Path.Combine(settingsFolder, SettingsName);
-			return CustomDatabaseFolder(settingsFile) is { } custom
+			return ReadSetting(settingsFile, "CustomDatabaseFolder") is { } custom
 				? DatabaseTime(custom) ?? FileAt(settingsFile).LastWriteTimeUtc
 				: DatabaseTime(folder);
 		}
 
-		static string? CustomDatabaseFolder(string settingsFile) {
+		/// <summary>The language in the settings saved last, of all these folders; null when there are none.</summary>
+		internal static string? SavedLanguage(IEnumerable<string> folders) {
+			try {
+				return folders
+					.Select(f => FileAt(Path.Combine(f, SettingsName)))
+					.Where(f => f.Exists)
+					.OrderByDescending(f => f.LastWriteTimeUtc)
+					.Select(f => ReadSetting(f.FullName, "LanguageCode"))
+					.FirstOrDefault(language => language != null);
+			}
+			// The language of a message is no reason to stop.
+			catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+				return null;
+			}
+		}
+
+		/// <summary>One text from a settings file; null when it is missing or empty.</summary>
+		static string? ReadSetting(string settingsFile, string name) {
 			try {
 				if (!File.Exists(settingsFile))
 					return null;
 				using var json = JsonDocument.Parse(File.ReadAllBytes(settingsFile));
 				return json.RootElement.ValueKind == JsonValueKind.Object &&
-					json.RootElement.TryGetProperty("CustomDatabaseFolder", out var value) && value.ValueKind == JsonValueKind.String &&
-					value.GetString() is { Length: > 0 } folder ? folder : null;
+					json.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String &&
+					value.GetString() is { Length: > 0 } text ? text : null;
 			}
 			catch (JsonException) {
 				return null;
@@ -191,13 +216,19 @@ namespace VDF.GUI.Data {
 				Directory.Delete(copying, recursive: true);
 			Directory.CreateDirectory(copying);
 			try {
-				bool appWon = AppWins(source), libraryWon = appWon && DatabaseTime(source) != null, noDatabase = DatabaseTime(state) == null;
+				bool appWon = AppWins(source), noDatabase = DatabaseTime(state) == null;
+				// With a custom database folder, a database in the app is a leftover: it only takes the place of an older one.
+				bool libraryWon = appWon && DatabaseTime(source) is { } inAppTime &&
+					(ReadSetting(Path.Combine(source, SettingsName), "CustomDatabaseFolder") == null || !(DatabaseTime(state) >= inAppTime));
 				string[] inApp = LibraryNames.Append(MarksName).Append(SettingsName).Where(n => File.Exists(Path.Combine(source, n))).ToArray();
 				string[] current = LibraryNames.Append(MarksName).Append(SettingsName).Where(n => File.Exists(Target(n))).ToArray();
 				// No database on either side: only what is missing is taken over.
 				bool IsUsed(string name) => LibraryNames.Contains(name)
 					? libraryWon || noDatabase && !current.Contains(name)
 					: appWon || !current.Contains(name);
+				// Once all is copied there is no way back, and VDF could not start until this is repaired.
+				if (inApp.Contains(SettingsName) && IsUsed(SettingsName) && !CanWrite(settings))
+					throw new UnauthorizedAccessException($"Access to the path '{settings}' is denied.");
 				string[] setAside = current.Where(n => LibraryNames.Contains(n) ? libraryWon : appWon && inApp.Contains(n)).ToArray();
 				bool keepsOther = setAside.Length > 0 || inApp.Any(n => !IsUsed(n));
 				string? previous = keepsOther ? FreeName(InState(PreviousName)) : null;
@@ -248,7 +279,7 @@ namespace VDF.GUI.Data {
 			for (int i = 0; i < files.Count; i++) {
 				var now = FileAt(files[i].From);
 				if ((now.Length, now.LastWriteTimeUtc) != before[i] || new FileInfo(files[i].To).Length != before[i].Length)
-					throw new IOException(string.Format(App.Lang["MacData.Changed"], files[i].From));
+					throw new IOException(string.Format(App.Lang["MacData.Changed"], Bidi.Isolate(files[i].From)));
 			}
 		}
 

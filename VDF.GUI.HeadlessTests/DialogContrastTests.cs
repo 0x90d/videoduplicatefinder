@@ -49,6 +49,7 @@ public class DialogContrastTests {
 				.ToList();
 			return new ThumbnailComparer(items);
 		},
+		["MacDataCopy"] = () => MacAppDataCopy.CreateProgressWindow(new ProgressBar { Value = 40 }),
 		["MetadataCompare"] = () => MetadataCompareSample.Window(),
 	};
 

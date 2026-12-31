@@ -236,6 +236,46 @@ public class MacAppDataTests : IDisposable {
 		Assert.Equal(new[] { Path.Combine(state, Db) }, Directory.GetFileSystemEntries(state));
 	}
 
+	/// <summary>Noticed only after the copy counts as finished, every start would end with the same error.</summary>
+	[Fact]
+	public void SettingsFolderNotWritable_FailsBeforeAnythingIsFinal_AndIsCopiedOnceItIs() {
+		FillApp(New);
+		Write(state, Db, "web db", Old);
+		Directory.Delete(settings);
+
+		var outcome = Create().Run();
+
+		Assert.Equal((MacAppData.Result.Failed, app, true), (outcome.Result, outcome.Source, outcome.AppWon));
+		Assert.Contains(settings, outcome.Error);
+		Assert.Equal(new[] { Path.Combine(state, Db) }, Directory.GetFileSystemEntries(state));
+		Assert.Equal("web db", Read(state, Db));
+
+		Directory.CreateDirectory(settings);
+		Assert.Equal(MacAppData.Result.Copied, Create().Run().Result);
+		Assert.Equal("app settings", Read(settings, Settings));
+	}
+
+	[Fact]
+	public void SettingsFolderNotWritable_DoesNotMatterWithoutSettings() {
+		Write(app, Db, "app db", New);
+		Directory.Delete(settings);
+		Assert.Equal(MacAppData.Result.Copied, Create().Run().Result);
+		Assert.Equal("app db", Read(state, Db));
+	}
+
+	[Fact]
+	public void DataFolderNotUsable_NamesTheAppTheLibraryIsIn() {
+		FillApp(New);
+		string another = MakeApp(root, "VDF 2.app");
+		Directory.Delete(state);
+
+		var data = Create(another, app);
+		var outcome = data.Run();
+
+		Assert.Equal((MacAppData.Result.Failed, app, true), (outcome.Result, outcome.Source, outcome.AppWon));
+		data.GoOnWithoutLibrary(app); // cannot be noted down there, which must not end in an error
+	}
+
 	[Fact]
 	public void SourceChangedWhileCopying_Fails() {
 		FillApp(New);
@@ -369,6 +409,38 @@ public class MacAppDataTests : IDisposable {
 		Assert.Equal(app, Create(app, forgotten).Run().Source);
 		Assert.Equal(json, Read(settings, Settings));
 		Assert.Equal("web db", Read(state, Db)); // the app has none to put there
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void DatabaseLeftInTheApp_BesideACustomFolder_OnlyReplacesAnOlderOne(bool leftoverIsNewer) {
+		string custom = Path.Combine(root, "other disk");
+		Write(custom, Db, "custom db", New.AddDays(9));
+		string json = System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string> { ["CustomDatabaseFolder"] = custom });
+		Write(app, Settings, json);
+		Write(app, Db, "leftover", leftoverIsNewer ? New : Old);
+		Write(app, Cache, "leftover cache");
+		Write(state, Db, "web db", leftoverIsNewer ? Old : New);
+
+		Assert.Equal(new(MacAppData.Result.Copied, app, true, Previous), Create().Run());
+
+		Assert.Equal(json, Read(settings, Settings));
+		Assert.Equal(leftoverIsNewer ? "leftover" : "web db", Read(state, Db));
+		Assert.Equal(leftoverIsNewer ? "web db" : "leftover", Read(Previous, Db));
+		Assert.Equal("leftover cache", leftoverIsNewer ? Read(state, Cache) : Read(Previous, Cache));
+	}
+
+	[Fact]
+	public void SavedLanguage_IsThatOfTheSettingsSavedLast() {
+		Assert.Null(MacAppData.SavedLanguage([settings, app]));
+		Write(settings, Settings, "{\"LanguageCode\":\"de\"}", Old);
+		Write(app, Settings, "{\"LanguageCode\":\"fr\"}", New);
+		Assert.Equal("fr", MacAppData.SavedLanguage([settings, app]));
+		Write(app, Settings, "damaged", New);
+		Assert.Equal("de", MacAppData.SavedLanguage([settings, app]));
+		using var inUse = new FileStream(Path.Combine(settings, Settings), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+		Assert.Null(MacAppData.SavedLanguage([settings, app]));
 	}
 
 	[Fact]

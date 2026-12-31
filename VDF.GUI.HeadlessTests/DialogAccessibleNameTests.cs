@@ -56,6 +56,9 @@ public class DialogAccessibleNameTests {
 	public Task About() => HeadlessUi.Run(() => Check(() => new AboutWindow()));
 
 	[Fact]
+	public Task MacDataCopy() => HeadlessUi.Run(() => Check(() => MacAppDataCopy.CreateProgressWindow(new ProgressBar { IsIndeterminate = true })));
+
+	[Fact]
 	public Task ChooseAlgorithm() => HeadlessUi.Run(() => Check(() => new ChooseAlgoView()));
 
 	[Fact]

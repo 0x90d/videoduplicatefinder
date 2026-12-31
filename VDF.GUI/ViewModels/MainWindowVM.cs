@@ -700,7 +700,7 @@ namespace VDF.GUI.ViewModels {
 		public async void NotifyMacAppData() {
 			var messages = new List<string>(MacAppDataCopy.Messages);
 			if (OperatingSystem.IsMacOS() && MacAppData.IsInsideApp(SettingsFile.Instance.CustomDatabaseFolder))
-				messages.Add(string.Format(App.Lang["MacData.CustomFolderInApp"], SettingsFile.Instance.CustomDatabaseFolder));
+				messages.Add(string.Format(App.Lang["MacData.CustomFolderInApp"], Bidi.Isolate(SettingsFile.Instance.CustomDatabaseFolder)));
 			if (MacAppDataCopy.LogText is { } text)
 				Logger.Instance.Info(text);
 			while (messages.Count > 0 && ApplicationHelpers.MainWindow?.IsVisible != true)

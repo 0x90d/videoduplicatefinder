@@ -88,6 +88,20 @@ public class RightToLeftTests {
 		dialog.Hide();
 	});
 
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public Task MacDataCopy_FollowsTheLanguage_AndKeepsPathsInOnePiece(bool appWon) => RunInArabic(() => {
+		var window = MacAppDataCopy.CreateProgressWindow(new ProgressBar());
+		Assert.Equal(FlowDirection.RightToLeft, window.FlowDirection);
+		window.Close();
+
+		string text = MacAppDataCopy.TwoLibrariesText(new(MacAppData.Result.Copied, "/Applications/VDF.app", appWon, "/Library/VDF/Previous library"), "/Library/VDF");
+		Assert.Contains(Bidi.Isolate("/Library/VDF"), text);
+		Assert.Contains(Bidi.Isolate("/Library/VDF/Previous library"), text);
+		if (!appWon) Assert.Contains(Bidi.Isolate("/Applications/VDF.app"), text);
+	});
+
 	[Fact]
 	public Task EveryLanguage_HasTheDirectionItsTextIsWrittenIn() => HeadlessUi.Run(() => {
 		foreach (string lang in App.Lang.AvailableLanguages) {

@@ -23,6 +23,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using VDF.Core.Utils;
 using VDF.GUI.Data;
+using VDF.GUI.Utils;
 
 namespace VDF.GUI.Views {
 	/// <summary>Runs <see cref="MacAppData"/> at startup, and shows what the user has to know about it.</summary>
@@ -51,16 +52,16 @@ namespace VDF.GUI.Views {
 		static void Run(IClassicDesktopStyleApplicationLifetime desktop, string app) {
 			string state = CoreUtils.GetDefaultStateFolder(), settings = CoreUtils.GetDefaultSettingsFolder();
 			string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-			var data = new MacAppData(state, settings,
-				MacAppData.FindApps(app, new[] { "/Applications", Path.Combine(home, "Applications") }), MacAppData.FindOtherInstance);
+			var sources = MacAppData.FindApps(app, new[] { "/Applications", Path.Combine(home, "Applications") });
+			var data = new MacAppData(state, settings, sources, MacAppData.FindOtherInstance);
 
-			// The settings with the user's language are not loaded yet.
-			App.Lang.CurrentLanguage = App.Lang.ToAvailableLanguage(new SettingsFile().LanguageCode);
+			// The settings are not loaded yet, and it is not decided which ones will be.
+			App.Lang.CurrentLanguage = App.Lang.ToAvailableLanguage(
+				MacAppData.SavedLanguage(sources.Prepend(settings)) ?? new SettingsFile().LanguageCode);
 			// Closing the progress window would end the app otherwise. The main window sets the same.
 			desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
 			var progress = new ProgressBar { IsIndeterminate = true };
-			AutomationProperties.SetName(progress, App.Lang["MacData.Copying"]);
 			data.Progress = (done, total) => Dispatcher.UIThread.Post(() => {
 				progress.IsIndeterminate = false;
 				progress.Value = 100d * done / total;
@@ -80,7 +81,7 @@ namespace VDF.GUI.Views {
 			case MacAppData.Result.Copied:
 				LogText = $"Copied library and settings from {outcome.Source} to {state}";
 				if (outcome.Previous != null)
-					Messages.Add(string.Format(App.Lang[outcome.AppWon ? "MacData.OlderSetAside" : "MacData.OlderInApp"], state, outcome.Previous, outcome.Source));
+					Messages.Add(TwoLibrariesText(outcome, state));
 				break;
 			case MacAppData.Result.Failed when !outcome.AppWon:
 				LogText = $"The older library in {outcome.Source} could not be copied: {outcome.Error}";
@@ -90,7 +91,7 @@ namespace VDF.GUI.Views {
 				Messages.Add(string.Format(App.Lang["MacData.KeptInApp"], outcome.Error));
 				break;
 			case MacAppData.Result.Failed:
-				if (Ask(string.Format(App.Lang["MacData.NotCopied"], outcome.Source, outcome.Error), MessageBoxButtons.Yes | MessageBoxButtons.No) != MessageBoxButtons.Yes)
+				if (Ask(string.Format(App.Lang["MacData.NotCopied"], Bidi.Isolate(outcome.Source), outcome.Error), MessageBoxButtons.Yes | MessageBoxButtons.No) != MessageBoxButtons.Yes)
 					Environment.Exit(0);
 				data.GoOnWithoutLibrary(outcome.Source);
 				break;
@@ -100,6 +101,10 @@ namespace VDF.GUI.Views {
 				break;
 			}
 		}
+
+		internal static string TwoLibrariesText(MacAppData.Outcome outcome, string state) =>
+			string.Format(App.Lang[outcome.AppWon ? "MacData.OlderSetAside" : "MacData.OlderInApp"],
+				Bidi.Isolate(state), Bidi.Isolate(outcome.Previous!), Bidi.Isolate(outcome.Source!));
 
 		// MessageBoxService waits for the main window, which does not exist yet.
 		static MessageBoxButtons? Ask(string message, MessageBoxButtons buttons) {
@@ -118,17 +123,22 @@ namespace VDF.GUI.Views {
 			Dispatcher.UIThread.PushFrame(frame);
 		}
 
-		internal static Window CreateProgressWindow(ProgressBar progress) => new() {
-			Title = "Video Duplicate Finder",
-			Width = 420,
-			SizeToContent = SizeToContent.Height,
-			CanResize = false,
-			WindowStartupLocation = WindowStartupLocation.CenterScreen,
-			Content = new StackPanel {
-				Margin = new Thickness(16),
-				Spacing = 12,
-				Children = { new TextBlock { Text = App.Lang["MacData.Copying"], TextWrapping = TextWrapping.Wrap }, progress },
-			},
-		};
+		internal static Window CreateProgressWindow(ProgressBar progress) {
+			AutomationProperties.SetName(progress, App.Lang["MacData.Copying"]);
+			var window = new Window {
+				Title = "Video Duplicate Finder",
+				Width = 420,
+				SizeToContent = SizeToContent.Height,
+				CanResize = false,
+				WindowStartupLocation = WindowStartupLocation.CenterScreen,
+				Content = new StackPanel {
+					Margin = new Thickness(16),
+					Spacing = 12,
+					Children = { new TextBlock { Text = App.Lang["MacData.Copying"], TextWrapping = TextWrapping.Wrap }, progress },
+				},
+			};
+			Appearance.Attach(window);
+			return window;
+		}
 	}
 }
