@@ -23,7 +23,7 @@
          library is NOT bundled: AI.AiComponents downloads the pinned version on demand
          and routes the DllImport to it. Version must equal AiComponents.RuntimeVersion. -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.32.0" />
-    <PackageReference Include="System.Numerics.Tensors" Version="11.0.0" />
+    <PackageReference Include="System.Numerics.Tensors" Version="11.0.1" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Assets\Locales\ar.json" />

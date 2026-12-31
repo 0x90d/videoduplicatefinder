@@ -44,7 +44,7 @@
     <InternalsVisibleTo Include="VDF.GUI.HeadlessTests" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="ActiproSoftware.Controls.Avalonia" Version="26.2.0" />
+    <PackageReference Include="ActiproSoftware.Controls.Avalonia" Version="26.2.1" />
     <PackageReference Include="Avalonia" Version="12.1.6" />
 <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
@@ -61,7 +61,7 @@
     <PackageReference Include="SkiaSharp" Version="4.156.1" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="4.156.1" />
     <PackageReference Include="System.CommandLine" Version="2.0.15" />
-    <PackageReference Include="System.IO.Hashing" Version="11.0.0" />
+    <PackageReference Include="System.IO.Hashing" Version="11.0.1" />
     <PackageReference Include="Xaml.Behaviors.Avalonia" Version="12.1.5" />
   </ItemGroup>
   <ItemGroup>
