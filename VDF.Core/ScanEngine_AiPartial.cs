@@ -56,7 +56,7 @@ namespace VDF.Core {
 			InitProgress(1, T("Scan.Stage.AiPrepare"));
 
 			var videos = KeepOneFilePerGroup(DatabaseUtils.Database
-				.Where(e => !e.invalid && !e.IsImage &&
+				.Where(e => !e.invalid && !e.IsImage && !e.Flags.Has(EntryFlags.TooDark) &&
 						(e.mediaInfo?.Duration.TotalSeconds ?? 0) >= 3)
 				.OrderByDescending(e => e.mediaInfo!.Duration));
 

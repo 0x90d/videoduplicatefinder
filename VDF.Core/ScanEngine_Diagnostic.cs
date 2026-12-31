@@ -194,7 +194,7 @@ namespace VDF.Core {
 
 					if (!FfmpegEngine.GetGrayBytesFromVideo(entry, positions, Settings.MaxSamplingDurationSeconds, Settings.ExtendedFFToolsLogging)) {
 						if (entry.Flags.Has(EntryFlags.TooDark)) {
-							sb.AppendLine($"{labels[i]}: FAIL — every sampled frame is nearly black. The file is flagged 'too dark' and excluded from comparisons.");
+							sb.AppendLine($"{labels[i]}: FAIL — every sampled frame is nearly black. The file is flagged 'too dark' and its picture is never compared.{(Settings.EnablePartialClipDetection ? " A scan can still find it as a partial clip by its audio; this test does not check that." : "")}");
 							failures.Add($"File {labels[i]} is too dark to compare (all sampled frames are mostly black). Sampling at different positions (thumbnail count) or limiting the sampling duration may help.");
 						}
 						else {
