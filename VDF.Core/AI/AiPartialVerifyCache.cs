@@ -42,6 +42,9 @@ namespace VDF.Core.AI {
 		/// <summary>Test seam: redirects the cache away from the real database folder.</summary>
 		internal static string? TestOverridePath;
 
+		/// <summary>The file could not be loaded this time and is not written either (<see cref="AiDataFile"/>).</summary>
+		internal bool LoadFailed { get; private set; }
+
 		internal int Count => results.Count;
 		internal bool TryGet(PairKey key, out AiPartialVerifier.Measurement measurement) => results.TryGetValue(key, out measurement);
 		internal void Put(PairKey key, AiPartialVerifier.Measurement measurement) => results[key] = measurement;
@@ -61,8 +64,8 @@ namespace VDF.Core.AI {
 						new AiPartialVerifier.Measurement(r.ReadDouble(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadInt32());
 			}
 			catch (Exception e) {
-				Logger.Instance.Warn($"AI partial detection: verification cache unreadable, rebuilding ({e.Message}): {file}");
 				cache.results.Clear();
+				cache.LoadFailed = AiDataFile.HasToStay(e, file);
 			}
 			return cache;
 		}
@@ -70,6 +73,8 @@ namespace VDF.Core.AI {
 		/// <param name="keepOnly">Every path in the scan database; pairs with another file are dropped. Null keeps all.</param>
 		/// <param name="current">This scan's files: pairs of an earlier version of one of them are dropped.</param>
 		internal void Save(string file, IReadOnlySet<string>? keepOnly, IReadOnlyDictionary<string, Identity>? current = null) {
+			if (LoadFailed)
+				return;
 			string temp = file + ".tmp";
 			try {
 				lock (saveLock) {
@@ -104,6 +109,15 @@ namespace VDF.Core.AI {
 				Logger.Instance.Warn($"AI partial detection: could not save the verification cache: {e.Message}");
 				try { File.Delete(temp); } catch { }
 			}
+		}
+
+		/// <summary>Drops the pairs with a file that is not in <paramref name="keepOnly"/> (database paths) and returns how many.</summary>
+		internal static int Trim(string file, IReadOnlySet<string> keepOnly) {
+			var cache = Load(file);
+			int stale = cache.results.Keys.Count(k => !keepOnly.Contains(k.Source.Path) || !keepOnly.Contains(k.Clip.Path));
+			if (stale > 0)
+				cache.Save(file, keepOnly);
+			return stale;
 		}
 	}
 }

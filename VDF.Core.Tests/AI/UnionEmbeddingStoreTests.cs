@@ -19,7 +19,7 @@ using VDF.Core.Utils;
 
 namespace VDF.Core.Tests.AI;
 
-[Collection("DatabaseUtils")] // MovedFileEmbeddingsTests and ScanProgressSavingTests redirect the same sidecar
+[Collection("DatabaseUtils")] // MovedFileEmbeddingsTests, CacheFileTrimTests and ScanProgressSavingTests use the same sidecar
 public class UnionEmbeddingStoreTests : IDisposable {
 	readonly string tempDir;
 

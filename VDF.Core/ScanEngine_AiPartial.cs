@@ -56,7 +56,7 @@ namespace VDF.Core {
 			InitProgress(1, T("Scan.Stage.AiPrepare"));
 
 			var videos = KeepOneFilePerGroup(DatabaseUtils.Database
-				.Where(e => !e.invalid && !e.IsImage &&
+				.Where(e => !e.invalid && !e.IsImage && !e.Flags.Has(EntryFlags.TooDark) &&
 						(e.mediaInfo?.Duration.TotalSeconds ?? 0) >= 3)
 				.OrderByDescending(e => e.mediaInfo!.Duration));
 
@@ -67,6 +67,10 @@ namespace VDF.Core {
 
 			// ── Phase A: dense keyframe embeddings (sidecar-cached) ─────────────
 			var store = DenseEmbeddingStore.Load();
+			if (store.LoadFailed) {
+				Logger.Instance.Warn(T("Log.AiPartialSkipped"));
+				return;
+			}
 			store.RekeyToDatabase(AllDatabasePaths(), DatabaseUtils.Database);
 			if (store.Count > 0)
 				Logger.Instance.Info($"AI partial detection: keyframe cache loaded ({store.Count:N0} record(s)).");
@@ -182,7 +186,7 @@ namespace VDF.Core {
 			// Its own stage: writing a multi-gigabyte sidecar is minutes of silence that
 			// otherwise sat behind the sampling phase's completed counters (#865).
 			InitProgress(1, T("Scan.Stage.AiPersist"));
-			FinishProgressSaves(progressSaves, () => store.Save(AllDatabasePaths()));
+			FinishProgressSaves(progressSaves, () => store.Save(WithPathsOnMissingDrives(AllDatabasePaths(), store.Paths)));
 			IncrementProgress(string.Empty);
 			if (cancelationTokenSource.IsCancellationRequested)
 				return;

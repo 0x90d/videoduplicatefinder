@@ -113,6 +113,48 @@ public sealed class AiPartialVerificationScanTests : IDisposable {
 		Assert.True(clip.Flags.HasFlag(DuplicateFlags.AiMatched));
 	}
 
+	/// <summary>
+	/// #1004: with audio partial clips on, a too-dark video stays in the scan for its audio. This pass
+	/// goes by the picture, so it must neither match such a video nor sample its keyframes.
+	/// </summary>
+	[Fact]
+	public void ATooDarkVideo_KeptForItsAudio_IsLeftOut() {
+		AddRecordingClipAndOther();
+		FileEntry clip = added[1];
+		clip.Flags.Set(EntryFlags.TooDark);
+
+		var engine = Scan(prepare: e => {
+			e.Settings.IncludeList.Add(folder);
+			e.Settings.EnablePartialClipDetection = true;
+			clip.invalid = e.InvalidEntry(clip, out _, out _);
+		});
+
+		Assert.False(clip.invalid); // or the pass would have skipped it for that reason
+		Assert.Empty(engine.Duplicates);
+		Assert.Equal(2, engine.LastDenseSamplingCounts.Cached);
+	}
+
+	/// <summary>Going on without the saved keyframes would sample every video again and save over them.</summary>
+	[Fact]
+	public void KeyframesThatDoNotFitInMemory_ArePutOffAndKept() {
+		AddRecordingClipAndOther();
+		byte[] before = [];
+		try {
+			var engine = Scan(prepare: _ => {
+				before = File.ReadAllBytes(DenseEmbeddingStore.StorePath);
+				AiDataFile.TestOverrideAvailableMemory = () => 1000;
+			});
+			Assert.Empty(engine.Duplicates);
+			Assert.Equal(0, reads);
+			Assert.Equal(before, File.ReadAllBytes(DenseEmbeddingStore.StorePath));
+		}
+		finally {
+			AiDataFile.TestOverrideAvailableMemory = null;
+		}
+
+		Assert.Equal(new[] { "clip.mp4" }, Clips(Scan()));
+	}
+
 	/// <summary>#975: a copy that lacks the first seconds, of a recording that has an ordinary copy too.</summary>
 	[Fact]
 	public void NearlyFullLengthCut_JoinsTheGroupItsSourceIsIn() {

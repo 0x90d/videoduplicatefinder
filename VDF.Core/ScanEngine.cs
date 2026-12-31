@@ -470,8 +470,12 @@ namespace VDF.Core {
 				try {
 					if (!cancelationTokenSource.IsCancellationRequested && Settings.UseAiMatching) {
 						unionEmbeddingStore = AI.UnionEmbeddingStore.Load();
-						unionEmbeddingStore.RekeyToDatabase(AllDatabasePaths(), DatabaseUtils.Database);
-						aiEmbeddingPipeline = new AI.EmbeddingPipeline(AI.AiComponents.ModelPath, unionEmbeddingStore, cancelationTokenSource.Token);
+						if (unionEmbeddingStore.LoadFailed)
+							Logger.Instance.Warn(T("Log.AiMatchingSkipped")); // the compare finds the empty store and abstains
+						else {
+							unionEmbeddingStore.RekeyToDatabase(AllDatabasePaths(), DatabaseUtils.Database);
+							aiEmbeddingPipeline = new AI.EmbeddingPipeline(AI.AiComponents.ModelPath, unionEmbeddingStore, cancelationTokenSource.Token);
+						}
 					}
 					Logger.Instance.Info(T("Log.GatheringMediaInfo"));
 					if (!cancelationTokenSource.IsCancellationRequested)
@@ -496,7 +500,7 @@ namespace VDF.Core {
 				// mid-write and left a torn ScannedFiles_new.db behind.
 				// The embedding store stays loaded for the chained compare phase.
 				FinishProgressSaves(progressSaves, () => {
-					unionEmbeddingStore?.Save(AllDatabasePaths());
+					unionEmbeddingStore?.Save(WithPathsOnMissingDrives(AllDatabasePaths(), unionEmbeddingStore.Paths));
 					SaveDatabaseChanges();
 				});
 				BuildingHashesDone?.Invoke(this, new EventArgs());
@@ -729,6 +733,27 @@ namespace VDF.Core {
 		static HashSet<string> AllDatabasePaths() =>
 			DatabaseUtils.Database.Select(e => e.Path).ToHashSet(
 				CoreUtils.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+		// Drives and shares are mounted below these. Without a mount there, a path says nothing about its file.
+		static readonly string[] mountContainers = ["/Volumes/", "/mnt/", "/media/", "/run/media/"];
+		/// <summary><see cref="IsDriveReady"/> for where the root is always "/", so it is always ready.</summary>
+		internal static bool IsOnMissingDrive(string path, IReadOnlyList<string> mountRoots) =>
+			!IsDriveReady(path) && !Directory.Exists(Path.GetPathRoot(path)) || // a share given as \\server\share is never "ready"
+			!CoreUtils.IsWindows && mountContainers.Any(c => path.StartsWith(c, StringComparison.Ordinal)) &&
+				DriveScanPlanner.GetRootKey(path, mountRoots) == "/";
+		/// <summary>
+		/// Adds the paths of <paramref name="stored"/> that are on a drive that is not connected: their
+		/// entries can be gone from the database, but computing their AI data again can take hours.
+		/// </summary>
+		internal static HashSet<string> WithPathsOnMissingDrives(IReadOnlySet<string> databasePaths, IEnumerable<string> stored) {
+			var keep = new HashSet<string>(databasePaths, CoreUtils.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+			var mountRoots = DriveScanPlanner.SnapshotMountRoots();
+			keep.UnionWith(stored.Where(p => !databasePaths.Contains(p))
+				.GroupBy(p => Path.GetDirectoryName(p)) // one drive check per folder
+				.Where(folder => IsOnMissingDrive(folder.First(), mountRoots))
+				.SelectMany(folder => folder));
+			return keep;
+		}
 
 		/// <param name="continuesSearch">
 		/// The compare is the second half of a running scan. That scan's pause and stop state stays
@@ -1150,6 +1175,13 @@ namespace VDF.Core {
 			return true;
 		}
 
+		/// <summary>
+		/// A video without a picture to compare (<see cref="EntryFlags.TooDark"/>) whose audio partial
+		/// clip detection can still match.
+		/// </summary>
+		bool MatchesByAudioOnly(FileEntry entry) =>
+			Settings.EnablePartialClipDetection && !entry.IsImage && entry.Flags.Has(EntryFlags.TooDark);
+
 		// Check if entry should be excluded from the scan for any reason
 		// Returns true if the entry is invalid (should be excluded)
 		internal bool InvalidEntry(FileEntry entry, out bool reportProgress, out string? reason) {
@@ -1179,7 +1211,7 @@ namespace VDF.Core {
 				reason = "file has been manually excluded";
 				return true;
 			}
-			if (entry.Flags.Has(EntryFlags.TooDark)) {
+			if (entry.Flags.Has(EntryFlags.TooDark) && !MatchesByAudioOnly(entry)) {
 				reason = "file is marked as too dark";
 				return true;
 			}
@@ -1245,7 +1277,7 @@ namespace VDF.Core {
 			return false;
 		}
 		bool InvalidEntryForDuplicateCheck(FileEntry entry) =>
-			entry.invalid || entry.mediaInfo == null || entry.Flags.Has(EntryFlags.ThumbnailError) || (!entry.IsImage && entry.grayBytes.Count < Settings.ThumbnailCount);
+			entry.invalid || entry.mediaInfo == null || entry.Flags.Any(EntryFlags.ThumbnailError | EntryFlags.TooDark) || (!entry.IsImage && entry.grayBytes.Count < Settings.ThumbnailCount);
 
 		public static Task<bool> LoadDatabase() => Task.Run(DatabaseUtils.LoadDatabase);
 		/// <summary>
@@ -1404,9 +1436,10 @@ namespace VDF.Core {
 
 						// Fully cached entries finish here without touching the file again. Videos need
 						// mediaInfo for their sample positions; one without it falls through to be probed.
-						if (entry.grayBytes?.Count > 0 && (entry.IsImage || entry.mediaInfo != null)) {
-							bool hasAllInformation = entry.IsImage && HasUsableCachedGray(entry, 0);
-							if (!entry.IsImage) {
+						bool audioOnly = MatchesByAudioOnly(entry);
+						if ((audioOnly || entry.grayBytes?.Count > 0) && (entry.IsImage || entry.mediaInfo != null)) {
+							bool hasAllInformation = audioOnly || entry.IsImage && HasUsableCachedGray(entry, 0);
+							if (!entry.IsImage && !audioOnly) {
 								hasAllInformation = true;
 								for (int i = 0; i < positionList.Count; i++) {
 									if (HasUsableCachedGray(entry, GetGrayBytesIndex(entry, positionList[i])))
@@ -1418,7 +1451,7 @@ namespace VDF.Core {
 							// A gray-complete entry may still need embedding backfill — but only
 							// when the file is actually readable; tombstones (deleted files kept
 							// for comparison) stay fully-cached and the AI pass abstains for them.
-							if (hasAllInformation && aiEmbeddingPipeline != null && File.Exists(entry.Path)) {
+							if (hasAllInformation && !audioOnly && aiEmbeddingPipeline != null && File.Exists(entry.Path)) {
 								if (entry.IsImage) {
 									hasAllInformation = !aiEmbeddingPipeline.WantsEmbedding(entry, 0);
 								}
@@ -1428,8 +1461,10 @@ namespace VDF.Core {
 								}
 							}
 							if (hasAllInformation) {
-								// Thumbnails are cached but audio fingerprint might still be needed
-								if (NeedsAudioFingerprint(entry, Settings.EnablePartialClipDetection, Settings.AlwaysRetryFailedSampling)) {
+								// Thumbnails are cached but audio fingerprint might still be needed,
+								// but a file that is away (deleted, or its drive is unmounted) has not failed.
+								if (NeedsAudioFingerprint(entry, Settings.EnablePartialClipDetection, Settings.AlwaysRetryFailedSampling) &&
+									File.Exists(entry.Path)) {
 									string cachedAudioPath = entry.Path;
 									string audioStageLabel = T("Scan.Stage.AudioFingerprint");
 									ReportProgress(cachedAudioPath, audioStageLabel);
@@ -1506,7 +1541,7 @@ namespace VDF.Core {
 										Settings.ExtendedFFToolsLogging,
 										onSampleComplete: (done) => ReportProgress(entryPath, samplingLabel, done, totalSamples),
 										embeddingSink: aiEmbeddingPipeline))
-									entry.invalid = true;
+									entry.invalid = !MatchesByAudioOnly(entry);
 							}
 							finally {
 								ScanCrashJournal.End();
@@ -1734,12 +1769,15 @@ namespace VDF.Core {
 				return false;
 			if (!Settings.ScanAgainstEntireDatabase && !IsInIncludeScope(entry))
 				return false;
-			if (entry.Flags.Has(EntryFlags.ManuallyExcluded) || entry.Flags.Has(EntryFlags.TooDark))
+			bool audioOnly = MatchesByAudioOnly(entry);
+			if (entry.Flags.Has(EntryFlags.ManuallyExcluded) || entry.Flags.Has(EntryFlags.TooDark) && !audioOnly)
 				return false;
 			if (!FileUtils.IsPathFFmpegSafe(entry.Path))
 				return false;
 			if (entry.Flags.Has(EntryFlags.ThumbnailError) && !Settings.AlwaysRetryFailedSampling)
 				return false;
+			if (audioOnly && entry.mediaInfo != null)
+				return NeedsAudioFingerprint(entry, Settings.EnablePartialClipDetection, Settings.AlwaysRetryFailedSampling);
 			if (!(entry.grayBytes?.Count > 0) || (!entry.IsImage && entry.mediaInfo == null))
 				return true;
 			if (entry.IsImage) {
@@ -2071,7 +2109,9 @@ namespace VDF.Core {
 				if (Settings.UseAiMatching && unionEmbeddingStore == null) {
 					// Compare-only run (no scan phase loaded the sidecar in this process).
 					unionEmbeddingStore = AI.UnionEmbeddingStore.Load();
-					if (unionEmbeddingStore.Count == 0)
+					if (unionEmbeddingStore.LoadFailed)
+						Logger.Instance.Warn(T("Log.AiMatchingSkipped"));
+					else if (unionEmbeddingStore.Count == 0)
 						Logger.Instance.Info("AI matching: no cached embeddings found — the AI pass will abstain. Run a scan to compute them.");
 				}
 				// Also when the scan phase loaded it: entries may have been respelled or renamed since.
@@ -3524,11 +3564,33 @@ namespace VDF.Core {
 				$"groups with >5 items: {groupsOver5}, >10 items: {groupsOver10}");
 		}
 
-		public async void CleanupDatabase() {
+		public async Task CleanupDatabase(IProgress<(int Checked, int Total)>? progress = null) {
 			await Task.Run(() => {
-				DatabaseUtils.CleanupDatabase(preserveDeletedContentMemory: Settings.RememberDeletedContent);
+				DatabaseUtils.CleanupDatabase(preserveDeletedContentMemory: Settings.RememberDeletedContent,
+					Settings.MaxDegreeOfParallelism, progress);
+				if (!isScanning) // a scan writes these files itself, and trims them when it is done
+					TrimCacheFiles();
 			});
 			DatabaseCleaned?.Invoke(this, new EventArgs());
+		}
+		/// <summary>
+		/// Removes what the files next to the database hold about videos that are no longer in it. Scans
+		/// do that too, but only for the features that are on.
+		/// </summary>
+		internal static void TrimCacheFiles() {
+			var paths = AllDatabasePaths();
+			if (paths.Count == 0) // more likely not loaded than really empty
+				return;
+			void Trim(string file, Func<int> trim) {
+				int removed = trim();
+				if (removed > 0)
+					Logger.Instance.Info($"Database cleanup removed {removed:N0} outdated records from {Path.GetFileName(file)}");
+			}
+			Trim(PartialClipCache.FilePath, () => PartialClipCache.Trim(PartialClipCache.FilePath, paths));
+			Trim(PartialClipVisualCache.FilePath, () => PartialClipVisualCache.Trim(PartialClipVisualCache.FilePath, paths));
+			Trim(AI.UnionEmbeddingStore.StorePath, () => AI.UnionEmbeddingStore.Trim(paths));
+			Trim(AI.DenseEmbeddingStore.StorePath, () => AI.DenseEmbeddingStore.Trim(paths));
+			Trim(AI.AiPartialVerifyCache.FilePath, () => AI.AiPartialVerifyCache.Trim(AI.AiPartialVerifyCache.FilePath, paths));
 		}
 		public static void ClearDatabase() => DatabaseUtils.ClearDatabase();
 

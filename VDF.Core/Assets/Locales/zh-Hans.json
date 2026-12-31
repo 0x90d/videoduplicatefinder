@@ -14,6 +14,8 @@
   "Log.ExcludedFilesSummaryItem": "- {0}: {1:N0}{2}",
   "Log.DatabaseCheckpoint": "数据库检查点（{0:N0} 个文件已保存到磁盘）。",
   "Log.CrashQuarantine": "上一个会话在处理“{0}”时崩溃。该文件已被标记并将被跳过；如需重试，请在设置中启用“始终重试失败的采样”。",
+  "Log.AiMatchingSkipped": "无法加载已保存的数据，本次跳过 AI 匹配，原因见上一条消息。数据会保留，下次扫描将重试。",
+  "Log.AiPartialSkipped": "无法加载已保存的数据，本次跳过 AI 部分重复检测，原因见上一条消息。数据会保留，下次扫描将重试。",
   "Log.SessionScan": "扫描",
   "Log.SessionCompare": "比较",
   "Scan.Stage.BuildingFileList": "构建文件列表",

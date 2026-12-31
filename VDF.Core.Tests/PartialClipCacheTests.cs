@@ -147,6 +147,37 @@ public class PartialClipCacheTests : IDisposable {
 		Assert.Equal(0, second.computed);
 	}
 
+	/// <summary>
+	/// A cache that cannot be loaded costs this scan's comparing, but nothing stored: only a complete
+	/// comparison replaces the file, and a stopped one leaves it alone.
+	/// </summary>
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void FileLockedWhileLoading_IsReplacedOnlyByACompleteComparison(bool stopped) {
+		AddBasicLibrary();
+		var first = Run();
+		byte[] before = File.ReadAllBytes(CacheFile);
+
+		FileStream? cacheLock = new(CacheFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+		var engine = NewEngine();
+		engine.Progress += (_, _) => { // the first report comes right after loading
+			if (Interlocked.Exchange(ref cacheLock, null) is not { } held) return;
+			held.Dispose();
+			if (stopped) engine.cancelationTokenSource.Cancel();
+		};
+		engine.ScanForPartialDuplicates();
+		Assert.Null(cacheLock);
+
+		if (stopped)
+			Assert.Equal(before, File.ReadAllBytes(CacheFile));
+		else
+			Assert.Equal(first.computed, engine.PartialPairsComputed);
+		var next = Run();
+		Assert.Equal(0, next.computed);
+		Assert.Equal(first.result, next.result);
+	}
+
 	/// <summary>A HashSet hands freed slots out last-in first-out, so this swaps the order the pass sees.</summary>
 	static void SwapInDatabase(FileEntry a, FileEntry b) {
 		var before = DatabaseUtils.Database.Where(e => e == a || e == b).ToList();
