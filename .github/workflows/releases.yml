@@ -12,6 +12,13 @@ on:
     branches: [master]
     tags: ['v*.*.*']
 
+# Two builds of master at once replace the same assets of the rolling release and break each
+# other's upload: the older one is cancelled, and the newer one waits until it has stopped.
+# Every tag is a group of its own, and a versioned release is never cancelled.
+concurrency:
+  group: releases-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
 jobs:
   cleanup:
     if: github.ref_type == 'branch'
