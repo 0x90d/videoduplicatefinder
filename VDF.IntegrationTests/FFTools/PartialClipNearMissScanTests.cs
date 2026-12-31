@@ -232,19 +232,19 @@ public sealed class PartialClipNearMissScanTests : IDisposable {
 	}
 
 	/// <summary>A black video with the given stretch of the melody, in the folder <see cref="ScanFilms"/> scans.</summary>
-	string MakeDarkVideo(string name, short[] melody, int from, int seconds) {
-		Directory.CreateDirectory(Path.Combine(dir, "films"));
+	string MakeDarkVideo(string name, short[] melody, int from, int seconds, string folder = "films") {
+		Directory.CreateDirectory(Path.Combine(dir, folder));
 		string wav = WriteWav(name + ".wav", melody.AsSpan(from * SampleRate, seconds * SampleRate));
-		return RunFfmpeg(Path.Combine("films", name), ["-f", "lavfi", "-i", $"color=black:size=160x120:rate=20:duration={seconds}",
+		return RunFfmpeg(Path.Combine(folder, name), ["-f", "lavfi", "-i", $"color=black:size=160x120:rate=20:duration={seconds}",
 			"-i", wav, "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "pcm_s16le"]);
 	}
 
-	async Task<ScanEngine> ScanFilms(bool partialClips) {
+	async Task<ScanEngine> ScanFilms(bool partialClips, string folder = "films") {
 		var engine = NewEngine(native: false);
 		engine.Settings.EnablePartialClipDetection = partialClips;
 		engine.Settings.IncludeNonExistingFiles = true;
 		engine.Settings.CustomDatabaseFolder = dir;
-		engine.Settings.IncludeList.Add(Path.Combine(dir, "films"));
+		engine.Settings.IncludeList.Add(Path.Combine(dir, folder));
 		engine.Settings.HardwareAccelerationMode = FFHardwareAccelerationMode.none;
 		var finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 		engine.ScanDone += (_, _) => finished.TrySetResult(true);
@@ -303,9 +303,11 @@ public sealed class PartialClipNearMissScanTests : IDisposable {
 	/// source added later is compared without reading the clip again. Not stored when the pass is off.
 	/// </summary>
 	[SkippableTheory]
-	[InlineData(false)]
-	[InlineData(true)]
-	public async Task SourceAddedLater_IsFoundWithoutReadingTheClipAgain(bool native) {
+	[InlineData(false, true)]
+	[InlineData(true, true)]
+	[InlineData(false, false)]
+	[InlineData(true, false)]
+	public async Task SourceAddedLater_IsFoundWithoutReadingTheClipAgain(bool native, bool sampledBefore) {
 		UseMode(native);
 		string films = Directory.CreateDirectory(Path.Combine(dir, "films")).FullName;
 		short[] melody = Melody(935);
@@ -327,14 +329,35 @@ public sealed class PartialClipNearMissScanTests : IDisposable {
 			return engine;
 		}
 		try {
-			await Scan(partialClips: false);
-			Assert.False(File.Exists(AudioFrameStore.FilePath));
+			if (sampledBefore) {
+				await Scan(partialClips: false);
+				Assert.False(File.Exists(AudioFrameStore.FilePath));
+			}
 			await Scan(partialClips: true);
 			File.Move(MakeVideo("source.mkv", melody, 0, SourceSeconds, "-c:a", "pcm_s16le"), source);
 			var engine = await Scan(partialClips: true);
 
 			DuplicateItem found = Assert.Single(engine.Duplicates, d => d.Path == clip);
 			Assert.InRange(found.PartialClipOffset.TotalSeconds, CutAt - 0.15, CutAt + 0.15);
+		}
+		finally {
+			DatabaseUtils.Database.Clear();
+		}
+	}
+
+	/// <summary>The file is shared by all folders in the database, also those that are not scanned this time.</summary>
+	[SkippableFact]
+	public async Task ScanOfAnotherFolder_KeepsTheStoredAudio() {
+		UseMode(native: false);
+		MakeDarkVideo("film.mkv", Melody(935), 0, ClipSeconds);
+		MakeDarkVideo("series.mkv", Melody(1), 0, ClipSeconds, "series");
+		try {
+			await ScanFilms(partialClips: true);
+			await ScanFilms(partialClips: true, "series");
+
+			using var store = AudioFrameStore.Open(AudioFrameStore.FilePath)!;
+			Assert.Equal(2, DatabaseUtils.Database.Count);
+			Assert.All(DatabaseUtils.Database, e => Assert.True(store.Contains(e.AudioFingerprint!), Path.GetFileName(e.Path)));
 		}
 		finally {
 			DatabaseUtils.Database.Clear();
