@@ -266,7 +266,7 @@ public class RightToLeftTests {
 		var host = window.GetVisualParent()!;
 		var update = host.GetType().GetMethod("UpdateDrawnDecorations", BindingFlags.Instance | BindingFlags.NonPublic)!;
 		var type = Nullable.GetUnderlyingType(update.GetParameters()[0].ParameterType)!;
-		update.Invoke(host, [Enum.Parse(type, parts), WindowState.Normal, null]);
+		update.Invoke(host, [Enum.Parse(type, parts), WindowState.Normal, false, null]);
 		HeadlessUi.Pump();
 	}
 
