@@ -19,7 +19,7 @@ namespace VDF.GUI.Tests;
 
 public class LanguageServiceTests {
 
-	static readonly string[] Locales = { "de", "en", "es", "fr", "ko", "pt", "ru", "zh-Hans" };
+	static readonly string[] Locales = { "de", "en", "es", "fr", "it", "ko", "pt", "ru", "zh-Hans" };
 
 	[Theory]
 	[InlineData("de", "de")]
@@ -28,6 +28,8 @@ public class LanguageServiceTests {
 	[InlineData("zh", "zh-Hans")]
 	[InlineData("zh-CN", "zh-Hans")]
 	[InlineData("pt-BR", "pt")]
+	[InlineData("it-IT", "it")]
+	[InlineData("it-CH", "it")]
 	// Traditional Chinese must not get the Simplified file.
 	[InlineData("zh-TW", "zh-TW")]
 	[InlineData("zh-Hant", "zh-Hant")]
