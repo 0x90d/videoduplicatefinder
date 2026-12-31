@@ -404,7 +404,7 @@
 	"Message.FfmpegDownloadLinuxArch": "  Arch:  sudo pacman -S ffmpeg",
 	"Message.FfmpegDownloadLinuxSuse": "  openSUSE:  sudo zypper install ffmpeg",
 	"Message.FileNoLongerExists": "파일이 더 이상 존재하지 않습니다",
-	"Message.FileSizeFilterInvalid": "최대 파일 크기 필터는 최소 파일 크기보다 크거나 같을 수 없습니다.",
+	"Message.FileSizeFilterInvalid": "최대 파일 크기는 최소 파일 크기보다 커야 합니다.",
 	"Message.ImportDatabaseFailed": "데이터베이스 가져오기에 실패했습니다. 로그를 확인하세요",
 	"Message.LoadDatabaseFailed": "스캔된 파일 데이터베이스를 불러오지 못했습니다. VDF 디렉터리의 로그 파일을 확인하세요",
 	"Message.MaxDegreeOfParallelismInvalid": "최대 병렬 처리 수는 0이 될 수 없습니다. 설정에서 변경하세요.",
