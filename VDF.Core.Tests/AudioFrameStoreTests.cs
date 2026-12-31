@@ -143,6 +143,62 @@ public class AudioFrameStoreTests : IDisposable {
 		Assert.Null(AudioFrameStore.Open(StoreFile));
 	}
 
+	const int RecordSize = 28 + 160 * sizeof(uint); // of Frames(seed)
+
+	/// <summary>One damaged spot costs the record it is in, not the hours of audio stored after it.</summary>
+	[Theory]
+	[InlineData(0, 0, 0)]           // the marker of the first record
+	[InlineData(2, 0, 0)]           // of one in the middle
+	[InlineData(2, 24, 0)]          // its length: none
+	[InlineData(2, 24, -5)]
+	[InlineData(2, 24, 3)]          // too short, the next record is looked for inside this one
+	[InlineData(2, 24, 200)]        // too long, it ends inside the next record
+	[InlineData(2, 24, 100_000)]    // longer than the file
+	[InlineData(2, 24, int.MaxValue)]
+	[InlineData(4, 0, 0)]           // the last but one
+	public void DamagedHeader_CostsOnlyItsRecord(int damaged, int field, int value) {
+		int[] seeds = [0, 1, 2, 3, 4, 5];
+		Fill(seeds);
+		long length = new FileInfo(StoreFile).Length;
+		using (var stream = new FileStream(StoreFile, FileMode.Open)) {
+			stream.Position = 8 + damaged * RecordSize + field;
+			stream.Write(BitConverter.GetBytes(value));
+		}
+
+		using (var store = Open()) {
+			Assert.Equal(length, new FileInfo(StoreFile).Length);
+			Assert.Null(store.TryGet(Fingerprint(damaged)));
+			foreach (int seed in seeds.Where(s => s != damaged))
+				Assert.Equal(Frames(seed), store.TryGet(Fingerprint(seed)));
+			store.Put(Fingerprint(damaged), Frames(damaged));
+		}
+		using var reopened = Open();
+		foreach (int seed in seeds)
+			Assert.Equal(Frames(seed), reopened.TryGet(Fingerprint(seed)));
+	}
+
+	/// <summary>The search goes through frames, which can hold any value, and past more than one read of the file.</summary>
+	[Fact]
+	public void DamagedHeader_BeforeALongRecordThatLooksLikeRecords() {
+		uint[] frames = Frames(1, 100_000);
+		for (int i = 0; i < frames.Length; i += 9)
+			frames[i] = 0x4D524641; // the marker
+		using (var store = Open()) {
+			store.Put(Fingerprint(1), frames);
+			store.Put(Fingerprint(2), Frames(2));
+			store.Put(Fingerprint(3), Frames(3));
+		}
+		using (var stream = new FileStream(StoreFile, FileMode.Open)) {
+			stream.Position = 8;
+			stream.WriteByte(0);
+		}
+
+		using var damaged = Open();
+		Assert.Equal(2, damaged.Count);
+		Assert.Equal(Frames(2), damaged.TryGet(Fingerprint(2)));
+		Assert.Equal(Frames(3), damaged.TryGet(Fingerprint(3)));
+	}
+
 	[Fact]
 	public void Prune_RemovesWhatLeftTheDatabase_AndTheStoreStaysUsable() {
 		Fill(1, 2, 3, 4);

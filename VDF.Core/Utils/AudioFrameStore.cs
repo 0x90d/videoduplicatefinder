@@ -49,6 +49,7 @@ namespace VDF.Core.Utils {
 		static ReadOnlySpan<byte> Magic => "VDFAF001"u8;
 		const uint RecordMarker = 0x4D524641; // "AFRM"
 		const int HeaderSize = 28;
+		const int MaxFrameCount = 1 << 26; // three months of audio
 		internal const string FileName = "AudioFrames.bin";
 
 		readonly object sync = new();
@@ -91,7 +92,10 @@ namespace VDF.Core.Utils {
 			}
 		}
 
-		/// <summary>Reads the record headers, and drops what a write that never finished left at the end.</summary>
+		/// <summary>
+		/// Reads the record headers, and drops what a write that never finished left at the end. Damage
+		/// further up costs the records it hit: the ones behind it are searched for.
+		/// </summary>
 		void BuildIndex(SafeFileHandle handle) {
 			index.Clear();
 			long length = RandomAccess.GetLength(handle);
@@ -107,25 +111,74 @@ namespace VDF.Core.Utils {
 			}
 
 			end = Magic.Length;
-			long bufferStart = 0;
-			while (end + HeaderSize <= length) {
-				if (end + HeaderSize > bufferStart + buffered) {
-					bufferStart = end;
-					buffered = ReadUpTo(handle, buffer, end);
+			long bufferStart = 0, position = Magic.Length, searchFrom = Magic.Length;
+			while (position + HeaderSize <= length) {
+				if (position + HeaderSize > bufferStart + buffered) {
+					bufferStart = position;
+					buffered = ReadUpTo(handle, buffer, position);
 					if (buffered < HeaderSize)
 						throw new EndOfStreamException();
 				}
-				var header = MemoryMarshal.Read<RecordHeader>(buffer.AsSpan((int)(end - bufferStart)));
-				long next = end + HeaderSize + header.FrameCount * (long)sizeof(uint);
-				if (header.Marker != RecordMarker || header.FrameCount <= 0 || next > length)
-					break;
-				index[new Key(header.FingerprintHash, header.FingerprintLength)] = (end, header.FrameCount);
-				end = next;
+				var header = MemoryMarshal.Read<RecordHeader>(buffer.AsSpan((int)(position - bufferStart)));
+				long next = position + HeaderSize + header.FrameCount * (long)sizeof(uint);
+				if (header.Marker != RecordMarker || header.FrameCount is <= 0 or > MaxFrameCount || next > length) {
+					// The record before may be the damaged one, with a length that led here: the search
+					// starts inside it, and where the last search ended at the earliest.
+					if (FindRecord(handle, searchFrom, length) is not { } found)
+						break;
+					Logger.Instance.Warn($"Partial clip detection: the stored audio frames are damaged, some videos may have to be read again: {path}");
+					position = found;
+					searchFrom = found + HeaderSize;
+					bufferStart = buffered = 0; // the buffer may be behind the record found
+					continue;
+				}
+				index[new Key(header.FingerprintHash, header.FingerprintLength)] = (position, header.FrameCount);
+				searchFrom = position + HeaderSize;
+				end = position = next;
 			}
 			if (end < length) {
 				Logger.Instance.Warn($"Partial clip detection: the stored audio frames end in an unfinished record, dropped {length - end} byte(s): {path}");
 				RandomAccess.SetLength(handle, end);
 			}
+		}
+
+		/// <summary>The next record at or after <paramref name="from"/> whose frames are intact; null when there is none.</summary>
+		static long? FindRecord(SafeFileHandle handle, long from, long length) {
+			var buffer = new byte[1 << 16];
+			// Everything in the file is a multiple of 4 bytes long.
+			for (long start = from; start + HeaderSize <= length; start += buffer.Length) {
+				ReadOnlySpan<uint> values = MemoryMarshal.Cast<byte, uint>(buffer.AsSpan(0, ReadUpTo(handle, buffer, start) & ~3));
+				for (int i = 0; i < values.Length; i++) {
+					int skip = values[i..].IndexOf(RecordMarker);
+					if (skip < 0)
+						break;
+					i += skip;
+					// Frames can hold the marker's value too, so only a record that proves to be one counts.
+					long offset = start + i * (long)sizeof(uint);
+					if (IsIntact(handle, offset, length))
+						return offset;
+				}
+			}
+			return null;
+		}
+
+		static bool IsIntact(SafeFileHandle handle, long offset, long length) {
+			Span<byte> bytes = stackalloc byte[HeaderSize];
+			if (ReadUpTo(handle, bytes, offset) != HeaderSize)
+				return false;
+			var header = MemoryMarshal.Read<RecordHeader>(bytes);
+			return header.Marker == RecordMarker && header.FrameCount is > 0 and <= MaxFrameCount &&
+				offset + HeaderSize + header.FrameCount * (long)sizeof(uint) <= length &&
+				ReadFrames(handle, offset, header.FrameCount) != null;
+		}
+
+		/// <summary>The frames of the record at <paramref name="offset"/>; null when they are not the ones written.</summary>
+		static uint[]? ReadFrames(SafeFileHandle handle, long offset, int frameCount) {
+			byte[] bytes = new byte[HeaderSize + frameCount * sizeof(uint)];
+			if (ReadUpTo(handle, bytes, offset) != bytes.Length)
+				return null;
+			uint[] frames = MemoryMarshal.Cast<byte, uint>(bytes.AsSpan(HeaderSize)).ToArray();
+			return PartialClipCache.HashFingerprint(frames) == MemoryMarshal.Read<RecordHeader>(bytes).FramesHash ? frames : null;
 		}
 
 		static int ReadUpTo(SafeFileHandle handle, Span<byte> buffer, long offset) {
@@ -154,12 +207,8 @@ namespace VDF.Core.Utils {
 				if (file == null || !index.TryGetValue(key, out var record))
 					return null;
 				try {
-					byte[] bytes = new byte[HeaderSize + record.FrameCount * sizeof(uint)];
-					if (ReadUpTo(file, bytes, record.Offset) == bytes.Length) {
-						uint[] frames = MemoryMarshal.Cast<byte, uint>(bytes.AsSpan(HeaderSize)).ToArray();
-						if (PartialClipCache.HashFingerprint(frames) == MemoryMarshal.Read<RecordHeader>(bytes).FramesHash)
-							return frames;
-					}
+					if (ReadFrames(file, record.Offset, record.FrameCount) is { } frames)
+						return frames;
 					Logger.Instance.Warn($"Partial clip detection: a record of stored audio frames is damaged, the video is read again: {path}");
 				}
 				catch (Exception e) {
@@ -171,7 +220,7 @@ namespace VDF.Core.Utils {
 		}
 
 		internal void Put(uint[] fingerprint, uint[] frames) {
-			if (frames.Length == 0)
+			if (frames.Length is 0 or > MaxFrameCount)
 				return;
 			Key key = KeyOf(fingerprint);
 			byte[] record = new byte[HeaderSize + frames.Length * sizeof(uint)];
