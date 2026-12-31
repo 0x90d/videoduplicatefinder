@@ -17,6 +17,7 @@ using System.CommandLine;
 using System.Text.Json;
 using VDF.CLI.Commands;
 using VDF.Core;
+using VDF.Core.AI;
 using VDF.Core.Utils;
 
 namespace VDF.CLI.Tests.Commands;
@@ -198,6 +199,30 @@ public class DatabaseCommandTests {
 			int exit = await InvokeAsync($"db clean --db \"{dir}\"");
 
 			Assert.Equal(0, exit);
+		}
+		finally {
+			ResetDatabaseState();
+			TryDelete(dir);
+		}
+	}
+
+	[Fact]
+	public async Task DbClean_AlsoTrimsTheCacheFiles() {
+		string dir = NewTempDir();
+		try {
+			string kept = Path.Combine(dir, "kept.mp4"), gone = Path.Combine(dir, "gone.mp4");
+			File.WriteAllText(kept, "video");
+			SeedDatabase(dir, kept, gone);
+			var embeddings = DenseEmbeddingStore.Load();
+			foreach (string path in new[] { kept, gone })
+				embeddings.Put(path, new(1234, 0, 5f, new[] { new byte[EmbeddingMath.Dimensions] }));
+			embeddings.Save(null);
+
+			Assert.Equal(0, await InvokeAsync($"db clean --db \"{dir}\""));
+
+			embeddings = DenseEmbeddingStore.Load();
+			Assert.True(embeddings.TryGet(kept, 1234, 0, out _));
+			Assert.False(embeddings.TryGet(gone, 1234, 0, out _));
 		}
 		finally {
 			ResetDatabaseState();
