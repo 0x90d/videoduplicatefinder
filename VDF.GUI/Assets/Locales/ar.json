@@ -404,7 +404,7 @@
 	"Message.FfmpegDownloadLinuxArch": "  Arch:  sudo pacman -S ffmpeg",
 	"Message.FfmpegDownloadLinuxSuse": "  openSUSE:  sudo zypper install ffmpeg",
 	"Message.FileNoLongerExists": "لم يعد الملف موجوداً",
-	"Message.FileSizeFilterInvalid": "لا يمكن أن يكون الحد الأقصى لحجم الملف في الفلتر أكبر من أو يساوي الحد الأدنى لحجم الملف.",
+	"Message.FileSizeFilterInvalid": "يجب أن يكون الحد الأقصى لحجم الملف في الفلتر أكبر من الحد الأدنى لحجم الملف.",
 	"Message.ImportDatabaseFailed": "فشل استيراد قاعدة البيانات، يرجى مراجعة السجل",
 	"Message.LoadDatabaseFailed": "فشل تحميل قاعدة البيانات للملفات المفحوصة. يرجى مراجعة ملف السجل في دليل VDF",
 	"Message.MaxDegreeOfParallelismInvalid": "لا يمكن أن تكون درجة التوازي القصوى 0. يرجى الذهاب إلى الإعدادات وتغييرها.",

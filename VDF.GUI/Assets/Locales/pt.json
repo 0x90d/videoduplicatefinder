@@ -399,7 +399,7 @@
 	"Message.FfmpegDownloadLinuxArch": "  Arch:  sudo pacman -S ffmpeg",
 	"Message.FfmpegDownloadLinuxSuse": "  openSUSE:  sudo zypper install ffmpeg",
 	"Message.FileNoLongerExists": "O arquivo não existe mais",
-	"Message.FileSizeFilterInvalid": "O filtro de tamanho máximo do arquivo não pode ser maior ou igual ao tamanho mínimo.",
+	"Message.FileSizeFilterInvalid": "O tamanho máximo do arquivo deve ser maior que o tamanho mínimo.",
 	"Message.ImportDatabaseFailed": "Falha ao importar o banco de dados, verifique o log",
 	"Message.LoadDatabaseFailed": "Falha ao carregar o banco de dados de arquivos escaneados. Verifique o arquivo de log no diretório do VDF",
 	"Message.MaxDegreeOfParallelismInvalid": "MaxDegreeOfParallelism não pode ser 0. Vá para as configurações e altere.",

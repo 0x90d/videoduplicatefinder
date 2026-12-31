@@ -1093,6 +1093,13 @@ namespace VDF.Core {
 			return true;
 		}
 
+		/// <summary>
+		/// A video without a picture to compare (<see cref="EntryFlags.TooDark"/>) whose audio partial
+		/// clip detection can still match.
+		/// </summary>
+		bool MatchesByAudioOnly(FileEntry entry) =>
+			Settings.EnablePartialClipDetection && !entry.IsImage && entry.Flags.Has(EntryFlags.TooDark);
+
 		// Check if entry should be excluded from the scan for any reason
 		// Returns true if the entry is invalid (should be excluded)
 		internal bool InvalidEntry(FileEntry entry, out bool reportProgress, out string? reason) {
@@ -1122,7 +1129,7 @@ namespace VDF.Core {
 				reason = "file has been manually excluded";
 				return true;
 			}
-			if (entry.Flags.Has(EntryFlags.TooDark)) {
+			if (entry.Flags.Has(EntryFlags.TooDark) && !MatchesByAudioOnly(entry)) {
 				reason = "file is marked as too dark";
 				return true;
 			}
@@ -1188,7 +1195,7 @@ namespace VDF.Core {
 			return false;
 		}
 		bool InvalidEntryForDuplicateCheck(FileEntry entry) =>
-			entry.invalid || entry.mediaInfo == null || entry.Flags.Has(EntryFlags.ThumbnailError) || (!entry.IsImage && entry.grayBytes.Count < Settings.ThumbnailCount);
+			entry.invalid || entry.mediaInfo == null || entry.Flags.Any(EntryFlags.ThumbnailError | EntryFlags.TooDark) || (!entry.IsImage && entry.grayBytes.Count < Settings.ThumbnailCount);
 
 		public static Task<bool> LoadDatabase() => Task.Run(DatabaseUtils.LoadDatabase);
 		/// <summary>
@@ -1347,9 +1354,10 @@ namespace VDF.Core {
 
 						// Fully cached entries finish here without touching the file again. Videos need
 						// mediaInfo for their sample positions; one without it falls through to be probed.
-						if (entry.grayBytes?.Count > 0 && (entry.IsImage || entry.mediaInfo != null)) {
-							bool hasAllInformation = entry.IsImage && HasUsableCachedGray(entry, 0);
-							if (!entry.IsImage) {
+						bool audioOnly = MatchesByAudioOnly(entry);
+						if ((audioOnly || entry.grayBytes?.Count > 0) && (entry.IsImage || entry.mediaInfo != null)) {
+							bool hasAllInformation = audioOnly || entry.IsImage && HasUsableCachedGray(entry, 0);
+							if (!entry.IsImage && !audioOnly) {
 								hasAllInformation = true;
 								for (int i = 0; i < positionList.Count; i++) {
 									if (HasUsableCachedGray(entry, GetGrayBytesIndex(entry, positionList[i])))
@@ -1361,7 +1369,7 @@ namespace VDF.Core {
 							// A gray-complete entry may still need embedding backfill — but only
 							// when the file is actually readable; tombstones (deleted files kept
 							// for comparison) stay fully-cached and the AI pass abstains for them.
-							if (hasAllInformation && aiEmbeddingPipeline != null && File.Exists(entry.Path)) {
+							if (hasAllInformation && !audioOnly && aiEmbeddingPipeline != null && File.Exists(entry.Path)) {
 								if (entry.IsImage) {
 									hasAllInformation = !aiEmbeddingPipeline.WantsEmbedding(entry, 0);
 								}
@@ -1371,8 +1379,10 @@ namespace VDF.Core {
 								}
 							}
 							if (hasAllInformation) {
-								// Thumbnails are cached but audio fingerprint might still be needed
-								if (NeedsAudioFingerprint(entry, Settings.EnablePartialClipDetection, Settings.AlwaysRetryFailedSampling)) {
+								// Thumbnails are cached but audio fingerprint might still be needed,
+								// but a file that is away (deleted, or its drive is unmounted) has not failed.
+								if (NeedsAudioFingerprint(entry, Settings.EnablePartialClipDetection, Settings.AlwaysRetryFailedSampling) &&
+									File.Exists(entry.Path)) {
 									string cachedAudioPath = entry.Path;
 									string audioStageLabel = T("Scan.Stage.AudioFingerprint");
 									ReportProgress(cachedAudioPath, audioStageLabel);
@@ -1449,7 +1459,7 @@ namespace VDF.Core {
 										Settings.ExtendedFFToolsLogging,
 										onSampleComplete: (done) => ReportProgress(entryPath, samplingLabel, done, totalSamples),
 										embeddingSink: aiEmbeddingPipeline))
-									entry.invalid = true;
+									entry.invalid = !MatchesByAudioOnly(entry);
 							}
 							finally {
 								ScanCrashJournal.End();
@@ -1677,12 +1687,15 @@ namespace VDF.Core {
 				return false;
 			if (!Settings.ScanAgainstEntireDatabase && !IsInIncludeScope(entry))
 				return false;
-			if (entry.Flags.Has(EntryFlags.ManuallyExcluded) || entry.Flags.Has(EntryFlags.TooDark))
+			bool audioOnly = MatchesByAudioOnly(entry);
+			if (entry.Flags.Has(EntryFlags.ManuallyExcluded) || entry.Flags.Has(EntryFlags.TooDark) && !audioOnly)
 				return false;
 			if (!FileUtils.IsPathFFmpegSafe(entry.Path))
 				return false;
 			if (entry.Flags.Has(EntryFlags.ThumbnailError) && !Settings.AlwaysRetryFailedSampling)
 				return false;
+			if (audioOnly && entry.mediaInfo != null)
+				return NeedsAudioFingerprint(entry, Settings.EnablePartialClipDetection, Settings.AlwaysRetryFailedSampling);
 			if (!(entry.grayBytes?.Count > 0) || (!entry.IsImage && entry.mediaInfo == null))
 				return true;
 			if (entry.IsImage) {

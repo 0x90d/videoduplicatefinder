@@ -399,7 +399,7 @@
 	"Message.FfmpegDownloadLinuxArch": "  Arch:  sudo pacman -S ffmpeg",
 	"Message.FfmpegDownloadLinuxSuse": "  openSUSE:  sudo zypper install ffmpeg",
 	"Message.FileNoLongerExists": "文件已不存在",
-	"Message.FileSizeFilterInvalid": "最大文件大小不能大于或等于最小文件大小。",
+	"Message.FileSizeFilterInvalid": "最大文件大小必须大于最小文件大小。",
 	"Message.ImportDatabaseFailed": "导入数据库失败，请查看日志",
 	"Message.LoadDatabaseFailed": "加载已扫描文件数据库失败。请查看 VDF 目录中的日志文件",
 	"Message.MaxDegreeOfParallelismInvalid": "MaxDegreeOfParallelism 不能为 0。请到设置中修改。",
