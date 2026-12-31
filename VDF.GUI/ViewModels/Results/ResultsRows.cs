@@ -67,15 +67,18 @@ namespace VDF.GUI.ViewModels {
 	}
 
 	/// <summary>Member entry of the flattened results list, wrapping the shared item VM.</summary>
-	public sealed class ResultsItemRow {
+	public sealed class ResultsItemRow : ReactiveUI.ReactiveObject {
 		public ResultsItemRow(DuplicateItemVM item) => Item = item;
 
 		public DuplicateItemVM Item { get; }
 		public ResultsGroupHeader Group { get; internal set; } = null!;
 		/// <summary>The member the quality ranker would keep; shown as the BEST badge.</summary>
-		public bool IsBest { get; internal set; }
+		public bool IsBest { get; internal set => ReactiveUI.IReactiveObjectExtensions.RaiseAndSetIfChanged(this, ref field, value); }
 		/// <summary>BEST badge tooltip: which quality criterion decided (#839).</summary>
-		public string? BestTooltip { get; internal set; }
+		public string? BestTooltip { get; internal set => ReactiveUI.IReactiveObjectExtensions.RaiseAndSetIfChanged(this, ref field, value); }
+		/// <summary>"Already deleted" and offline badges, set by the builder, and by the background check for a file that is gone since.</summary>
+		public bool IsTombstone { get; internal set => ReactiveUI.IReactiveObjectExtensions.RaiseAndSetIfChanged(this, ref field, value); }
+		public bool IsOffline { get; internal set => ReactiveUI.IReactiveObjectExtensions.RaiseAndSetIfChanged(this, ref field, value); }
 		/// <summary>
 		/// This member's HDR format beats at least one other member of the group — only
 		/// then does the HDR chip turn green. In uniform groups (all HDR10, or all SDR)
@@ -83,10 +86,10 @@ namespace VDF.GUI.ViewModels {
 		/// </summary>
 		public bool HdrIsUpgrade { get; internal set; }
 		/// <summary>
-		/// What a screen reader says for this row, set by the builder. The checked state is
-		/// not part of it: it changes while the row lives, the view adds it.
+		/// What a screen reader says for this row, set along with the badges. The checked state is
+		/// not part of it, the view adds it.
 		/// </summary>
-		public string AccessibleName { get; internal set; } = string.Empty;
+		public string AccessibleName { get; internal set => ReactiveUI.IReactiveObjectExtensions.RaiseAndSetIfChanged(this, ref field, value); } = string.Empty;
 
 		/// <summary>
 		/// Metrics in which every member of the group has the same value. Those are shown

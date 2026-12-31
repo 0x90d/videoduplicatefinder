@@ -14,11 +14,14 @@
 // */
 //
 
+using System.Collections.Concurrent;
 using System.Linq;
 using System.Reactive;
 using Avalonia.Collections;
 using Avalonia.Input.Platform;
 using ReactiveUI;
+using VDF.Core;
+using VDF.Core.Utils;
 using VDF.GUI.Data;
 
 namespace VDF.GUI.ViewModels {
@@ -112,6 +115,13 @@ namespace VDF.GUI.ViewModels {
 				? App.Lang["Results.Row.BestTipTied"]
 				: string.Format(App.Lang["Results.Row.BestTip"], App.Lang[$"QualityCriteria.{decidedBy.Name}"]);
 
+		(DuplicateItemVM? Best, string? Tooltip) PickBestForBadge(IReadOnlyList<DuplicateItemVM> members) {
+			var (keep, decidedBy) = VDF.Core.Utils.QualityRanker.PickKeeperWithReason(
+				members.ToList(), ActiveQualityCriteria, d => d.ItemInfo.IsImage);
+			// The only copy left was not ranked against anything.
+			return (keep, members.Count == 1 ? null : BestBadgeTooltip(decidedBy));
+		}
+
 		GroupSummaryFormats BuildGroupSummaryFormats() => new() {
 			GroupTitle = App.Lang["Results.GroupTitle"],
 			Files = App.Lang["Results.Summary.Files"],
@@ -131,12 +141,27 @@ namespace VDF.GUI.ViewModels {
 			SubtitlesLine = App.Lang["Results.Details.SubtitlesLine"],
 		};
 
+		/// <summary>Files the latest build took as existing without looking, still to be checked.</summary>
+		List<(DuplicateItemVM Item, string Path)>? filesToCheck;
+		/// <summary>The running background check of those files; completed when none is running.</summary>
+		internal Task RememberedFilesCheck { get; private set; } = Task.CompletedTask;
+		/// <summary>Test seam for the background check.</summary>
+		internal Func<string, bool> RememberedFileExists = File.Exists;
+		/// <summary>Test seam for the background check.</summary>
+		internal Func<string, bool> IsNetworkDrive = DriveScanPlanner.IsNetworkRoot;
+
 		/// <summary>Rebuilds the flattened list from the current duplicates, filter and sort.</summary>
 		internal void RebuildResultsList() {
 			ResultsScrollAnchor.Capture? anchor = ResultsAnchorProvider?.Invoke();
 			List<Guid> oldGroupOrder = resultsGroups.ConvertAll(g => g.GroupId);
 			object? focusedRow = ResultsFocusedRowProvider?.Invoke();
 			int focusedIndex = focusedRow == null ? -1 : ResultsRows.IndexOf(focusedRow);
+			// That filter keeps the last copy of a file from being deleted, so it has to go by the disk.
+			if (FilterHideGroupsWithOneFileLeft)
+				foreach (var item in Duplicates)
+					item.ForgetSeenOnDisk();
+			// Taken before anything below probes: those answers are fresh.
+			var remembered = Duplicates.Where(d => d.IsSeenOnDisk).Select(d => (d, d.ItemInfo.Path)).ToList();
 			RebuildGroupsWithOneFileLeft();
 			RebuildGroupsWithAiMatch();
 			ApplySizePreferenceIfChanged();
@@ -148,12 +173,7 @@ namespace VDF.GUI.ViewModels {
 				BestFirst = SettingsFile.Instance.ResultsBestFirst,
 				CollapsedGroups = collapsedResultsGroups,
 				ExpandedDetails = expandedResultsDetails,
-				PickBest = members => {
-					var (keep, decidedBy) = VDF.Core.Utils.QualityRanker.PickKeeperWithReason(
-						members.ToList(), ActiveQualityCriteria, d => d.ItemInfo.IsImage);
-					// The only copy left was not ranked against anything.
-					return (keep, members.Count == 1 ? null : BestBadgeTooltip(decidedBy));
-				},
+				PickBest = PickBestForBadge,
 				Formats = BuildGroupSummaryFormats(),
 				SpeechWords = BuildRowSpeechWords(),
 			});
@@ -170,6 +190,67 @@ namespace VDF.GUI.ViewModels {
 				ResultsScrollToRow?.Invoke(target, a.ViewportOffsetY);
 			if (ResultsFocusKeeper.FindFocusTarget(focusedRow, focusedIndex, result.Rows) is { } focusTarget)
 				ResultsFocusRow?.Invoke(focusTarget);
+			filesToCheck = remembered.Count > 0 ? remembered : null; // results that are gone need no check
+			if (filesToCheck != null && RememberedFilesCheck.IsCompleted)
+				RememberedFilesCheck = CheckRememberedFilesAsync();
+		}
+
+		/// <summary>
+		/// Notices files that disappeared outside the app without the UI thread waiting for the
+		/// disk, which can take very long on a network share (#952). Only the badges of those files
+		/// change: a rebuild nobody asked for would take the highlighted rows away, which decide what
+		/// "delete checked" applies to. Rebuilds during a check only replace
+		/// <see cref="filesToCheck"/>, so they add one more pass at most.
+		/// </summary>
+		async Task CheckRememberedFilesAsync() {
+			while (filesToCheck is { } files) {
+				filesToCheck = null;
+				var missing = await Task.Run(() => FindMissing(files)
+					.GroupBy(f => Path.GetPathRoot(f.Path), StringComparer.OrdinalIgnoreCase)
+					.SelectMany(root => {
+						bool offline = !ScanEngine.IsDriveReady(root.First().Path);
+						return root.Select(f => (f.Item, f.Path, Offline: offline));
+					})
+					.ToDictionary(f => f.Item, f => (f.Path, f.Offline), ReferenceEqualityComparer<DuplicateItemVM>.Instance));
+				if (missing.Count == 0) continue;
+				var changedGroups = new HashSet<ResultsGroupHeader>();
+				foreach (var row in resultsGroups.SelectMany(g => g.Rows)) {
+					// The file may have been renamed, moved or deleted by the app meanwhile.
+					if (!missing.TryGetValue(row.Item, out var gone) || !row.Item.IsSeenOnDisk || row.Item.ItemInfo.Path != gone.Path) continue;
+					row.Item.ForgetSeenOnDisk();
+					row.IsOffline = gone.Offline;
+					row.IsTombstone = !gone.Offline;
+					changedGroups.Add(row.Group);
+				}
+				var words = BuildRowSpeechWords();
+				foreach (var group in changedGroups) {
+					if (group.Rows.Count >= 2) { // as the builder: on a file that exists, if there is one
+						var existing = group.Rows.Where(r => !r.IsTombstone).Select(r => r.Item).ToList();
+						var (best, tooltip) = PickBestForBadge(existing.Count > 0 ? existing : group.Rows.Select(r => r.Item).ToList());
+						foreach (var row in group.Rows) {
+							row.IsBest = ReferenceEquals(row.Item, best);
+							row.BestTooltip = row.IsBest ? tooltip : null;
+						}
+					}
+					foreach (var row in group.Rows)
+						row.AccessibleName = ResultsAccessibleText.DescribeItem(row.Item.ItemInfo, row.IsBest,
+							row.IsTombstone, row.IsOffline, words, System.Globalization.CultureInfo.CurrentCulture);
+				}
+			}
+		}
+
+		/// <summary>Checks as many files at once as a scan lists folders on the same drive.</summary>
+		List<(DuplicateItemVM Item, string Path)> FindMissing(List<(DuplicateItemVM Item, string Path)> files) {
+			var missing = new ConcurrentBag<(DuplicateItemVM Item, string Path)>();
+			var mountRoots = DriveScanPlanner.SnapshotMountRoots();
+			foreach (var drive in files.GroupBy(f => DriveScanPlanner.GetRootKey(f.Path, mountRoots))) {
+				int parallelism = ScanEngine.FolderWalkParallelism(IsNetworkDrive(drive.Key), SettingsFile.Instance.MaxDegreeOfParallelism);
+				Parallel.ForEach(drive, new ParallelOptions { MaxDegreeOfParallelism = parallelism }, file => {
+					if (!RememberedFileExists(file.Path))
+						missing.Add(file);
+				});
+			}
+			return missing.ToList();
 		}
 
 		/// <summary>Refreshes the results list after filter/sort/list changes.</summary>

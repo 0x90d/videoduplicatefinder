@@ -952,14 +952,14 @@
                                FontSize="10" FontWeight="Bold"
                                Foreground="{DynamicResource VdfGoodBrush}" />
                   </Border>
-                  <Border IsVisible="{Binding Item.IsTombstone}"
+                  <Border IsVisible="{Binding IsTombstone}"
                           Background="{DynamicResource VdfTombBrush}"
                           CornerRadius="3" Padding="5,0" VerticalAlignment="Center"
                           ToolTip.Tip="{Binding Source={x:Static local:App.Lang}, Path=[DupList.AlreadyDeletedTooltip]}">
                     <TextBlock Text="{Binding Source={x:Static local:App.Lang}, Path=[DupList.AlreadyDeleted]}"
                                FontSize="10" FontWeight="Bold" Foreground="White" />
                   </Border>
-                  <Border IsVisible="{Binding Item.IsOffline}"
+                  <Border IsVisible="{Binding IsOffline}"
                           Background="{DynamicResource VdfMutedSoftBrush}"
                           BorderBrush="{DynamicResource VdfMutedBorderBrush}" BorderThickness="1"
                           CornerRadius="3" Padding="5,0" VerticalAlignment="Center"
