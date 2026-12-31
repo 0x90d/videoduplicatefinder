@@ -1788,10 +1788,6 @@ Non-Windows setup:
 				}
 				return;
 			}
-			if (SettingsFile.Instance.UseNativeFfmpegBinding && SettingsFile.Instance.HardwareAccelerationMode == Core.FFTools.FFHardwareAccelerationMode.auto) {
-				await MessageBoxService.Show(App.Lang["Message.NativeFfmpegAutoNotSupported"]);
-				return;
-			}
 			if (!await PrepareAiForScanAsync())
 				return;
 			if (SettingsFile.Instance.Includes.Count == 0) {
