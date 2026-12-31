@@ -90,6 +90,15 @@ public static class TestVideoGenerator {
 			$"-c:v libx265 -preset ultrafast -crf 28 -pix_fmt yuv420p10le \"{outputPath}\"");
 
 	/// <summary>
+	/// 4s H.264 4:4:4 in one GOP: a profile no usual GPU decoder takes, so a decoder opened for
+	/// hardware hands out frames it decoded in software.
+	/// </summary>
+	public static bool GenerateH264_444(string ffmpegPath, string outputPath) =>
+		RunFfmpeg(ffmpegPath,
+			$"-y -f lavfi -i testsrc2=duration=4:size=320x240:rate=25 " +
+			$"-c:v libx264 -preset ultrafast -crf 23 -g 250 -pix_fmt yuv444p \"{outputPath}\"");
+
+	/// <summary>
 	/// 2s 320x240 VP9 8-bit with a deterministic test pattern.
 	/// </summary>
 	public static bool GenerateVP9(string ffmpegPath, string outputPath) =>

@@ -25,6 +25,7 @@ namespace VDF.Core.FFTools.FFmpegNative {
 		AVPacket* _pPacket;
 		AVFrame* _pReceivedFrame;
 		readonly int _streamIndex;
+		readonly bool _isImage;
 		readonly AVIOInterruptCB_callback _interruptCbDelegate;
 		readonly long _timeoutTicks;
 		readonly long _positionTimeoutTicks;
@@ -33,6 +34,8 @@ namespace VDF.Core.FFTools.FFmpegNative {
 		// Open software decoders of videos, which share the cores between them.
 		static int s_openSoftwareDecoders;
 		bool _sharesCores;
+		// Hardware decoding was asked for, but the decoder handed out a frame it decoded itself.
+		bool _hardwareUnused;
 
 		public VideoStreamDecoder(string url, AVHWDeviceType HWDeviceType = AVHWDeviceType.AV_HWDEVICE_TYPE_NONE, int timeoutMs = 15_000, int positionTimeoutMs = 60_000) {
 			_pFormatContext = ffmpeg.avformat_alloc_context();
@@ -76,27 +79,8 @@ namespace VDF.Core.FFTools.FFmpegNative {
 				if (i != _streamIndex)
 					_pFormatContext->streams[i]->discard = AVDiscard.AVDISCARD_ALL;
 			}
-			_pCodecContext = ffmpeg.avcodec_alloc_context3(codec);
-			if (_pCodecContext == null)
-				throw new FFInvalidExitCodeException("Failed to allocate AVCodecContext.");
-			if (HWDeviceType != AVHWDeviceType.AV_HWDEVICE_TYPE_NONE)
-				ffmpeg.av_hwdevice_ctx_create(&_pCodecContext->hw_device_ctx, HWDeviceType, null, null, 0).ThrowExceptionIfError();
-			ffmpeg.avcodec_parameters_to_context(_pCodecContext, _pFormatContext->streams[_streamIndex]->codecpar).ThrowExceptionIfError();
-			// libavcodec's own default is a single thread. A sampled frame needs everything from the
-			// keyframe before it decoded, and on one thread that made native decoding several times
-			// slower than process mode when few files are read at once (a network share or hard disk
-			// gets 2 workers). Hardware decoding gains nothing from threads but memory, and a still
-			// image is a single frame.
-			int threads = 1;
-			if (HWDeviceType == AVHWDeviceType.AV_HWDEVICE_TYPE_NONE && !Utils.FileUtils.IsImageFile(url)) {
-				_sharesCores = true;
-				threads = SoftwareDecodeThreads(Interlocked.Increment(ref s_openSoftwareDecoders), Environment.ProcessorCount);
-			}
-			_pCodecContext->thread_count = threads;
-			int openCodecRet = ffmpeg.avcodec_open2(_pCodecContext, codec, null);
-			if (openCodecRet < 0)
-				ReleaseCoreShare();
-			openCodecRet.ThrowExceptionIfError();
+			_isImage = Utils.FileUtils.IsImageFile(url);
+			OpenCodec(codec, HWDeviceType);
 
 			CodecName = ffmpeg.avcodec_get_name(codec->id);
 			AVCodecParameters* codecpar = _pFormatContext->streams[_streamIndex]->codecpar;
@@ -124,6 +108,45 @@ namespace VDF.Core.FFTools.FFmpegNative {
 			_pFrame = ffmpeg.av_frame_alloc();
 			if (_pFrame == null)
 				throw new FFInvalidExitCodeException("Failed to allocate AVFrame.");
+		}
+
+		void OpenCodec(AVCodec* codec, AVHWDeviceType deviceType) {
+			_pCodecContext = ffmpeg.avcodec_alloc_context3(codec);
+			if (_pCodecContext == null)
+				throw new FFInvalidExitCodeException("Failed to allocate AVCodecContext.");
+			if (deviceType != AVHWDeviceType.AV_HWDEVICE_TYPE_NONE)
+				ffmpeg.av_hwdevice_ctx_create(&_pCodecContext->hw_device_ctx, deviceType, null, null, 0).ThrowExceptionIfError();
+			ffmpeg.avcodec_parameters_to_context(_pCodecContext, _pFormatContext->streams[_streamIndex]->codecpar).ThrowExceptionIfError();
+			// libavcodec's own default is a single thread. A sampled frame needs everything from the
+			// keyframe before it decoded, and on one thread that made native decoding several times
+			// slower than process mode when few files are read at once (a network share or hard disk
+			// gets 2 workers). Hardware decoding gains nothing from threads but memory, and a still
+			// image is a single frame.
+			int threads = 1;
+			if (deviceType == AVHWDeviceType.AV_HWDEVICE_TYPE_NONE && !_isImage) {
+				_sharesCores = true;
+				threads = SoftwareDecodeThreads(Interlocked.Increment(ref s_openSoftwareDecoders), Environment.ProcessorCount);
+			}
+			_pCodecContext->thread_count = threads;
+			int openCodecRet = ffmpeg.avcodec_open2(_pCodecContext, codec, null);
+			if (openCodecRet < 0)
+				ReleaseCoreShare();
+			openCodecRet.ThrowExceptionIfError();
+		}
+
+		/// <summary>
+		/// Replaces a hardware-configured decoder that decodes in software anyway (a codec or profile
+		/// the GPU cannot handle, such as 10-bit H.264) with a plain software one. The first was
+		/// opened with a single thread and took up to eight times as long. Its state is lost, so a
+		/// seek has to follow.
+		/// </summary>
+		void ReopenInSoftware() {
+			_hardwareUnused = false;
+			AVCodec* codec = _pCodecContext->codec;
+			AVCodecContext* pCodecContext = _pCodecContext;
+			ffmpeg.avcodec_free_context(&pCodecContext);
+			_pCodecContext = null;
+			OpenCodec(codec, AVHWDeviceType.AV_HWDEVICE_TYPE_NONE);
 		}
 
 		public string CodecName { get; }
@@ -244,6 +267,13 @@ namespace VDF.Core.FFTools.FFmpegNative {
 		void ResetStallDeadline() =>
 			_deadlineTicks = Math.Min(Stopwatch.GetTimestamp() + _timeoutTicks, _positionDeadlineTicks);
 
+		void SeekTo(long targetPts) {
+			if (ffmpeg.av_seek_frame(_pFormatContext, _streamIndex, targetPts, ffmpeg.AVSEEK_FLAG_BACKWARD) < 0)
+				ffmpeg.av_seek_frame(_pFormatContext, _streamIndex, targetPts, ffmpeg.AVSEEK_FLAG_ANY).ThrowExceptionIfError();
+
+			ffmpeg.avcodec_flush_buffers(_pCodecContext);
+		}
+
 		public bool TryDecodeFrame(out AVFrame frame, TimeSpan position) {
 			// Fresh timeout budget per position — see the constructor note.
 			_positionDeadlineTicks = Stopwatch.GetTimestamp() + _positionTimeoutTicks;
@@ -261,10 +291,9 @@ namespace VDF.Core.FFTools.FFmpegNative {
 			// and forced a CLI fallback for every JPEG (native analogue of the #801 -ss-on-stills
 			// bug). For position 0 we just decode forward from the start, matching the CLI grabber.
 			if (targetPts > 0) {
-				if (ffmpeg.av_seek_frame(_pFormatContext, _streamIndex, targetPts, ffmpeg.AVSEEK_FLAG_BACKWARD) < 0)
-					ffmpeg.av_seek_frame(_pFormatContext, _streamIndex, targetPts, ffmpeg.AVSEEK_FLAG_ANY).ThrowExceptionIfError();
-
-				ffmpeg.avcodec_flush_buffers(_pCodecContext);
+				if (_hardwareUnused)
+					ReopenInSoftware();
+				SeekTo(targetPts);
 			}
 
 			// Decode forward from keyframe until we reach the target PTS.
@@ -369,6 +398,9 @@ namespace VDF.Core.FFTools.FFmpegNative {
 						return false;
 					}
 
+					if (_pCodecContext->hw_device_ctx != null && _pFrame->hw_frames_ctx == null && !DecodedOnGpu)
+						_hardwareUnused = true;
+
 					// Check if we've reached or passed the target position. Containers without
 					// presentation timestamps (AVI, some WMV) leave pts unset on many frames,
 					// keyframes included; stopping at those returned the keyframe's picture,
@@ -382,6 +414,14 @@ namespace VDF.Core.FFTools.FFmpegNative {
 
 					// Not at target yet - discard this frame and decode the next
 					ffmpeg.av_frame_unref(_pFrame);
+					if (_hardwareUnused && targetPts > 0) {
+						// The rest of the way goes faster with a decoder that uses the CPU cores.
+						ffmpeg.av_packet_unref(_pPacket);
+						ReopenInSoftware();
+						SeekTo(targetPts);
+						hasPendingPacket = false;
+						draining = false;
+					}
 				}
 			}
 			finally {
