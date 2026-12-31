@@ -406,8 +406,12 @@ namespace VDF.Core {
 				try {
 					if (!cancelationTokenSource.IsCancellationRequested && Settings.UseAiMatching) {
 						unionEmbeddingStore = AI.UnionEmbeddingStore.Load();
-						unionEmbeddingStore.RekeyToDatabase(AllDatabasePaths(), DatabaseUtils.Database);
-						aiEmbeddingPipeline = new AI.EmbeddingPipeline(AI.AiComponents.ModelPath, unionEmbeddingStore, cancelationTokenSource.Token);
+						if (unionEmbeddingStore.LoadFailed)
+							Logger.Instance.Warn(T("Log.AiMatchingSkipped")); // the compare finds the empty store and abstains
+						else {
+							unionEmbeddingStore.RekeyToDatabase(AllDatabasePaths(), DatabaseUtils.Database);
+							aiEmbeddingPipeline = new AI.EmbeddingPipeline(AI.AiComponents.ModelPath, unionEmbeddingStore, cancelationTokenSource.Token);
+						}
 					}
 					Logger.Instance.Info(T("Log.GatheringMediaInfo"));
 					if (!cancelationTokenSource.IsCancellationRequested)
@@ -2026,7 +2030,9 @@ namespace VDF.Core {
 				if (Settings.UseAiMatching && unionEmbeddingStore == null) {
 					// Compare-only run (no scan phase loaded the sidecar in this process).
 					unionEmbeddingStore = AI.UnionEmbeddingStore.Load();
-					if (unionEmbeddingStore.Count == 0)
+					if (unionEmbeddingStore.LoadFailed)
+						Logger.Instance.Warn(T("Log.AiMatchingSkipped"));
+					else if (unionEmbeddingStore.Count == 0)
 						Logger.Instance.Info("AI matching: no cached embeddings found — the AI pass will abstain. Run a scan to compute them.");
 				}
 				// Also when the scan phase loaded it: entries may have been respelled or renamed since.

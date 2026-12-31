@@ -14,6 +14,8 @@
   "Log.ExcludedFilesSummaryItem": "- {0}: {1:N0}{2}",
   "Log.DatabaseCheckpoint": "Database checkpoint ({0:N0} files saved to disk).",
   "Log.CrashQuarantine": "A previous session crashed while processing '{0}'. The file has been flagged and will be skipped from now on; enable 'Always retry failed sampling' in the settings to re-attempt it.",
+  "Log.AiMatchingSkipped": "AI matching is skipped this time because its saved data could not be loaded, see the previous message. The data is kept and the next scan tries again.",
+  "Log.AiPartialSkipped": "AI partial detection is skipped this time because its saved data could not be loaded, see the previous message. The data is kept and the next scan tries again.",
   "Log.SessionScan": "Scan",
   "Log.SessionCompare": "Compare",
   "Scan.Stage.BuildingFileList": "building file list",

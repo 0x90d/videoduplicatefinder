@@ -103,6 +103,38 @@ public sealed class MovedFileAiRescanTests : IDisposable {
 		Assert.Equal(3, UnionEmbeddingStore.Load().Count);
 	}
 
+	/// <summary>Another program has the files open, or there is too little memory: the scan goes on without AI.</summary>
+	[SkippableFact]
+	public async Task Scan_ThatCannotLoadTheAiData_LeavesItAsItIs() {
+		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
+		using var guard = new FfmpegStaticStateGuard();
+		Assert.True(TestVideoGenerator.GenerateH264(FfmpegEngine.FFmpegPath, Path.Combine(scanDir, "a.mp4"), 320, 240, 6));
+		Assert.True(TestVideoGenerator.GenerateH264(FfmpegEngine.FFmpegPath, Path.Combine(scanDir, "b.mp4"), 320, 240, 20));
+		await ScanAsync();
+		string[] files = [UnionEmbeddingStore.StorePath, DenseEmbeddingStore.StorePath];
+		var before = files.Select(File.ReadAllBytes).ToArray();
+
+		// A new video, so that there is something to compute and to save.
+		Assert.True(TestVideoGenerator.GenerateH264(FfmpegEngine.FFmpegPath, Path.Combine(scanDir, "c.mp4"), 320, 240, 40));
+		var locks = files.Select(f => new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.None)).ToArray();
+		try {
+			using var log = new LogCollector();
+			await ScanAsync();
+			Assert.True(log.Any("AI matching is skipped this time"));
+			Assert.True(log.Any("AI partial detection is skipped this time"));
+			Assert.False(log.Any("AI embeddings computed for this scan"));
+		}
+		finally {
+			foreach (var l in locks) l.Dispose();
+		}
+		Assert.Equal(before, files.Select(File.ReadAllBytes));
+
+		using var next = new LogCollector();
+		await ScanAsync();
+		Assert.True(next.Any("AI embeddings computed for this scan: 1"));
+		Assert.True(next.Any("(2 cached, 1 computed"));
+	}
+
 	async Task ScanAsync() {
 		var engine = new ScanEngine();
 		engine.Settings.CustomDatabaseFolder = dbDir;

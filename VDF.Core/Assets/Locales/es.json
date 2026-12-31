@@ -14,6 +14,8 @@
   "Log.ExcludedFilesSummaryItem": "- {0}: {1:N0}{2}",
   "Log.DatabaseCheckpoint": "Punto de control de base de datos ({0:N0} archivos guardados en disco).",
   "Log.CrashQuarantine": "Una sesión anterior se bloqueó al procesar '{0}'. El archivo ha sido marcado y se omitirá a partir de ahora; active 'Reintentar siempre el muestreo fallido' en la configuración para volver a intentarlo.",
+  "Log.AiMatchingSkipped": "La coincidencia por IA se omite esta vez porque no se pudieron cargar sus datos guardados, consulte el mensaje anterior. Los datos se conservan y el próximo escaneo lo intentará de nuevo.",
+  "Log.AiPartialSkipped": "La detección parcial por IA se omite esta vez porque no se pudieron cargar sus datos guardados, consulte el mensaje anterior. Los datos se conservan y el próximo escaneo lo intentará de nuevo.",
   "Log.SessionScan": "Escaneo",
   "Log.SessionCompare": "Comparación",
   "Scan.Stage.BuildingFileList": "construyendo lista de archivos",

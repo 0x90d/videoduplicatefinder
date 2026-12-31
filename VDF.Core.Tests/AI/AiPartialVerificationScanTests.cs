@@ -134,6 +134,27 @@ public sealed class AiPartialVerificationScanTests : IDisposable {
 		Assert.Equal(2, engine.LastDenseSamplingCounts.Cached);
 	}
 
+	/// <summary>Going on without the saved keyframes would sample every video again and save over them.</summary>
+	[Fact]
+	public void KeyframesThatDoNotFitInMemory_ArePutOffAndKept() {
+		AddRecordingClipAndOther();
+		byte[] before = [];
+		try {
+			var engine = Scan(prepare: _ => {
+				before = File.ReadAllBytes(DenseEmbeddingStore.StorePath);
+				AiDataFile.TestOverrideAvailableMemory = () => 1000;
+			});
+			Assert.Empty(engine.Duplicates);
+			Assert.Equal(0, reads);
+			Assert.Equal(before, File.ReadAllBytes(DenseEmbeddingStore.StorePath));
+		}
+		finally {
+			AiDataFile.TestOverrideAvailableMemory = null;
+		}
+
+		Assert.Equal(new[] { "clip.mp4" }, Clips(Scan()));
+	}
+
 	/// <summary>#975: a copy that lacks the first seconds, of a recording that has an ordinary copy too.</summary>
 	[Fact]
 	public void NearlyFullLengthCut_JoinsTheGroupItsSourceIsIn() {

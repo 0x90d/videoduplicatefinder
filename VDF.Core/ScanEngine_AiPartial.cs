@@ -67,6 +67,10 @@ namespace VDF.Core {
 
 			// ── Phase A: dense keyframe embeddings (sidecar-cached) ─────────────
 			var store = DenseEmbeddingStore.Load();
+			if (store.LoadFailed) {
+				Logger.Instance.Warn(T("Log.AiPartialSkipped"));
+				return;
+			}
 			store.RekeyToDatabase(AllDatabasePaths(), DatabaseUtils.Database);
 			if (store.Count > 0)
 				Logger.Instance.Info($"AI partial detection: keyframe cache loaded ({store.Count:N0} record(s)).");

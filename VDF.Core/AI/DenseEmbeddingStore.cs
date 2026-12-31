@@ -61,6 +61,13 @@ namespace VDF.Core.AI {
 		/// <summary>Test hook: isolates store tests from the real database folder.</summary>
 		internal static string? TestOverrideStorePath;
 
+		/// <summary>
+		/// The file is there but could not be loaded this time (<see cref="AiDataFile"/>), so this store is
+		/// empty although there is data. It does not write, and the pass that needs it is skipped: it would
+		/// compute everything again for nothing.
+		/// </summary>
+		internal bool LoadFailed { get; private set; }
+
 		internal int Count => records.Count;
 		internal IEnumerable<string> Paths => records.Keys;
 
@@ -81,6 +88,8 @@ namespace VDF.Core.AI {
 			if (!File.Exists(path))
 				return store;
 			try {
+				// Measured 1.1, plus what the signatures for comparing take on top.
+				AiDataFile.EnsureFitsInMemory(path, memoryPerByte: 1.25);
 				using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16);
 				using var reader = new BinaryReader(stream, Encoding.UTF8);
 				Span<byte> magic = stackalloc byte[Magic.Length];
@@ -116,8 +125,8 @@ namespace VDF.Core.AI {
 			}
 			catch (Exception e) {
 				// The cache is recomputable — a torn or corrupt file must never block a scan.
-				Logger.Instance.Warn($"Dense embedding cache unreadable, rebuilding ({e.Message}): {path}");
 				store.records.Clear();
+				store.LoadFailed = AiDataFile.HasToStay(e, path);
 			}
 			return store;
 		}
@@ -143,6 +152,8 @@ namespace VDF.Core.AI {
 		/// only costs recompute time.
 		/// </summary>
 		internal void Save(IReadOnlySet<string>? keepOnly) {
+			if (LoadFailed)
+				return;
 			string path = StorePath;
 			string tempPath = path + ".tmp";
 			try {

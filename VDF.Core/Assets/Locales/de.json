@@ -14,6 +14,8 @@
   "Log.ExcludedFilesSummaryItem": "- {0}: {1:N0}{2}",
   "Log.DatabaseCheckpoint": "Datenbank-Checkpoint ({0:N0} Dateien auf Festplatte gespeichert).",
   "Log.CrashQuarantine": "Eine frühere Sitzung ist bei der Verarbeitung von '{0}' abgestürzt. Die Datei wurde markiert und wird ab jetzt übersprungen; aktivieren Sie 'Fehlgeschlagene Abtastung immer wiederholen' in den Einstellungen, um sie erneut zu verarbeiten.",
+  "Log.AiMatchingSkipped": "Der KI-Abgleich wird diesmal übersprungen, weil seine gespeicherten Daten nicht geladen werden konnten, siehe vorherige Meldung. Die Daten bleiben erhalten, und der nächste Scan versucht es erneut.",
+  "Log.AiPartialSkipped": "Die KI-Teilerkennung wird diesmal übersprungen, weil ihre gespeicherten Daten nicht geladen werden konnten, siehe vorherige Meldung. Die Daten bleiben erhalten, und der nächste Scan versucht es erneut.",
   "Log.SessionScan": "Scan",
   "Log.SessionCompare": "Vergleich",
   "Scan.Stage.BuildingFileList": "Dateiliste erstellen",

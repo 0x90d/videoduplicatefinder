@@ -14,6 +14,8 @@
   "Log.ExcludedFilesSummaryItem": "- {0}: {1:N0}{2}",
   "Log.DatabaseCheckpoint": "Checkpoint do banco de dados ({0:N0} arquivos salvos no disco).",
   "Log.CrashQuarantine": "Uma sessão anterior travou ao processar '{0}'. O arquivo foi marcado e será ignorado a partir de agora; ative 'Sempre repetir amostragem com falha' nas configurações para tentar novamente.",
+  "Log.AiMatchingSkipped": "A correspondência por IA foi ignorada desta vez porque os dados salvos não puderam ser carregados, veja a mensagem anterior. Os dados são mantidos e a próxima varredura tentará novamente.",
+  "Log.AiPartialSkipped": "A detecção parcial por IA foi ignorada desta vez porque os dados salvos não puderam ser carregados, veja a mensagem anterior. Os dados são mantidos e a próxima varredura tentará novamente.",
   "Log.SessionScan": "Varredura",
   "Log.SessionCompare": "Comparação",
   "Scan.Stage.BuildingFileList": "construindo lista de arquivos",
