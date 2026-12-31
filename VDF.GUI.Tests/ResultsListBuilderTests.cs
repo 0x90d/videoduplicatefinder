@@ -502,6 +502,41 @@ namespace VDF.GUI.Tests {
 			Assert.Equal(new[] { items[0].ItemInfo.Path }, ProbesOfOneBuild(items, _ => true));
 		}
 
+		// Every rebuild creates all rows again, 200,000 of them in a large library.
+		[Fact]
+		public void Rows_TakeLittleMemory_WhileNothingListens() {
+			const int count = 1000;
+			var item = Pair("a.mp4")[0];
+			ResultsItemRow Row(int i) => new(item) {
+				IsBest = i % 2 == 0, BestTooltip = "tip", IsTombstone = i % 2 == 1, IsOffline = i % 2 == 0, AccessibleName = "name",
+			};
+			var rows = new ResultsItemRow[count];
+			Row(0); // whatever only the first one needs
+
+			long before = GC.GetAllocatedBytesForCurrentThread();
+			for (int i = 0; i < count; i++) rows[i] = Row(i);
+			long perRow = (GC.GetAllocatedBytesForCurrentThread() - before) / count;
+
+			Assert.InRange(perRow, 1, 300);
+		}
+
+		[Fact]
+		public void Row_TellsOnlyAboutWhatChanged() {
+			var row = new ResultsItemRow(Pair("a.mp4")[0]);
+			var changed = new List<string?>();
+			row.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+			for (int i = 0; i < 2; i++) { // the second time nothing is new
+				row.IsBest = true;
+				row.BestTooltip = "tip";
+				row.IsTombstone = true;
+				row.IsOffline = true;
+				row.AccessibleName = "name";
+			}
+
+			Assert.Equal(new[] { nameof(row.IsBest), nameof(row.BestTooltip), nameof(row.IsTombstone), nameof(row.IsOffline), nameof(row.AccessibleName) }, changed);
+		}
+
 		[Theory]
 		[InlineData(true)]
 		[InlineData(false)]

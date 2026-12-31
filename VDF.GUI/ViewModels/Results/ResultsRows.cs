@@ -14,7 +14,9 @@
 // */
 //
 
+using System.ComponentModel;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 
 namespace VDF.GUI.ViewModels {
 
@@ -66,19 +68,30 @@ namespace VDF.GUI.ViewModels {
 		}
 	}
 
-	/// <summary>Member entry of the flattened results list, wrapping the shared item VM.</summary>
-	public sealed class ResultsItemRow : ReactiveUI.ReactiveObject {
+	/// <summary>
+	/// Member entry of the flattened results list, wrapping the shared item VM. Not a ReactiveObject:
+	/// every rebuild creates all rows again, and that costs about 1 KB per row as soon as one of its
+	/// properties is set, half a second for 200,000 files.
+	/// </summary>
+	public sealed class ResultsItemRow : INotifyPropertyChanged {
 		public ResultsItemRow(DuplicateItemVM item) => Item = item;
+
+		public event PropertyChangedEventHandler? PropertyChanged;
+		void Set<T>(ref T field, T value, [CallerMemberName] string? name = null) {
+			if (EqualityComparer<T>.Default.Equals(field, value)) return;
+			field = value;
+			PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+		}
 
 		public DuplicateItemVM Item { get; }
 		public ResultsGroupHeader Group { get; internal set; } = null!;
 		/// <summary>The member the quality ranker would keep; shown as the BEST badge.</summary>
-		public bool IsBest { get; internal set => ReactiveUI.IReactiveObjectExtensions.RaiseAndSetIfChanged(this, ref field, value); }
+		public bool IsBest { get; internal set => Set(ref field, value); }
 		/// <summary>BEST badge tooltip: which quality criterion decided (#839).</summary>
-		public string? BestTooltip { get; internal set => ReactiveUI.IReactiveObjectExtensions.RaiseAndSetIfChanged(this, ref field, value); }
+		public string? BestTooltip { get; internal set => Set(ref field, value); }
 		/// <summary>"Already deleted" and offline badges, set by the builder, and by the background check for a file that is gone since.</summary>
-		public bool IsTombstone { get; internal set => ReactiveUI.IReactiveObjectExtensions.RaiseAndSetIfChanged(this, ref field, value); }
-		public bool IsOffline { get; internal set => ReactiveUI.IReactiveObjectExtensions.RaiseAndSetIfChanged(this, ref field, value); }
+		public bool IsTombstone { get; internal set => Set(ref field, value); }
+		public bool IsOffline { get; internal set => Set(ref field, value); }
 		/// <summary>
 		/// This member's HDR format beats at least one other member of the group — only
 		/// then does the HDR chip turn green. In uniform groups (all HDR10, or all SDR)
@@ -89,7 +102,7 @@ namespace VDF.GUI.ViewModels {
 		/// What a screen reader says for this row, set along with the badges. The checked state is
 		/// not part of it, the view adds it.
 		/// </summary>
-		public string AccessibleName { get; internal set => ReactiveUI.IReactiveObjectExtensions.RaiseAndSetIfChanged(this, ref field, value); } = string.Empty;
+		public string AccessibleName { get; internal set => Set(ref field, value); } = string.Empty;
 
 		/// <summary>
 		/// Metrics in which every member of the group has the same value. Those are shown
