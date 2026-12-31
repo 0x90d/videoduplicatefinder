@@ -810,7 +810,7 @@
 	"Settings.Row.IncludeSubDirectories.Desc": "Analizza anche tutte le sottocartelle delle cartelle elencate.",
 	"Settings.Row.IncludeImages.Desc": "Analizza anche foto e altre immagini, non soltanto video.",
 	"Settings.Row.IgnoreReadOnlyFolders.Desc": "Ignora le cartelle contrassegnate come di sola lettura.",
-	"Settings.Row.HardwareAcceleration.Desc": "Consente a FFmpeg di usare la GPU per decodificare i video, soprattutto quelli ad alta risoluzione. Il collegamento nativo incide maggiormente sulla velocità complessiva. La modalità 'auto' sceglie il metodo adatto al sistema e usa la CPU per i file che la GPU non può decodificare. Se la decodifica fallisce o le anteprime sono danneggiate, scegli 'none' per usare la CPU.",
+	"Settings.Row.HardwareAcceleration.Desc": "Consente a FFmpeg di usare la GPU per decodificare i video. Conviene soprattutto per i video 4K con il collegamento nativo attivo; negli altri casi la CPU è di solito più veloce. La modalità 'auto' sceglie il metodo adatto al sistema e usa la CPU per i file che la GPU non può decodificare. Se la decodifica fallisce o le anteprime sono danneggiate, scegli 'none' (impostazione predefinita) per usare la CPU.",
 	"Settings.Row.CustomCommands.Title": "Comandi di apertura personalizzati",
 	"Settings.Row.CustomCommands.Desc": "Comandi personalizzati per aprire uno o più file, ad esempio 'nemo --tabs %f', dove %f rappresenta i file.",
 	"Settings.Row.ScheduledScan.Desc": "Avvia automaticamente una scansione ogni giorno all'ora indicata, mentre l'app è in esecuzione.",

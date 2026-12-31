@@ -197,11 +197,13 @@ namespace VDF.GUI.Data {
 			get;
 			set => this.RaiseAndSetIfChanged(ref field, value);
 		}
+		// Off: preparing the GPU for every file (for every picture in process mode) takes longer than
+		// decoding the few pictures a scan needs. It pays off for 4K with the native binding only.
 		[JsonPropertyName("HardwareAccelerationMode")]
 		public Core.FFTools.FFHardwareAccelerationMode HardwareAccelerationMode {
 			get;
 			set => this.RaiseAndSetIfChanged(ref field, value);
-		} = Core.FFTools.FFHardwareAccelerationMode.auto;
+		} = Core.FFTools.FFHardwareAccelerationMode.none;
 		// Part of the "Edited & altered copies" default profile (see IgnoreBlackPixels note).
 		[JsonPropertyName("CompareHorizontallyFlipped")]
 		public bool CompareHorizontallyFlipped {

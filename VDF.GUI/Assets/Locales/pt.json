@@ -810,7 +810,7 @@
 	"Settings.Row.IncludeSubDirectories.Desc": "Verificar também todas as subpastas das pastas da lista.",
 	"Settings.Row.IncludeImages.Desc": "Verificar também fotos e outras imagens, não apenas vídeos.",
 	"Settings.Row.IgnoreReadOnlyFolders.Desc": "Ignorar pastas marcadas como somente leitura.",
-	"Settings.Row.HardwareAcceleration.Desc": "Permite que o FFmpeg use a GPU para decodificar vídeo; isso compensa principalmente em arquivos de alta resolução, enquanto a ligação nativa acima importa mais para a velocidade geral do escaneamento. 'auto' escolhe um método adequado ao seu sistema e usa a CPU para os arquivos que a GPU não consegue decodificar. 'none' (decodificação por CPU) é a opção segura se a decodificação falhar ou as miniaturas parecerem corrompidas.",
+	"Settings.Row.HardwareAcceleration.Desc": "Permite que o FFmpeg use a GPU para decodificar vídeo. Isso compensa principalmente em vídeos 4K com a ligação nativa acima ativada; nos demais casos, a CPU costuma ser mais rápida. 'auto' escolhe um método adequado ao seu sistema e usa a CPU para os arquivos que a GPU não consegue decodificar. 'none' (decodificação por CPU) é a opção padrão e a mais segura se a decodificação falhar ou as miniaturas parecerem corrompidas.",
 	"Settings.Row.CustomCommands.Title": "Comandos de abertura personalizados",
 	"Settings.Row.CustomCommands.Desc": "Seus próprios comandos para abrir um ou vários arquivos, p. ex. 'nemo --tabs %f' — %f representa o(s) arquivo(s).",
 	"Settings.Row.ScheduledScan.Desc": "Inicia uma verificação automaticamente todos os dias no horário definido enquanto o aplicativo estiver aberto.",

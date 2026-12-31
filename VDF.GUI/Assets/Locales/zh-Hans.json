@@ -810,7 +810,7 @@
 	"Settings.Row.IncludeSubDirectories.Desc": "同时扫描列表中文件夹的所有子文件夹。",
 	"Settings.Row.IncludeImages.Desc": "同时扫描照片及其他图片，而不仅是视频。",
 	"Settings.Row.IgnoreReadOnlyFolders.Desc": "跳过标记为只读的文件夹。",
-	"Settings.Row.HardwareAcceleration.Desc": "允许 FFmpeg 使用 GPU 解码视频；这主要对高分辨率文件有收益，对整体扫描速度而言，上方的原生绑定更重要。“auto”会选择适合你系统的方式，GPU 无法解码的文件则使用 CPU。如果解码失败或缩略图损坏，“none”（CPU 解码）是安全的选择。",
+	"Settings.Row.HardwareAcceleration.Desc": "允许 FFmpeg 使用 GPU 解码视频。这主要在启用上方的原生绑定时对 4K 视频有收益；其他情况下通常 CPU 更快。“auto”会选择适合你系统的方式，GPU 无法解码的文件则使用 CPU。如果解码失败或缩略图损坏，默认的“none”（CPU 解码）是安全的选择。",
 	"Settings.Row.CustomCommands.Title": "自定义打开命令",
 	"Settings.Row.CustomCommands.Desc": "自定义打开一个或多个文件的命令，例如“nemo --tabs %f”——%f 代表文件。",
 	"Settings.Row.ScheduledScan.Desc": "应用运行期间，每天在指定时间自动开始扫描。",

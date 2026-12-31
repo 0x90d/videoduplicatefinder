@@ -810,7 +810,7 @@
 	"Settings.Row.IncludeSubDirectories.Desc": "Also scan every subfolder of the folders on your list.",
 	"Settings.Row.IncludeImages.Desc": "Scan photos and other images too, not just videos.",
 	"Settings.Row.IgnoreReadOnlyFolders.Desc": "Skip folders that are marked read-only.",
-	"Settings.Row.HardwareAcceleration.Desc": "Let FFmpeg use the GPU to decode video; this mainly pays off on high-resolution files, while the native binding above matters more for overall scan speed. 'auto' picks a suitable method for your system and uses the CPU for files the GPU cannot decode. 'none' (CPU decoding) is the safe choice if decoding fails or thumbnails look corrupted.",
+	"Settings.Row.HardwareAcceleration.Desc": "Let FFmpeg use the GPU to decode video. This mainly pays off for 4K videos with the native binding above turned on; otherwise the CPU is usually faster. 'auto' picks a suitable method for your system and uses the CPU for files the GPU cannot decode. 'none' (CPU decoding) is the default, and the safe choice if decoding fails or thumbnails look corrupted.",
 	"Settings.Row.CustomCommands.Title": "Custom open commands",
 	"Settings.Row.CustomCommands.Desc": "Your own commands for opening one or several files, e.g. 'nemo --tabs %f' — %f stands for the file(s).",
 	"Settings.Row.ScheduledScan.Desc": "Start a scan automatically every day at the given time while the app is running.",
