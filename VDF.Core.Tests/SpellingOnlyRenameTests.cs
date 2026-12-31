@@ -53,6 +53,8 @@ public class SpellingOnlyRenameTests : IDisposable {
 		// Clear before restoring: entries hashed with ordinal keys must not outlive the switch back.
 		DatabaseUtils.Database.Clear();
 		CoreUtils.IsWindows = _wasWindows;
+		DatabaseUtils.CustomDatabaseFolder = null;
+		DatabaseUtils.InvalidateDatabaseFolder();
 		try { Directory.Delete(_dir, recursive: true); } catch { }
 	}
 
@@ -436,8 +438,12 @@ public class SpellingOnlyRenameTests : IDisposable {
 		var engine = new ScanEngine();
 		engine.Settings.IncludeList.Add(real);
 
-		Assert.Equal(1, engine.RespellEntriesUnderIncludeFolders());
+		// It also collects the crash breadcrumbs in the database folder.
+		DatabaseUtils.CustomDatabaseFolder = _dir;
+		DatabaseUtils.InvalidateDatabaseFolder();
+		engine.PrepareCompareEntries();
 		Assert.Equal(Path.Combine(real, "gone.mp4"), entry.Path);
+		Assert.True(engine.databaseUnsaved, "the new spelling would be lost with a comparison that is stopped");
 	}
 
 	[SkippableFact]

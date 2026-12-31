@@ -217,6 +217,29 @@ public class PartialClipVisualCacheTests : IDisposable {
 	}
 
 	[Fact]
+	public void ResultsAreSavedWhileTheCheckRuns() {
+		AddBasicLibrary();
+		Add("e", "clip2.mp4", 29, SourceFp[5..9], gray: 10);
+		var engine = NewEngine(null);
+		engine.Settings.MaxDegreeOfParallelism = 1;
+		int entriesOnDisk = 0, clipsDone = 0;
+		engine.DecodeGrayFrames = (string file, IReadOnlyList<double> times, bool logging, out FfmpegEngine.GrayFrameSource decodedBy, Func<int, byte[], bool>? keepDecoding) => {
+			if (File.Exists(CacheFile))
+				entriesOnDisk++;
+			return Decode(file, times, logging, out decodedBy, keepDecoding);
+		};
+		engine.Progress += (_, e) => {
+			// As soon as the check starts: its first finished clip finds the interval elapsed.
+			if (e.CurrentStage == "verifying partial clips" && clipsDone++ == 0)
+				engine.lastCheckpointTime = DateTime.UtcNow - TimeSpan.FromHours(1);
+		};
+
+		engine.ScanForPartialDuplicates();
+
+		Assert.True(entriesOnDisk > 0, "the second clip was decoded without the first one's results on disk");
+	}
+
+	[Fact]
 	public void NewVideo_OnlyItsPairsAreDecoded() {
 		AddBasicLibrary();
 		Run();

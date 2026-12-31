@@ -259,4 +259,23 @@ public sealed class AiPartialVerificationScanTests : IDisposable {
 
 		Assert.Equal(new[] { "clip.mp4" }, Clips(Scan()));
 	}
+
+	/// <summary>Comparing the footage can take hours: what is done must be on disk before the last pair is.</summary>
+	[Fact]
+	public void ComparedPairs_AreSavedWhileTheOthersAreCompared() {
+		AddRecordingClipAndOther();
+		int saved = 0;
+
+		Scan(prepare: engine => {
+			engine.Settings.MaxDegreeOfParallelism = 1;
+			var read = engine.ReadAiPartialFrames!;
+			engine.ReadAiPartialFrames = (path, start, count, interval, token) => {
+				engine.SaveProgress();
+				saved = Math.Max(saved, AiPartialVerifyCache.Load(AiPartialVerifyCache.FilePath).Count);
+				return read(path, start, count, interval, token);
+			};
+		});
+
+		Assert.Equal(1, saved); // the first of the two pairs, while the second is read
+	}
 }

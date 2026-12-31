@@ -26,7 +26,7 @@ namespace VDF.Core.Tests;
 /// then lost hours of progress. Any pushed progress report must attempt a
 /// checkpoint (PR #883).
 /// </summary>
-[Collection("DatabaseUtils")] // TryDatabaseCheckpoint saves the static DatabaseUtils state
+[Collection("DatabaseUtils")] // the checkpoint saves the static DatabaseUtils state
 public class CheckpointStarvationTests {
 
 	[Fact]
@@ -39,6 +39,7 @@ public class CheckpointStarvationTests {
 			var engine = new ScanEngine();
 			engine.Settings.DatabaseCheckpointIntervalMinutes = 1;
 			engine.InitProgress(1000, "");
+			engine.BeginProgressSaves(engine.SaveGatheringProgress); // what the gathering stage starts with
 			// The checkpoint interval has long elapsed by the time the reports below arrive.
 			engine.lastCheckpointTime = DateTime.UtcNow - TimeSpan.FromMinutes(10);
 
@@ -48,7 +49,7 @@ public class CheckpointStarvationTests {
 			engine.IncrementProgress("stalling.mp4");
 
 			Assert.True(File.Exists(Path.Combine(dbDir, "ScannedFiles.db")),
-				"No database checkpoint was written - stage reports starved TryDatabaseCheckpoint again (#868).");
+				"No database checkpoint was written - stage reports starved the checkpoint again (#868).");
 		}
 		finally {
 			DatabaseUtils.CustomDatabaseFolder = null;

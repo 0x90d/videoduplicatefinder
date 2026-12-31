@@ -167,6 +167,8 @@ namespace VDF.Core.AI {
 						foreach (string stale in records.Keys.Where(k => !keepOnly.Contains(k)).ToList())
 							records.TryRemove(stale, out _);
 					}
+					// Before reading the records: one added while they are written must leave the store dirty.
+					dirty = false;
 					using (var stream = new FileStream(tempPath, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
 					using (var writer = new BinaryWriter(stream, Encoding.UTF8)) {
 						writer.Write(Magic);
@@ -186,10 +188,10 @@ namespace VDF.Core.AI {
 						}
 					}
 					File.Move(tempPath, path, overwrite: true);
-					dirty = false;
 				}
 			}
 			catch (Exception e) {
+				dirty = true;
 				Logger.Instance.Warn($"Failed to save the AI embedding cache (will recompute next time): {e.Message}");
 				try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
 			}
