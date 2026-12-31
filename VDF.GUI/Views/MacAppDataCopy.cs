@@ -39,27 +39,28 @@ namespace VDF.GUI.Views {
 		internal static void Run(IClassicDesktopStyleApplicationLifetime desktop) {
 			if (CoreUtils.MacApp is not { } app)
 				return;
+			// Closing a window shown here would end the app otherwise. The main window sets the same.
+			desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+			List<string> sources = [];
 			try {
-				Run(desktop, app);
+				string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+				sources = MacAppData.FindApps(app, new[] { "/Applications", Path.Combine(home, "Applications") });
+				Run(app, sources);
 			}
 			catch (Exception e) {
 				// The Library folders cannot be used, for example: as before, the app's own folder can.
 				CoreUtils.KeepDataInMacApp = true;
-				Messages.Add(string.Format(App.Lang["MacData.KeptInApp"], e.Message));
+				Handle(MacAppData.NoFolder(sources, e.Message), null, app, string.Empty);
 			}
 		}
 
-		static void Run(IClassicDesktopStyleApplicationLifetime desktop, string app) {
+		static void Run(string app, List<string> sources) {
 			string state = CoreUtils.GetDefaultStateFolder(), settings = CoreUtils.GetDefaultSettingsFolder();
-			string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-			var sources = MacAppData.FindApps(app, new[] { "/Applications", Path.Combine(home, "Applications") });
 			var data = new MacAppData(state, settings, sources, MacAppData.FindOtherInstance);
 
 			// The settings are not loaded yet, and it is not decided which ones will be.
 			App.Lang.CurrentLanguage = App.Lang.ToAvailableLanguage(
 				MacAppData.SavedLanguage(sources.Prepend(settings)) ?? new SettingsFile().LanguageCode);
-			// Closing the progress window would end the app otherwise. The main window sets the same.
-			desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
 			var progress = new ProgressBar { IsIndeterminate = true };
 			data.Progress = (done, total) => Dispatcher.UIThread.Post(() => {
@@ -76,7 +77,7 @@ namespace VDF.GUI.Views {
 			Handle(copy.GetAwaiter().GetResult(), data, app, state);
 		}
 
-		static void Handle(MacAppData.Outcome outcome, MacAppData data, string app, string state) {
+		static void Handle(MacAppData.Outcome outcome, MacAppData? data, string app, string state) {
 			switch (outcome.Result) {
 			case MacAppData.Result.Copied:
 				LogText = $"Copied library and settings from {outcome.Source} to {state}";
@@ -93,7 +94,7 @@ namespace VDF.GUI.Views {
 			case MacAppData.Result.Failed:
 				if (Ask(string.Format(App.Lang["MacData.NotCopied"], Bidi.Isolate(outcome.Source), outcome.Error), MessageBoxButtons.Yes | MessageBoxButtons.No) != MessageBoxButtons.Yes)
 					Environment.Exit(0);
-				data.GoOnWithoutLibrary(outcome.Source);
+				data?.GoOnWithoutLibrary(outcome.Source);
 				break;
 			case MacAppData.Result.FailedAfterCommit:
 				Ask(string.Format(App.Lang["MacData.NotFinished"], outcome.Error), MessageBoxButtons.Ok);

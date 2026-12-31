@@ -276,6 +276,18 @@ public class MacAppDataTests : IDisposable {
 		data.GoOnWithoutLibrary(app); // cannot be noted down there, which must not end in an error
 	}
 
+	/// <summary>Even the folder to copy to cannot be had: only the app with the library can be named.</summary>
+	[Fact]
+	public void NoFolderToCopyTo_NamesTheAppTheLibraryIsIn() {
+		string another = MakeApp(root, "VDF 2.app");
+		Assert.Equal(new(MacAppData.Result.Failed, Error: "denied"), MacAppData.NoFolder([another, app], "denied"));
+		FillApp(New);
+		Assert.Equal(new(MacAppData.Result.Failed, app, Error: "denied"), MacAppData.NoFolder([another, app], "denied"));
+
+		using var inUse = new FileStream(Path.Combine(app, Settings), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+		Assert.Null(MacAppData.NoFolder([another, app], "denied").Source); // must not end in an error
+	}
+
 	[Fact]
 	public void SourceChangedWhileCopying_Fails() {
 		FillApp(New);

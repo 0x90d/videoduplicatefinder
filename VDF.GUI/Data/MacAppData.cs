@@ -80,13 +80,13 @@ namespace VDF.GUI.Data {
 					return new(Result.NothingToDo);
 				committed = Directory.Exists(InState(CopiedName));
 				// Known before anything is written: a failure below has to name the app the library is in.
-				if (!committed && (source = FindSource()) == null)
+				if (!committed && (source = FindSource(sources)) == null)
 					return new(Result.NothingToDo);
 				using FileStream _ = WaitForLock();
 				if (File.Exists(InState(MarkerName))) // another instance was faster
 					return new(Result.NothingToDo);
 				committed = IsCommitted();
-				if (!committed && (source = FindSource()) == null)
+				if (!committed && (source = FindSource(sources)) == null)
 					return new(Result.NothingToDo);
 				if (otherInstance() is { } other)
 					throw new InvalidOperationException(string.Format(App.Lang["MacData.OtherInstance"], other));
@@ -204,7 +204,18 @@ namespace VDF.GUI.Data {
 			}
 		}
 
-		string? FindSource() {
+		/// <summary>The outcome when there is not even a folder to copy to.</summary>
+		internal static Outcome NoFolder(IReadOnlyList<string> sources, string error) {
+			string? source = null;
+			try {
+				source = FindSource(sources);
+			}
+			// Then the message cannot name it.
+			catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+			return new(Result.Failed, source, Error: error);
+		}
+
+		static string? FindSource(IReadOnlyList<string> sources) {
 			// OrderBy is stable: the running app comes first among equals.
 			string? withDatabase = sources.Where(s => LibraryTime(s, s) != null).OrderByDescending(s => LibraryTime(s, s)).FirstOrDefault();
 			return withDatabase ?? sources.FirstOrDefault(s => File.Exists(Path.Combine(s, SettingsName)));
