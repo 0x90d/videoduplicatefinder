@@ -59,6 +59,37 @@ public class HardwareDecodeFallbackTests {
 		Assert.False(FfmpegEngine.NativeDisabledForSession);
 	}
 
+	/// <summary>'auto' works with the native binding, with a GPU or without, and finds the same picture.</summary>
+	[SkippableTheory]
+	[InlineData(nameof(FfmpegFixture.H264_8bit))]
+	[InlineData(nameof(FfmpegFixture.HEVC_10bit))]
+	[InlineData(nameof(FfmpegFixture.Mpeg4Avi_NoKeyframePts))]
+	public void Auto_DecodesNativelyAndFindsTheSamePicture(string video) {
+		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
+		Skip.If(!_fixture.NativeBindingAvailable, "FFmpeg native libraries not available");
+		string? file = (string?)typeof(FfmpegFixture).GetProperty(video)!.GetValue(_fixture);
+		Skip.If(file == null, "test video not generated");
+
+		using var guard = new FfmpegStaticStateGuard();
+		FfmpegEngine.CustomFFArguments = string.Empty;
+		using var log = new LogCollector();
+		byte[][] Sample(FFHardwareAccelerationMode mode) {
+			FfmpegEngine.UseNativeBinding = true;
+			FfmpegEngine.HardwareAccelerationMode = mode;
+			var entry = new FileEntry(file!) { mediaInfo = FFProbeEngine.GetMediaInfo(file!, extendedLogging: false) };
+			Assert.True(FfmpegEngine.GetGrayBytesFromVideo(entry, new List<float> { 0.3f, 0.7f }, 0, extendedLogging: false));
+			return entry.grayBytes.OrderBy(g => g.Key).Select(g => g.Value!).ToArray();
+		}
+
+		byte[][] software = Sample(FFHardwareAccelerationMode.none);
+		byte[][] auto = Sample(FFHardwareAccelerationMode.auto);
+		Assert.Equal(software.Length, auto.Length);
+		for (int i = 0; i < software.Length; i++)
+			Assert.True(software[i].Zip(auto[i], (a, b) => Math.Abs(a - b)).Max() <= 2, $"other picture at sample {i}");
+		Assert.False(log.Any("Failed using native FFmpeg binding"));
+		Assert.False(FfmpegEngine.NativeDisabledForSession);
+	}
+
 	[SkippableFact]
 	public void HardwareDecoderThatNeverWorks_IsSkippedAfterFiveRescues() {
 		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);

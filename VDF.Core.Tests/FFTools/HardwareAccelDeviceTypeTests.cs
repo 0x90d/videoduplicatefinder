@@ -41,4 +41,24 @@ public class HardwareAccelDeviceTypeTests {
 		FfmpegEngine.HardwareAccelerationMode = mode;
 		Assert.Equal(expected, FfmpegEngine.GetConfiguredHardwareDeviceType());
 	}
+
+	[Fact]
+	public void Auto_TakesTheFirstDeviceThatOpens() {
+		var asked = new List<AVHWDeviceType>();
+		AVHWDeviceType picked = FfmpegEngine.PickAutoHardwareDevice(
+			[AVHWDeviceType.AV_HWDEVICE_TYPE_D3D11VA, AVHWDeviceType.AV_HWDEVICE_TYPE_DXVA2, AVHWDeviceType.AV_HWDEVICE_TYPE_CUDA],
+			type => { asked.Add(type); return type == AVHWDeviceType.AV_HWDEVICE_TYPE_DXVA2; });
+		Assert.Equal(AVHWDeviceType.AV_HWDEVICE_TYPE_DXVA2, picked);
+		Assert.Equal([AVHWDeviceType.AV_HWDEVICE_TYPE_D3D11VA, AVHWDeviceType.AV_HWDEVICE_TYPE_DXVA2], asked);
+	}
+
+	[Fact]
+	public void Auto_WithoutAWorkingDevice_DecodesInSoftware() =>
+		Assert.Equal(AVHWDeviceType.AV_HWDEVICE_TYPE_NONE, FfmpegEngine.PickAutoHardwareDevice(FfmpegEngine.AutoHardwareCandidates, _ => false));
+
+	[Fact]
+	public void Auto_NeverTriesVulkan() {
+		Assert.NotEmpty(FfmpegEngine.AutoHardwareCandidates);
+		Assert.DoesNotContain(AVHWDeviceType.AV_HWDEVICE_TYPE_VULKAN, FfmpegEngine.AutoHardwareCandidates);
+	}
 }
