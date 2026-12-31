@@ -199,6 +199,7 @@ jobs:
           body: |
             Note: These are daily builds. Attachments are automatically created and replaced on every new commit. Regardless of what the message above says. If you experience upgrade issues you may need to delete your 'ScannedFiles.db' file in VDF folder.
             4.2 highlights: .NET 11 and FFmpeg 9 (on x64 this needs a CPU with SSE4.2 and POPCNT, older ones stay on 4.1.1), Arabic and Russian, better partial clip detection. Databases and settings carry over. Prefer the interface from before 4.1? The final classic build stays available in the 4.0.x release.
+            **macOS:** VDF now keeps its data outside the app. Open the new version once *before* you replace the old one, with the old app still in Applications and closed. It copies your library and settings. If you replace the old app first, its data is lost.
             Last build based on ${{ steps.vars.outputs.sha_short }}
       env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
