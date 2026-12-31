@@ -68,6 +68,12 @@ namespace VDF.Core.Utils {
 
 		internal static PartialClipVisualCache Empty() => new(new());
 
+		/// <summary>
+		/// The file is there but could not be loaded: too little memory, or locked by another program.
+		/// Its results are not in here, so <see cref="Save"/> has to get them first.
+		/// </summary>
+		internal bool LoadFailed { get; private set; }
+
 		internal int Count => results.Count;
 
 		internal static string FilePath => System.IO.Path.Combine(DatabaseUtils.GetDatabaseFolderPath(), FileName);
@@ -135,8 +141,10 @@ namespace VDF.Core.Utils {
 				return new PartialClipVisualCache(results);
 			}
 			catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or OutOfMemoryException or FormatException) {
-				status = "cache file is unreadable";
-				return Empty();
+				var empty = Empty();
+				empty.LoadFailed = !AI.AiDataFile.IsDamage(ex);
+				status = empty.LoadFailed ? $"cache file could not be loaded: {ex.Message}" : "cache file is unreadable";
+				return empty;
 			}
 		}
 
@@ -147,12 +155,24 @@ namespace VDF.Core.Utils {
 		/// interrupted run never throws results away. <paramref name="current"/> (this run's files by
 		/// path) also drops pairs stored for an earlier version of a file this run saw changed: they
 		/// can never match again, and a file that is re-tagged or remuxed in place would keep adding them.
+		/// After a failed load the stored results are added first. While that is not possible, nothing is
+		/// written: the file can hold hours of decoding, for videos of other scans too.
 		/// </summary>
 		internal void Save(string file, SettingsKey key, IReadOnlySet<string>? keepOnly,
 			IReadOnlyDictionary<string, Identity>? current = null) {
 			string temp = file + ".tmp";
 			try {
 				lock (saveLock) {
+					if (LoadFailed) {
+						var stored = Load(file, key, out string status);
+						if (stored.LoadFailed) {
+							Logger.Instance.Warn($"Partial clip detection: the visual check cache is left as it is ({status}).");
+							return;
+						}
+						foreach (var (pair, visualSim) in stored.results)
+							results.TryAdd(pair, visualSim);
+						LoadFailed = false;
+					}
 					if (keepOnly != null)
 						foreach (var stale in results.Keys.Where(k => !keepOnly.Contains(k.Source.Audio.Path) || !keepOnly.Contains(k.Clip.Audio.Path)).ToList())
 							results.TryRemove(stale, out _);
