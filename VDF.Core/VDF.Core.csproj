@@ -31,6 +31,7 @@
     <EmbeddedResource Include="Assets\Locales\de.json" />
     <EmbeddedResource Include="Assets\Locales\es.json" />
     <EmbeddedResource Include="Assets\Locales\fr.json" />
+    <EmbeddedResource Include="Assets\Locales\it.json" />
     <EmbeddedResource Include="Assets\Locales\ko.json" />
     <EmbeddedResource Include="Assets\Locales\pt.json" />
     <EmbeddedResource Include="Assets\Locales\ru.json" />

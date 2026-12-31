@@ -231,6 +231,73 @@ public sealed class PartialClipNearMissScanTests : IDisposable {
 		Assert.DoesNotContain("Partial clip detection (audio", await engine.TestFilePairAsync(original, copy));
 	}
 
+	/// <summary>A black video with the given stretch of the melody, in the folder <see cref="ScanFilms"/> scans.</summary>
+	string MakeDarkVideo(string name, short[] melody, int from, int seconds) {
+		Directory.CreateDirectory(Path.Combine(dir, "films"));
+		string wav = WriteWav(name + ".wav", melody.AsSpan(from * SampleRate, seconds * SampleRate));
+		return RunFfmpeg(Path.Combine("films", name), ["-f", "lavfi", "-i", $"color=black:size=160x120:rate=20:duration={seconds}",
+			"-i", wav, "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "pcm_s16le"]);
+	}
+
+	async Task<ScanEngine> ScanFilms(bool partialClips) {
+		var engine = NewEngine(native: false);
+		engine.Settings.EnablePartialClipDetection = partialClips;
+		engine.Settings.IncludeNonExistingFiles = true;
+		engine.Settings.CustomDatabaseFolder = dir;
+		engine.Settings.IncludeList.Add(Path.Combine(dir, "films"));
+		engine.Settings.HardwareAccelerationMode = FFHardwareAccelerationMode.none;
+		var finished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+		engine.ScanDone += (_, _) => finished.TrySetResult(true);
+		engine.ScanAborted += (_, _) => finished.TrySetResult(false);
+		engine.StartSearch(searchAndCompare: true);
+		Assert.True(await finished.Task.WaitAsync(TimeSpan.FromSeconds(60)), "The scan aborted.");
+		return engine;
+	}
+
+	/// <summary>
+	/// Too dark to compare pictures says nothing about the audio: a dark clip is found in its source,
+	/// also when an earlier scan marked both, and black pictures alone still match nothing.
+	/// </summary>
+	[SkippableTheory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task TooDarkVideos_AreMatchedByTheirAudioOnly(bool markedByAnEarlierScan) {
+		UseMode(native: false);
+		string source = MakeDarkVideo("source.mkv", Melody(935), 0, SourceSeconds);
+		string clip = MakeDarkVideo("clip.mkv", Melody(935), 10, ClipSeconds);
+		MakeDarkVideo("other.mkv", Melody(1), 0, SourceSeconds);
+		try {
+			if (markedByAnEarlierScan) {
+				Assert.Empty((await ScanFilms(partialClips: false)).Duplicates);
+				Assert.All(DatabaseUtils.Database, e => Assert.True(e.Flags.Has(EntryFlags.TooDark) && e.AudioFingerprint == null));
+			}
+			Assert.Equal(new[] { clip, source }, (await ScanFilms(partialClips: true)).Duplicates.Select(d => d.Path).Order(StringComparer.Ordinal));
+			Assert.All(DatabaseUtils.Database, e => Assert.True(e.Flags.Has(EntryFlags.TooDark)));
+		}
+		finally {
+			DatabaseUtils.Database.Clear();
+		}
+	}
+
+	/// <summary>A drive that is away during a scan must not leave its files marked as failed.</summary>
+	[SkippableFact]
+	public async Task TooDarkVideo_WhoseFileIsAway_IsNotMarkedAsAnAudioFailure() {
+		UseMode(native: false);
+		string video = MakeDarkVideo("source.mkv", Melody(935), 0, ClipSeconds);
+		try {
+			await ScanFilms(partialClips: false);
+			File.Delete(video);
+			await ScanFilms(partialClips: true);
+
+			FileEntry entry = Assert.Single(DatabaseUtils.Database);
+			Assert.False(entry.Flags.Has(EntryFlags.AudioFingerprintError));
+			Assert.Null(entry.AudioFingerprint);
+		}
+		finally {
+			DatabaseUtils.Database.Clear();
+		}
+	}
+
 	/// <summary>Skipping samples inside the one read gives what cutting the file there would.</summary>
 	[SkippableTheory]
 	[InlineData(false)]

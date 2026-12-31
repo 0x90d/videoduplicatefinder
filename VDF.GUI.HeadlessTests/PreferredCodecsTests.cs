@@ -85,6 +85,7 @@ public class PreferredCodecsTests {
 	[InlineData("en")]
 	[InlineData("es")]
 	[InlineData("fr")]
+	[InlineData("it")]
 	[InlineData("ko")]
 	[InlineData("pt")]
 	[InlineData("ru")]

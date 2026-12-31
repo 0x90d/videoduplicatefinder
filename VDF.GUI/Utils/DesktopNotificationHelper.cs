@@ -37,12 +37,21 @@ static class DesktopNotificationHelper {
 	const string AppId = "VideoDuplicateFinder";
 
 	static void NotifyWindows(string title, string message) {
+		var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(WindowsScript(title, message)));
+		// Fire and forget: nothing is read from it, so nothing of it is kept either (the
+		// Process object of every notification used to linger until the GC got to it).
+		Process.StartAndForget(new ProcessStartInfo("powershell", $"-NoProfile -WindowStyle Hidden -EncodedCommand {encoded}") {
+			CreateNoWindow = true
+		});
+	}
+
+	internal static string WindowsScript(string title, string message) =>
 		// Windows 10/11 requires the AppId to be registered in HKCU before
 		// CreateToastNotifier will show anything — unregistered ids fail silently.
 		// We register on the fly inside the script (HKCU, no elevation needed).
-		// The entire script is base64-encoded via -EncodedCommand so no PowerShell
-		// string escaping is needed — only XML entity encoding matters here.
-		var script = $$"""
+		// The entire script is base64-encoded via -EncodedCommand so the command line needs no
+		// escaping. The texts stand in a single-quoted PowerShell string, which EscapeXml keeps closed.
+		$$"""
 			[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
 			[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime] | Out-Null
 			$id = '{{AppId}}'
@@ -55,13 +64,6 @@ static class DesktopNotificationHelper {
 			$xml.LoadXml('<toast><visual><binding template="ToastGeneric"><text>{{EscapeXml(title)}}</text><text>{{EscapeXml(message)}}</text></binding></visual></toast>')
 			[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($id).Show([Windows.UI.Notifications.ToastNotification]::new($xml))
 			""";
-		var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
-		// Fire and forget: nothing is read from it, so nothing of it is kept either (the
-		// Process object of every notification used to linger until the GC got to it).
-		Process.StartAndForget(new ProcessStartInfo("powershell", $"-NoProfile -WindowStyle Hidden -EncodedCommand {encoded}") {
-			CreateNoWindow = true
-		});
-	}
 
 	static void NotifyMacOS(string title, string message) {
 		// ArgumentList avoids shell interpretation — no shell escaping needed,
@@ -87,7 +89,12 @@ static class DesktopNotificationHelper {
 		.Replace("<", "&lt;")
 		.Replace(">", "&gt;")
 		.Replace("\"", "&quot;")
-		.Replace("'", "&apos;");
+		.Replace("'", "&apos;")
+		// PowerShell ends a single-quoted string at these as well.
+		.Replace("\u2018", "&#x2018;")
+		.Replace("\u2019", "&#x2019;")
+		.Replace("\u201A", "&#x201A;")
+		.Replace("\u201B", "&#x201B;");
 
 	static string EscapeAppleScript(string s) => s
 		.Replace("\\", "\\\\")
