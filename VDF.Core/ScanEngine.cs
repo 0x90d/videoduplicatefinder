@@ -3671,6 +3671,9 @@ namespace VDF.Core {
 					Logger.Instance.Info($"Database cleanup removed {removed:N0} outdated records from {Path.GetFileName(file)}");
 			}
 			Trim(PartialClipCache.FilePath, () => PartialClipCache.Trim(PartialClipCache.FilePath, paths));
+			Trim(PartialClipCache.InterruptedFilePath, () => PartialClipCache.Trim(PartialClipCache.InterruptedFilePath, paths));
+			Trim(AudioFrameStore.FilePath, () => AudioFrameStore.Trim(AudioFrameStore.FilePath,
+				DatabaseUtils.Database.Where(e => e.AudioFingerprint?.Length > 0).Select(e => e.AudioFingerprint!)));
 			Trim(PartialClipVisualCache.FilePath, () => PartialClipVisualCache.Trim(PartialClipVisualCache.FilePath, paths));
 			Trim(AI.UnionEmbeddingStore.StorePath, () => AI.UnionEmbeddingStore.Trim(paths));
 			Trim(AI.DenseEmbeddingStore.StorePath, () => AI.DenseEmbeddingStore.Trim(paths));

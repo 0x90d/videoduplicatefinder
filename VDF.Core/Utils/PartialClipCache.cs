@@ -437,34 +437,47 @@ namespace VDF.Core.Utils {
 		internal static int Trim(string file, IReadOnlySet<string> keepOnly) {
 			if (!File.Exists(file))
 				return 0;
-			SettingsKey key;
-			var kept = new List<Identity>();
-			int count;
+			bool complete;
+			var comparisons = new List<Comparison>();
 			try {
 				using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
 				using var r = new BinaryReader(stream);
-				if (r.ReadInt32() != Magic || r.ReadInt32() != FormatVersion)
+				int magic = r.ReadInt32();
+				if (magic != Magic && magic != InterruptedMagic || r.ReadInt32() != FormatVersion)
 					return 0;
-				key = new SettingsKey(r.ReadSingle(), r.ReadDouble(), r.ReadInt32(), r.ReadInt32());
-				count = r.ReadInt32();
-				for (int k = 0; k < count; k++) {
-					var id = new Identity(r.ReadString(), r.ReadUInt64(), r.ReadInt32(), r.ReadInt64());
-					if (keepOnly.Contains(id.Path))
-						kept.Add(id);
+				complete = magic == Magic;
+				for (int left = complete ? 1 : ReadCount(r); left > 0; left--)
+					comparisons.Add(ReadComparison(r, ReadKey(r), complete));
+			}
+			catch (Exception ex) when (IsUnreadable(ex)) {
+				return 0;
+			}
+			int removed = comparisons.Sum(c => c.Files.Count(f => !keepOnly.Contains(f.Path)));
+			if (removed == 0)
+				return 0;
+			return Write(file, w => {
+				w.Write(complete ? Magic : InterruptedMagic);
+				w.Write(FormatVersion);
+				if (!complete)
+					w.Write(comparisons.Count);
+				foreach (Comparison comparison in comparisons) {
+					WriteKey(w, comparison.Key);
+					WriteComparison(w, Without(comparison, keepOnly), complete);
 				}
-			}
-			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or FormatException) {
-				return 0;
-			}
-			if (kept.Count == count)
-				return 0;
-			var cache = Load(file, key, kept.ToArray(), out string status);
-			if (status != "loaded")
-				return 0;
-			static (int, int) Pair(long pairKey) => ((int)(pairKey >> 32), (int)pairKey);
-			Save(file, key, kept.ToArray(),
-				cache.matches.Select(m => (Pair(m.Key).Item1, Pair(m.Key).Item2, m.Value.sim, m.Value.offsetSec)), cache.openNearMisses.Select(Pair));
-			return count - kept.Count;
+			}) ? removed : 0;
+		}
+
+		static Comparison Without(Comparison comparison, IReadOnlySet<string> keepOnly) {
+			var kept = Enumerable.Range(0, comparison.Files.Length).Where(i => keepOnly.Contains(comparison.Files[i].Path)).ToArray();
+			var newIndex = new int[comparison.Files.Length]; // -1 when dropped
+			Array.Fill(newIndex, -1);
+			for (int k = 0; k < kept.Length; k++)
+				newIndex[kept[k]] = k;
+			return new Comparison(comparison.Key, kept.Select(i => comparison.Files[i]).ToArray(), kept.Select(i => comparison.SourceDone[i]).ToArray(),
+				comparison.Matches.Where(m => newIndex[m.sourceIdx] >= 0 && newIndex[m.clipIdx] >= 0)
+					.Select(m => (newIndex[m.sourceIdx], newIndex[m.clipIdx], m.sim, m.offsetSec)).ToList(),
+				comparison.OpenNearMisses.Where(m => newIndex[m.sourceIdx] >= 0 && newIndex[m.clipIdx] >= 0)
+					.Select(m => (newIndex[m.sourceIdx], newIndex[m.clipIdx])).ToList());
 		}
 	}
 }
