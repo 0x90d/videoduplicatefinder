@@ -130,8 +130,11 @@ public class VideoStreamDecoderTests {
 		Skip.If(Environment.ProcessorCount < 2, "single-core machine");
 		AVHWDeviceType? device = AnyHardwareDevice();
 		Skip.If(device == null, "no hardware decoder on this machine");
-		string file = Path.Combine(_fixture.TempDir, $"h264_444_{Guid.NewGuid():N}.mp4");
-		Skip.If(!TestVideoGenerator.GenerateH264_444(FfmpegEngine.FFmpegPath, file), "H264 4:4:4 test video not generated");
+		// Apple's GPUs do decode H.264 4:4:4, but not MPEG-4.
+		bool mpeg4 = OperatingSystem.IsMacOS();
+		string file = Path.Combine(_fixture.TempDir, $"not_for_gpu_{Guid.NewGuid():N}.{(mpeg4 ? "avi" : "mp4")}");
+		Skip.If(!(mpeg4 ? TestVideoGenerator.GenerateMpeg4Avi_NoKeyframePts(FfmpegEngine.FFmpegPath, file)
+			: TestVideoGenerator.GenerateH264_444(FfmpegEngine.FFmpegPath, file)), "test video not generated");
 
 		using var software = new VideoStreamDecoder(file);
 		using (var vsd = new VideoStreamDecoder(file, device!.Value)) {
