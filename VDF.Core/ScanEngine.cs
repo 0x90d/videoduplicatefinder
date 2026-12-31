@@ -142,6 +142,16 @@ namespace VDF.Core {
 			CoreUtils.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 		internal DateTime lastCheckpointTime = DateTime.MinValue;
 		readonly object checkpointLock = new();
+		// The running stage's way to save what it has done so far, null while there is nothing worth
+		// saving. Pause, the periodic checkpoint, an error and a closing app all go through it, so a
+		// stage that registers one (BeginProgressSaves) is covered by all of them.
+		Action? saveStageProgress;
+		// Changes the comparison made to the loaded database that are not on disk yet. Few places make
+		// any, and each sets this, so the comparison need not rewrite the whole file at every
+		// checkpoint. Only ever set once the database is loaded: an empty one must not replace the user's.
+		internal volatile bool databaseUnsaved;
+		// processedFiles at the last save; -1 when a save is due whatever the count.
+		volatile int processedFilesSaved;
 		// Per-drive done/total accounting; non-null only while GatherInfos runs, so progress
 		// events of every other phase carry Drives = null and the UI hides the drive rows.
 		DriveProgressTracker? driveProgressTracker;
@@ -293,6 +303,7 @@ namespace VDF.Core {
 			catch (Exception ex) {
 				Logger.Instance.Warn($"Progress heartbeat failed (the scan continues): {ex.Message}");
 			}
+			TryCheckpoint();
 		}
 
 		/// <summary>
@@ -328,7 +339,7 @@ namespace VDF.Core {
 				Drives = driveProgressTracker?.Snapshot(),
 			}, ignoreInterval);
 
-			TryDatabaseCheckpoint();
+			TryCheckpoint();
 		}
 
 		/// <param name="work">This item's share of the phase's workTotal (see InitProgress); ignored when the phase counts items.</param>
@@ -342,42 +353,94 @@ namespace VDF.Core {
 			ReportProgress(path, currentStageLabel, ignoreInterval: ignoreInterval);
 		}
 
-		void TryDatabaseCheckpoint() {
-			if (Settings.DatabaseCheckpointIntervalMinutes <= 0) return;
-			var interval = TimeSpan.FromMinutes(Settings.DatabaseCheckpointIntervalMinutes);
-			if (DateTime.UtcNow - lastCheckpointTime < interval) return;
-			lock (checkpointLock) {
-				// Re-check after acquiring lock to avoid duplicate saves from racing threads
-				if (DateTime.UtcNow - lastCheckpointTime < interval) return;
-				lastCheckpointTime = DateTime.UtcNow;
-				// A checkpoint is best-effort: it runs on a worker thread inside the
-				// hashing/compare loops, several of which only catch
-				// OperationCanceledException. A failed periodic save must not abort the
-				// whole scan — the final end-of-scan save is the one that has to succeed.
-				try {
-					DatabaseUtils.SaveDatabase();
-					Logger.Instance.Info(T("Log.DatabaseCheckpoint", DatabaseUtils.Database.Count));
-				}
-				catch (Exception ex) {
-					Logger.Instance.Warn($"Database checkpoint failed (the scan continues; the final save still runs): {ex}");
-				}
+		/// <summary>
+		/// Saves the scan's progress when a checkpoint is due: every
+		/// <see cref="Settings.DatabaseCheckpointIntervalMinutes"/>, and while the scan is paused as
+		/// soon as another item is done, because workers finish the file they are on after the click.
+		/// </summary>
+		void TryCheckpoint() {
+			if (!IsCheckpointDue() || !Monitor.TryEnter(checkpointLock))
+				return; // a save is running already; this thread has better things to do than wait for it
+			try {
+				if (IsCheckpointDue())
+					SaveProgress();
+			}
+			finally {
+				Monitor.Exit(checkpointLock);
 			}
 		}
 
-		// Explicit flush for a safe suspend point (Pause): persist completed work so the user can
-		// close the app while paused and resume later via the fingerprint cache. Shares
-		// checkpointLock so it never races a periodic checkpoint or the final save over the temp
-		// database file. Best-effort; files finishing during the pause land in the next save.
-		void FlushDatabase() {
+		bool IsCheckpointDue() {
+			if (saveStageProgress == null && !databaseUnsaved)
+				return false;
+			if (pauseTokenSource.IsPaused)
+				return processedFiles != processedFilesSaved;
+			return Settings.DatabaseCheckpointIntervalMinutes > 0 &&
+				DateTime.UtcNow - lastCheckpointTime >= TimeSpan.FromMinutes(Settings.DatabaseCheckpointIntervalMinutes);
+		}
+
+		/// <summary>
+		/// Writes everything the scan has finished so far to disk, waiting for a save already running.
+		/// Call it before the process ends: a scan in progress then loses only the files it is on.
+		/// Does nothing when no scan is running. Best-effort: it runs on worker threads inside loops
+		/// that a failed save must not abort, and the save at the end of a stage still follows.
+		/// </summary>
+		public void SaveProgress() {
 			lock (checkpointLock) {
-				lastCheckpointTime = DateTime.UtcNow;
+				if (saveStageProgress == null && !databaseUnsaved)
+					return;
+				processedFilesSaved = processedFiles;
 				try {
-					DatabaseUtils.SaveDatabase();
-					Logger.Instance.Info("Paused: database flushed — safe to close the app (a later rescan resumes from the cache).");
+					saveStageProgress?.Invoke();
+					if (databaseUnsaved)
+						SaveDatabaseChanges();
+					Logger.Instance.Info(pauseTokenSource.IsPaused
+						? "Paused: progress saved — safe to close the app (a later rescan resumes from it)."
+						: "Scan progress saved to disk.");
 				}
 				catch (Exception ex) {
-					Logger.Instance.Warn($"Pause flush failed (the scan continues): {ex}");
+					Logger.Instance.Warn($"Saving the scan progress failed (the scan continues): {ex}");
 				}
+				// Counted from the end, so that a save slower than the interval is not followed by the next at once.
+				lastCheckpointTime = DateTime.UtcNow;
+			}
+		}
+
+		/// <summary>Saves the database outside of gathering, where <see cref="databaseUnsaved"/> tracks its changes.</summary>
+		void SaveDatabaseChanges() {
+			databaseUnsaved = false; // first: a change made while the file is written belongs to the next save
+			try {
+				DatabaseUtils.SaveDatabase();
+			}
+			catch {
+				databaseUnsaved = true;
+				throw;
+			}
+		}
+
+		/// <summary>
+		/// Registers how to save the progress of the stage that starts now. <paramref name="save"/> runs
+		/// while the stage's workers go on, never twice at a time. Returns it for <see cref="FinishProgressSaves"/>.
+		/// </summary>
+		internal Action BeginProgressSaves(Action save) {
+			lock (checkpointLock) {
+				saveStageProgress = save;
+				processedFilesSaved = -1;
+				lastCheckpointTime = DateTime.UtcNow;
+			}
+			return save;
+		}
+
+		/// <summary>
+		/// Ends the stage with its last save, also after Stop. Under the lock, so that it does not race
+		/// a checkpoint and <see cref="SaveProgress"/> only returns once it is on disk. A stopped scan can
+		/// still be finishing when the next one runs, so only the stage's own registration is removed.
+		/// </summary>
+		internal void FinishProgressSaves(Action registered, Action finalSave) {
+			lock (checkpointLock) {
+				finalSave();
+				if (ReferenceEquals(saveStageProgress, registered))
+					saveStageProgress = null;
 			}
 		}
 
@@ -393,25 +456,43 @@ namespace VDF.Core {
 		/// file (#803).
 		/// </param>
 		public async void StartSearch(bool searchAndCompare = true) {
+			CancellationTokenSource? scan = null;
 			try {
 				PrepareSearch();
+				scan = cancelationTokenSource;
 				SearchTimer.Start();
 				ElapsedTimer.Start();
 				Logger.Instance.BeginSession(T("Log.SessionScan"));
 				compareIsChainedToSearch = true;
 				Logger.Instance.Info(T("Log.BuildingFileList"));
-				await BuildFileList(cancelationTokenSource.Token);
+				await BuildFileList(scan.Token);
 				Logger.Instance.Info(T("Log.FinishedBuildingFileList", SearchTimer.StopGetElapsedAndRestart()));
 				FilesEnumerated?.Invoke(this, new EventArgs());
+				// The scan's own: a stopped scan that is still finishing must not close or use the next one's.
+				AudioFrameStore? frameStore = null;
+				Action progressSaves = BeginProgressSaves(() => {
+					// Before the database: the audio of a file that has its fingerprint there is not read again.
+					frameStore?.Flush();
+					SaveGatheringProgress();
+				});
 				try {
-					if (!cancelationTokenSource.IsCancellationRequested && Settings.UseAiMatching) {
+					if (!scan.IsCancellationRequested && Settings.UseAiMatching) {
 						unionEmbeddingStore = AI.UnionEmbeddingStore.Load();
-						unionEmbeddingStore.RekeyToDatabase(AllDatabasePaths(), DatabaseUtils.Database);
-						aiEmbeddingPipeline = new AI.EmbeddingPipeline(AI.AiComponents.ModelPath, unionEmbeddingStore, cancelationTokenSource.Token);
+						if (unionEmbeddingStore.LoadFailed)
+							Logger.Instance.Warn(T("Log.AiMatchingSkipped")); // the compare finds the empty store and abstains
+						else {
+							unionEmbeddingStore.RekeyToDatabase(AllDatabasePaths(), DatabaseUtils.Database);
+							aiEmbeddingPipeline = new AI.EmbeddingPipeline(AI.AiComponents.ModelPath, unionEmbeddingStore, scan.Token);
+						}
 					}
 					Logger.Instance.Info(T("Log.GatheringMediaInfo"));
-					if (!cancelationTokenSource.IsCancellationRequested)
-						await GatherInfos();
+					if (!scan.IsCancellationRequested) {
+						if (Settings.EnablePartialClipDetection)
+							frameStore = await Task.Run(OpenFrameStore);
+						await GatherInfos(frameStore);
+						if (frameStore != null && !scan.IsCancellationRequested)
+							await Task.Run(() => PruneFrameStore(frameStore, scan.Token));
+					}
 					if (aiEmbeddingPipeline != null) {
 						// The bounded queue keeps this drain short, but on a slow CPU a few
 						// hundred frames can still be pending — give the wait its own stage.
@@ -423,42 +504,70 @@ namespace VDF.Core {
 				}
 				finally {
 					filesFoundThisScan = null;
+					frameStore?.Dispose();
 					aiEmbeddingPipeline?.Dispose();
 					aiEmbeddingPipeline = null;
-					// Persist whatever got embedded — also on cancel/error, the work is
-					// expensive. The store stays loaded for the chained compare phase.
-					unionEmbeddingStore?.Save(AllDatabasePaths());
 				}
 				Logger.Instance.Info(T("Log.FinishedGatheringHashes", SearchTimer.StopGetElapsedAndRestart()));
 				// Save before signaling completion: consumers (e.g. the CLI) may treat the
 				// event as "done" and exit the process, which previously killed this thread
 				// mid-write and left a torn ScannedFiles_new.db behind.
-				// Under checkpointLock: a pause-flush runs on a background task and could
-				// otherwise still be writing the temp database file when a quick Stop lets
-				// the scan reach this save (#803-style race).
-				lock (checkpointLock)
-					DatabaseUtils.SaveDatabase();
+				// The embedding store stays loaded for the chained compare phase.
+				FinishProgressSaves(progressSaves, () => {
+					unionEmbeddingStore?.Save(WithPathsOnMissingDrives(AllDatabasePaths(), unionEmbeddingStore.Paths));
+					SaveDatabaseChanges();
+				});
+				if (IsReplaced(scan))
+					return;
 				BuildingHashesDone?.Invoke(this, new EventArgs());
-				if (!cancelationTokenSource.IsCancellationRequested) {
+				if (!scan.IsCancellationRequested) {
 					if (searchAndCompare)
 						RunCompare(continuesSearch: true);
 					else
 						isScanning = false; // search-only: no StartCompare to clear it
 				}
 				else {
+					isScanning = false;
 					ScanAborted?.Invoke(this, new EventArgs());
 					Logger.Instance.Info(T("Log.ScanAborted"));
-					isScanning = false;
 				}
 			}
 			catch (Exception ex) {
-				AbortScanOnError(ex);
+				AbortScanOnError(ex, scan);
 			}
 		}
+
+		/// <summary>
+		/// The checkpoint of the gathering stage, which changes the database all the time. The sidecar
+		/// is not pruned here: the keep-set is only worth building for the stage's last save.
+		/// </summary>
+		internal void SaveGatheringProgress() {
+			unionEmbeddingStore?.Save(keepOnly: null);
+			DatabaseUtils.SaveDatabase();
+			Logger.Instance.Info(T("Log.DatabaseCheckpoint", DatabaseUtils.Database.Count));
+		}
+
+		/// <summary>Opening reads through the whole file, which shows as a stage of its own once that can take a while.</summary>
+		AudioFrameStore? OpenFrameStore() {
+			var file = new FileInfo(AudioFrameStore.FilePath);
+			if (file.Exists && file.Length >= frameStoreSizeWorthAStage)
+				InitProgress(1, T("Scan.Stage.AudioFrames"));
+			return AudioFrameStore.Open(file.FullName);
+		}
+		internal long frameStoreSizeWorthAStage = 100L << 20;
+
+		void PruneFrameStore(AudioFrameStore store, CancellationToken ct) =>
+			store.Prune(DatabaseUtils.Database.Where(e => e.AudioFingerprint?.Length > 0).Select(e => e.AudioFingerprint!), (done, total) => {
+				if (done == 0)
+					InitProgress(total, T("Scan.Stage.AudioFrames"));
+				else
+					IncrementProgress(string.Empty);
+			}, ct);
 
 		public void StartCompare() => RunCompare(continuesSearch: false);
 
 		async void RunCompare(bool continuesSearch) {
+			CancellationTokenSource? scan = null;
 			try {
 				// Standalone compare runs (GUI compare-only rescan, CLI compare command) get
 				// their own log session; a compare chained to StartSearch stays in the scan's.
@@ -466,27 +575,28 @@ namespace VDF.Core {
 					Logger.Instance.BeginSession(T("Log.SessionCompare"));
 				compareIsChainedToSearch = false;
 				PrepareCompare(continuesSearch);
+				scan = cancelationTokenSource;
 				if (!pauseTokenSource.IsPaused) { // otherwise Resume starts them
 					SearchTimer.Start();
 					ElapsedTimer.Start();
 				}
 				await Task.Run(PrepareCompareEntries);
 				Logger.Instance.Info(T("Log.ScanForDuplicates"));
-				if (!cancelationTokenSource.IsCancellationRequested)
-					await Task.Run(ScanForDuplicates, cancelationTokenSource.Token);
-				if (!cancelationTokenSource.IsCancellationRequested && Settings.EnablePartialClipDetection)
-					await Task.Run(ScanForPartialDuplicates, cancelationTokenSource.Token);
+				if (!scan.IsCancellationRequested)
+					await Task.Run(ScanForDuplicates, scan.Token);
+				if (!scan.IsCancellationRequested && Settings.EnablePartialClipDetection)
+					await Task.Run(ScanForPartialDuplicates, scan.Token);
 				// After the audio pass: of what it already grouped only one file is compared, the
 				// visual pass only adds pairs audio could not see (no/replaced audio, music-only).
-				if (!cancelationTokenSource.IsCancellationRequested && Settings.EnableAiPartialDetection)
-					await Task.Run(ScanForPartialDuplicatesVisual, cancelationTokenSource.Token);
-				if (!cancelationTokenSource.IsCancellationRequested)
-					await Task.Run(BackfillTrackLanguages, cancelationTokenSource.Token);
-				if (cancelationTokenSource.IsCancellationRequested) {
+				if (!scan.IsCancellationRequested && Settings.EnableAiPartialDetection)
+					await Task.Run(ScanForPartialDuplicatesVisual, scan.Token);
+				if (!scan.IsCancellationRequested)
+					await Task.Run(BackfillTrackLanguages, scan.Token);
+				if (scan.IsCancellationRequested) {
 					// The passes swallow their internal OperationCanceledExceptions, so a
 					// Stop pressed during any of them would otherwise fall through to
 					// ScanDone and present partial results as a completed scan.
-					AbortScanOnError(new OperationCanceledException());
+					AbortScanOnError(new OperationCanceledException(), scan);
 					return;
 				}
 				SearchTimer.Stop();
@@ -497,15 +607,23 @@ namespace VDF.Core {
 				HighlightBestMatches();
 				// Save before signaling completion — see the matching comments in StartSearch.
 				lock (checkpointLock)
-					DatabaseUtils.SaveDatabase();
+					SaveDatabaseChanges();
 				isScanning = false;
 				ScanDone?.Invoke(this, new EventArgs());
 				Logger.Instance.Info(T("Log.ScanDone"));
 			}
 			catch (Exception ex) {
-				AbortScanOnError(ex);
+				AbortScanOnError(ex, scan);
 			}
 		}
+
+		/// <summary>
+		/// Whether another scan has started since <paramref name="scan"/> did. <see cref="Stop"/> reports
+		/// the end while the threads are still finishing, so the next scan can start before the stopped one
+		/// has ended. What is shared belongs to the new one from then on: its state, its saves, its results
+		/// and the events that tell how it ends.
+		/// </summary>
+		bool IsReplaced(CancellationTokenSource? scan) => scan != null && !ReferenceEquals(scan, cancelationTokenSource);
 
 		/// <summary>
 		/// Terminates a scan whose task died on an exception. StartSearch/StartCompare are
@@ -514,12 +632,18 @@ namespace VDF.Core {
 		/// isScanning stayed true, ScanDone/ScanAborted never fired and Stop had no task
 		/// left to cancel — the GUI sat on "Stopping all scan threads..." until the user
 		/// killed the process (#821, an OutOfMemoryException during a database checkpoint).
-		/// No database save here: after an unknown failure the in-memory database may not
-		/// be loaded yet (e.g. PrepareSearch threw), and persisting it would overwrite the
-		/// user's good database file with an empty one. Hashing progress is already covered
-		/// by the post-hash save and the periodic checkpoints.
+		/// No unconditional database save here: after an unknown failure the in-memory database
+		/// may not be loaded yet (e.g. PrepareSearch threw), and persisting it would overwrite the
+		/// user's good database file with an empty one. <see cref="SaveProgress"/> only writes what
+		/// a stage registered or changed, which none does before the database is loaded.
 		/// </summary>
-		void AbortScanOnError(Exception ex) {
+		/// <param name="scan">The cancel source of the scan that ends, null when it did not get that far.</param>
+		void AbortScanOnError(Exception ex, CancellationTokenSource? scan) {
+			if (IsReplaced(scan)) {
+				if (ex is not OperationCanceledException)
+					Logger.Instance.Error($"The scan stopped before this one ended with an error: {ex}");
+				return;
+			}
 			compareIsChainedToSearch = false;
 			// Normally cleared when gathering ends; a file list that died first must not leave
 			// stale "seen on disk" paths for a later compare-only run on this engine.
@@ -530,6 +654,9 @@ namespace VDF.Core {
 				Logger.Instance.Error($"Scan aborted because of an unexpected error: {ex}");
 			SearchTimer.Stop();
 			ElapsedTimer.Stop();
+			// Before anyone hears of the end: the CLI exits the process on it.
+			SaveProgress();
+			saveStageProgress = null;
 			isScanning = false;
 			ScanAborted?.Invoke(this, new EventArgs());
 		}
@@ -555,6 +682,9 @@ namespace VDF.Core {
 			DatabaseUtils.CustomDatabaseFolder = Settings.CustomDatabaseFolder;
 			DatabaseUtils.InvalidateDatabaseFolder();
 			ScanCrashJournal.Initialize(DatabaseUtils.GetDatabaseFolderPath());
+			// The database is about to be read from disk again.
+			saveStageProgress = null;
+			databaseUnsaved = false;
 			Duplicates.Clear();
 			positionList.Clear();
 			ElapsedTimer.Reset();
@@ -653,6 +783,27 @@ namespace VDF.Core {
 			DatabaseUtils.Database.Select(e => e.Path).ToHashSet(
 				CoreUtils.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
+		// Drives and shares are mounted below these. Without a mount there, a path says nothing about its file.
+		static readonly string[] mountContainers = ["/Volumes/", "/mnt/", "/media/", "/run/media/"];
+		/// <summary><see cref="IsDriveReady"/> for where the root is always "/", so it is always ready.</summary>
+		internal static bool IsOnMissingDrive(string path, IReadOnlyList<string> mountRoots) =>
+			!IsDriveReady(path) && !Directory.Exists(Path.GetPathRoot(path)) || // a share given as \\server\share is never "ready"
+			!CoreUtils.IsWindows && mountContainers.Any(c => path.StartsWith(c, StringComparison.Ordinal)) &&
+				DriveScanPlanner.GetRootKey(path, mountRoots) == "/";
+		/// <summary>
+		/// Adds the paths of <paramref name="stored"/> that are on a drive that is not connected: their
+		/// entries can be gone from the database, but computing their AI data again can take hours.
+		/// </summary>
+		internal static HashSet<string> WithPathsOnMissingDrives(IReadOnlySet<string> databasePaths, IEnumerable<string> stored) {
+			var keep = new HashSet<string>(databasePaths, CoreUtils.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+			var mountRoots = DriveScanPlanner.SnapshotMountRoots();
+			keep.UnionWith(stored.Where(p => !databasePaths.Contains(p))
+				.GroupBy(p => Path.GetDirectoryName(p)) // one drive check per folder
+				.Where(folder => IsOnMissingDrive(folder.First(), mountRoots))
+				.SelectMany(folder => folder));
+			return keep;
+		}
+
 		/// <param name="continuesSearch">
 		/// The compare is the second half of a running scan. That scan's pause and stop state stays
 		/// in force: a pause clicked while the last files were read used to be dropped here, and the
@@ -698,13 +849,14 @@ namespace VDF.Core {
 				// StartSearch's BuildFileList, which never ran in this process (issue #790).
 				DatabaseUtils.CustomDatabaseFolder = Settings.CustomDatabaseFolder;
 				DatabaseUtils.InvalidateDatabaseFolder();
-				DatabaseUtils.LoadDatabase();
+				// Loading migrates old entries and the check below refreshes their flags.
+				databaseUnsaved = DatabaseUtils.LoadDatabase();
 			}
 			// BuildFileList normally drops these; without it a respelled file is compared with itself.
 			// Also needed when the database was loaded earlier (the GUI loads it at startup): include
 			// folders take their on-disk spelling, so entries stored under another one fall out of scope.
-			PruneStaleSpellings();
-			RespellEntriesUnderIncludeFolders();
+			if (PruneStaleSpellings() + RespellEntriesUnderIncludeFolders() > 0)
+				databaseUnsaved = true;
 			if (loadedHere) {
 				// The invalid flag is not persisted and defaults to true; it is normally
 				// cleared per entry by StartSearch's hashing pass. Without this pass a
@@ -1269,7 +1421,7 @@ namespace VDF.Core {
 			});
 		}
 
-		async Task GatherInfos() {
+		async Task GatherInfos(AudioFrameStore? frameStore) {
 			try {
 				// Cost for the time-remaining estimate: on a rescan almost every file finishes in
 				// microseconds from the cache, and the few that need decoding take the time, so
@@ -1369,7 +1521,7 @@ namespace VDF.Core {
 									try {
 										ExtractAudioFingerprint(entry, cancelationTokenSource.Token,
 											onProgress: p => ReportProgress(cachedAudioPath, audioStageLabel, (int)(p * 100), 100),
-											extendedLogging: Settings.ExtendedFFToolsLogging);
+											extendedLogging: Settings.ExtendedFFToolsLogging, frameStore: frameStore);
 									}
 									finally {
 										ScanCrashJournal.End();
@@ -1455,7 +1607,7 @@ namespace VDF.Core {
 							try {
 								ExtractAudioFingerprint(entry, cancelationTokenSource.Token,
 									onProgress: p => ReportProgress(audioPath, audioLabel, (int)(p * 100), 100),
-									extendedLogging: Settings.ExtendedFFToolsLogging);
+									extendedLogging: Settings.ExtendedFFToolsLogging, frameStore: frameStore);
 							}
 							finally {
 								ScanCrashJournal.End();
@@ -1525,8 +1677,9 @@ namespace VDF.Core {
 		}
 
 
-	internal static void ExtractAudioFingerprint(FileEntry entry, CancellationToken ct = default, Action<double>? onProgress = null, bool extendedLogging = false) {
-		uint[]? fp = FFTools.ChromaprintEngine.ExtractFingerprint(entry.Path, extendedLogging, ct, onProgress);
+	internal static void ExtractAudioFingerprint(FileEntry entry, CancellationToken ct = default, Action<double>? onProgress = null, bool extendedLogging = false, AudioFrameStore? frameStore = null) {
+		uint[]? frames = FFTools.ChromaprintEngine.ExtractFrameFingerprints(entry.Path, extendedLogging, ct, onProgress);
+		uint[]? fp = frames == null ? null : Chromaprint.ChromaContext.AggregateSeconds(frames);
 		if (fp == null && ct.IsCancellationRequested) {
 			// Stop/cancel mid-file is not a file error. Flagging here poisoned the entry
 			// permanently: both the AudioFingerprintError flag and the non-null empty
@@ -1553,6 +1706,7 @@ namespace VDF.Core {
 		}
 		else {
 			entry.AudioFingerprint = fp;
+			frameStore?.Put(fp, frames!);
 		}
 	}
 
@@ -1751,6 +1905,7 @@ namespace VDF.Core {
 					}
 					phashes[j] = pHash.PerceptualHash.ComputePHashFromGray32x32(gray[j]!);
 					entry.PHashes[idx] = phashes[j]; // cache for future quick rescans; also heals stored nulls
+					databaseUnsaved = true;
 				}
 				entry.comparePHashes = phashes;
 			}
@@ -2005,7 +2160,9 @@ namespace VDF.Core {
 				if (Settings.UseAiMatching && unionEmbeddingStore == null) {
 					// Compare-only run (no scan phase loaded the sidecar in this process).
 					unionEmbeddingStore = AI.UnionEmbeddingStore.Load();
-					if (unionEmbeddingStore.Count == 0)
+					if (unionEmbeddingStore.LoadFailed)
+						Logger.Instance.Warn(T("Log.AiMatchingSkipped"));
+					else if (unionEmbeddingStore.Count == 0)
 						Logger.Instance.Info("AI matching: no cached embeddings found — the AI pass will abstain. Run a scan to compute them.");
 				}
 				// Also when the scan phase loaded it: entries may have been respelled or renamed since.
@@ -2377,6 +2534,7 @@ namespace VDF.Core {
 
 
 		internal long PartialPairsComputed; // pairs SlidingWindowCompare ran for in the last audio partial pass (tests)
+		internal Action<int>? PartialSourceDone; // after each source of the audio partial pass (tests)
 
 		/// <summary>
 		/// Phase 2 comparison: find pairs where a shorter video is a partial clip of a longer one,
@@ -2385,6 +2543,7 @@ namespace VDF.Core {
 		/// </summary>
 		internal void ScanForPartialDuplicates() {
 			Logger.Instance.Info("Partial clip detection: building fingerprint index...");
+			CancellationTokenSource scan = cancelationTokenSource;
 
 			// Collect eligible videos: not an image, has a usable fingerprint; of a group found
 			// before, one file.
@@ -2413,16 +2572,33 @@ namespace VDF.Core {
 			var cacheKey = new PartialClipCache.SettingsKey(simThreshold, Settings.PartialClipMinRatio, (int)Settings.FolderMatchMode, Settings.SameFolderDepth);
 			var identities = PartialClipCache.BuildIdentities(videos);
 			var cache = PartialClipCache.Load(PartialClipCache.FilePath, cacheKey, identities, out string cacheStatus);
+			if (cache.AddInterrupted(PartialClipCache.InterruptedFilePath, cacheKey))
+				cacheStatus = "loaded";
 			long pairsComputed = 0;
 
 			long[] rowWork = EstimatePartialRowWork(videos, Settings.PartialClipMinRatio, cache.IsCovered);
+			for (int i = 0; i < rowWork.Length; i++)
+				if (cache.IsSourceSettled(i))
+					rowWork[i] = 0;
 			InitProgress(videos.Count - 1, T("Scan.Stage.PartialCompare"), rowWork.Sum());
 
 			// Pairs just below the threshold may only be cut between two fingerprint blocks (#935).
 			var nearMisses = new ConcurrentBag<(int sourceIdx, int clipIdx)>();
 			float nearMissThreshold = Math.Min(simThreshold, PartialClipNearMissSimilarity);
 
-			(var matches, long pairsChecked) = CollectPartialMatchCandidates(videos,
+			var matches = new ConcurrentBag<(int sourceIdx, int clipIdx, float sim, double offsetSec)>();
+			var sourceDone = new bool[videos.Count];
+			sourceDone[^1] = true; // the shortest video: nothing left to compare it with
+			void SaveCompared() {
+				// The flags first: a source is flagged once its matches and near misses are collected,
+				// so none of them can be missing from the lists read after.
+				var done = new bool[sourceDone.Length];
+				for (int i = 0; i < done.Length; i++)
+					done[i] = Volatile.Read(ref sourceDone[i]);
+				cache.SaveInterrupted(PartialClipCache.InterruptedFilePath, cacheKey, done, matches, nearMisses);
+			}
+			Action progressSaves = BeginProgressSaves(SaveCompared);
+			(_, long pairsChecked) = CollectPartialMatchCandidates(videos,
 				pairPrefilter: (i, j) => {
 					if ((videos[j].mediaInfo?.Duration ?? TimeSpan.Zero).TotalSeconds < 1.0)
 						return false;
@@ -2430,7 +2606,7 @@ namespace VDF.Core {
 					return videos[j].AudioFingerprint!.Length <= videos[i].AudioFingerprint!.Length;
 				},
 				tryMatchPair: (i, j) => {
-					if (cache.IsCovered(i) && cache.IsCovered(j)) {
+					if (cache.IsCompared(i, j)) {
 						if (cache.IsOpenNearMiss(i, j))
 							nearMisses.Add((i, j)); // its second look never happened, so it is still due
 						return cache.TryGetMatch(i, j, out var cached) ? cached : null;
@@ -2443,7 +2619,12 @@ namespace VDF.Core {
 						nearMisses.Add((i, j));
 					return null;
 				},
-				rowWork: i => rowWork[i]);
+				rowWork: i => rowWork[i],
+				collectInto: matches,
+				rowDone: i => {
+					Volatile.Write(ref sourceDone[i], true);
+					PartialSourceDone?.Invoke(i);
+				});
 			PartialPairsComputed = pairsComputed;
 
 			// Derived from the computed pairs: a shared counter bumped for every cached pair would
@@ -2451,17 +2632,24 @@ namespace VDF.Core {
 			Logger.Instance.Info(cacheStatus == "loaded"
 				? $"Partial clip detection: reused {pairsChecked - pairsComputed} of {pairsChecked} pair result(s) from the cache."
 				: $"Partial clip detection: comparison cache not used ({cacheStatus}).");
-			// The pair comparison is the expensive part. Once it is complete, neither a Stop nor a
-			// crash while the near misses' files are read may lose it.
-			bool pairsComplete = !cancelationTokenSource.IsCancellationRequested;
-			if (pairsComplete)
-				PartialClipCache.Save(PartialClipCache.FilePath, cacheKey, identities, matches, nearMisses);
+			// The pair comparison is the expensive part. Neither a Stop nor a crash, during it or while
+			// the near misses' files are read, may lose it.
+			bool complete = sourceDone.All(done => done);
+			FinishProgressSaves(progressSaves, () => {
+				if (!complete)
+					SaveCompared();
+				else if (PartialClipCache.Save(PartialClipCache.FilePath, cacheKey, identities, matches, nearMisses))
+					PartialClipCache.DeleteInterrupted(PartialClipCache.InterruptedFilePath);
+			});
 
-			var (recheckedMatches, openNearMisses) = RecheckNearMisses(videos, nearMisses, simThreshold);
+			if (IsReplaced(scan))
+				return;
+			// Its saves go to the complete cache, where every pair counts as compared: after a Stop that
+			// would hide the matches of all pairs that were not.
+			var (recheckedMatches, _) = RecheckNearMisses(videos, complete ? nearMisses : [], simThreshold, (found, open) =>
+				PartialClipCache.Save(PartialClipCache.FilePath, cacheKey, identities, matches.Concat(found), open));
 			foreach (var match in recheckedMatches)
 				matches.Add(match);
-			if (pairsComplete && openNearMisses.Count < nearMisses.Count)
-				PartialClipCache.Save(PartialClipCache.FilePath, cacheKey, identities, matches, openNearMisses);
 
 			// --- Sequential phase: build groups from matches (preserving longest-source-first order) ---
 			// A clip is kept with its first (longest) matching source. Sources whose only
@@ -2489,20 +2677,47 @@ namespace VDF.Core {
 		/// </summary>
 		internal const float PartialClipNearMissSimilarity = 0.7f;
 
-		/// <summary>Reads a clip's audio again for the near-miss check; replaceable so tests run without FFmpeg.</summary>
-		internal Func<FileEntry, CancellationToken, uint[][]?> extractShiftedFingerprints = static (entry, ct) =>
-			File.Exists(entry.Path) ? ChromaprintEngine.ExtractShiftedFingerprints(entry.Path, false, ct) : null;
+		/// <summary>Set by tests to give the near-miss check a clip's fingerprints without a store or FFmpeg.</summary>
+		internal Func<FileEntry, CancellationToken, uint[][]?>? extractShiftedFingerprints;
+
+		/// <summary>Reads a clip's audio again when its frames are not stored; replaceable so tests run without FFmpeg.</summary>
+		internal Func<FileEntry, CancellationToken, uint[]?> extractFrameFingerprints = static (entry, ct) =>
+			File.Exists(entry.Path) ? ChromaprintEngine.ExtractFrameFingerprints(entry.Path, false, ct) : null;
+
+		/// <summary>A clip's fingerprints for the near-miss check, from the store when it has them, otherwise from the file.</summary>
+		uint[][]? GetShiftedFingerprints(FileEntry clip, AudioFrameStore? frameStore, CancellationToken ct) {
+			if (extractShiftedFingerprints != null)
+				return extractShiftedFingerprints(clip, ct);
+			if (frameStore?.TryGet(clip.AudioFingerprint!) is { } stored)
+				return ChromaprintEngine.ShiftedFingerprints(stored);
+			if (extractFrameFingerprints(clip, ct) is not { } frames)
+				return null;
+			uint[][] shifted = ChromaprintEngine.ShiftedFingerprints(frames);
+			if (IsCompleteRead(shifted, clip))
+				frameStore?.Put(clip.AudioFingerprint!, frames);
+			return shifted;
+		}
 
 		/// <summary>
-		/// Second chance for pairs that scored just below the threshold: reads each clip once more and
-		/// compares it at sub-second offsets against the source fingerprints already in the database (#935).
-		/// Storing finer fingerprints for every file would cost several times the memory and a full audio
-		/// pass over the library, for the few pairs that need them. Changes nothing on the entries: a clip
-		/// that cannot be read now keeps the fingerprint it has. Also returns the pairs that got no second
-		/// look (unreadable clip, Stop): the pair cache must not take those for "compared, no match".
+		/// A read cut short (a share that drops) still returns the blocks it got; only one about as long as
+		/// the stored fingerprint settles the clip. The shift and the block left out at the end cost up to two.
+		/// </summary>
+		static bool IsCompleteRead(uint[][] shifted, FileEntry clip) =>
+			shifted.All(fingerprint => fingerprint.Length >= clip.AudioFingerprint!.Length - 2);
+
+		/// <summary>
+		/// Second chance for pairs that scored just below the threshold: compares each clip at sub-second
+		/// offsets against the source fingerprints already in the database (#935). The finer fingerprints
+		/// that takes are not in the database, where every file's would be held in memory for the few pairs
+		/// that need them, but in <see cref="AudioFrameStore"/>, which costs disk space only. It is filled by
+		/// the reads that happen anyway instead of a full audio pass over the library: a clip without stored
+		/// frames has its audio read here, once. Changes nothing on the entries: a clip that cannot be read
+		/// now keeps the fingerprint it has. Also returns the pairs that got no second look (unreadable clip,
+		/// Stop): the pair cache must not take those for "compared, no match".
 		/// </summary>
 		(List<(int sourceIdx, int clipIdx, float sim, double offsetSec)> Found, List<(int sourceIdx, int clipIdx)> Open) RecheckNearMisses(
-			List<FileEntry> videos, IReadOnlyCollection<(int sourceIdx, int clipIdx)> nearMisses, float simThreshold) {
+			List<FileEntry> videos, IReadOnlyCollection<(int sourceIdx, int clipIdx)> nearMisses, float simThreshold,
+			Action<IEnumerable<(int sourceIdx, int clipIdx, float sim, double offsetSec)>, List<(int sourceIdx, int clipIdx)>> save) {
 			var found = new ConcurrentBag<(int sourceIdx, int clipIdx, float sim, double offsetSec)>();
 			var checkedPairs = new ConcurrentBag<(int sourceIdx, int clipIdx)>();
 			// AudioFingerprintError next to a usable fingerprint: this very read took the process down
@@ -2512,10 +2727,23 @@ namespace VDF.Core {
 			if (clips.Count == 0 || cancelationTokenSource.IsCancellationRequested)
 				return (new(), nearMisses.ToList());
 
-			Logger.Instance.Info($"Partial clip detection: {nearMisses.Count} pair(s) just below the threshold, reading the audio of {clips.Count} clip(s) again to compare them at sub-second offsets...");
+			using AudioFrameStore? frameStore = OpenFrameStore();
 			// Reading the file is the cost, as in GatherInfos: by the number of clips the estimate was hours off.
-			long ReadCost(int clipIdx) => Math.Max(1, videos[clipIdx].FileSize >> 20);
-			InitProgress(clips.Count, T("Scan.Stage.PartialNearMiss"), clips.Sum(c => ReadCost(c.Key)));
+			// Taken once: a clip that has been read is in the store from then on.
+			var readCost = clips.ToDictionary(c => c.Key, c =>
+				frameStore?.Contains(videos[c.Key].AudioFingerprint!) == true ? 0 : Math.Max(1, videos[c.Key].FileSize >> 20));
+			int toRead = readCost.Values.Count(cost => cost > 0);
+			Logger.Instance.Info($"Partial clip detection: {nearMisses.Count} pair(s) just below the threshold, comparing their {clips.Count} clip(s) at sub-second offsets, the audio of {toRead} has to be read again...");
+			InitProgress(clips.Count, T("Scan.Stage.PartialNearMiss"), readCost.Values.Sum());
+			void SaveChecked() {
+				frameStore?.Flush();
+				// The checked pairs first: a match is added before its pair counts as checked, so no
+				// pair is saved as settled without the match it led to.
+				var open = nearMisses.Except(checkedPairs).ToList();
+				if (open.Count < nearMisses.Count)
+					save(found, open);
+			}
+			Action progressSaves = BeginProgressSaves(SaveChecked);
 			try {
 				// Reads files, so the media-read degree applies, as in RunPartialClipVisualGate.
 				Parallel.ForEach(clips, new ParallelOptions {
@@ -2529,16 +2757,13 @@ namespace VDF.Core {
 					uint[][]? shifted;
 					ScanCrashJournal.Begin(ScanCrashJournal.PhaseAudio, clip.Path);
 					try {
-						shifted = extractShiftedFingerprints(clip, cancelationTokenSource.Token);
+						shifted = GetShiftedFingerprints(clip, frameStore, cancelationTokenSource.Token);
 					}
 					finally {
 						ScanCrashJournal.End();
 					}
 					if (shifted != null) {
-						// A read cut short (a share that drops) still returns the blocks it got; only one about
-						// as long as the stored fingerprint settles the clip. The shift and the block left out
-						// at the end cost up to two.
-						bool complete = shifted.All(fingerprint => fingerprint.Length >= clip.AudioFingerprint!.Length - 2);
+						bool complete = IsCompleteRead(shifted, clip);
 						foreach (int sourceIdx in sources) {
 							var (sim, offsetSec) = CompareShiftedFingerprints(shifted, videos[sourceIdx].AudioFingerprint!, simThreshold);
 							if (sim >= simThreshold)
@@ -2547,16 +2772,17 @@ namespace VDF.Core {
 								checkedPairs.Add((sourceIdx, sources.Key));
 						}
 					}
-					IncrementProgress(Path.GetFileName(clip.Path), ReadCost(sources.Key));
+					IncrementProgress(Path.GetFileName(clip.Path), readCost[sources.Key]);
 				});
 			}
 			catch (OperationCanceledException) { }
+			FinishProgressSaves(progressSaves, SaveChecked);
 			Logger.Instance.Info($"Partial clip detection: {found.Count} of these pair(s) match at a sub-second offset.");
 			return (found.ToList(), nearMisses.Except(checkedPairs).ToList());
 		}
 
 		/// <summary>
-		/// Best match of a clip's shifted fingerprints (<see cref="ChromaprintEngine.ExtractShiftedFingerprints"/>)
+		/// Best match of a clip's shifted fingerprints (<see cref="ChromaprintEngine.ShiftedFingerprints"/>)
 		/// in a source. The offset is where the clip's own start lies in the source, never negative.
 		/// </summary>
 		internal static (float similarity, double offsetSec) CompareShiftedFingerprints(uint[][] shifted, uint[] source, float minSim = 0f) {
@@ -2697,14 +2923,18 @@ namespace VDF.Core {
 		/// checked (counting at the loop head reported work that had not happened yet).
 		/// <paramref name="pairPrefilter"/> runs before a pair counts as checked;
 		/// <paramref name="tryMatchPair"/> returns similarity+offset for a match, null otherwise.
+		/// <paramref name="rowDone"/> runs once all pairs of a source have been checked and its matches
+		/// are in <paramref name="collectInto"/>; a source that Stop interrupted is not reported.
 		/// </summary>
 		(ConcurrentBag<(int sourceIdx, int clipIdx, float sim, double offsetSec)> Matches, long PairsChecked)
 			CollectPartialMatchCandidates(
 				List<FileEntry> videos,
 				Func<int, int, bool>? pairPrefilter,
 				Func<int, int, (float sim, double offsetSec)?> tryMatchPair,
-				Func<int, long>? rowWork = null) {
-			var matches = new ConcurrentBag<(int sourceIdx, int clipIdx, float sim, double offsetSec)>();
+				Func<int, long>? rowWork = null,
+				ConcurrentBag<(int sourceIdx, int clipIdx, float sim, double offsetSec)>? collectInto = null,
+				Action<int>? rowDone = null) {
+			var matches = collectInto ?? new();
 			long pairsChecked = 0; // long: 162k videos are ~13 billion pairs - an int wrapped negative in the summary log (#865)
 			try {
 				Parallel.For(0, videos.Count - 1,
@@ -2721,7 +2951,7 @@ namespace VDF.Core {
 							// Added once per row: bumped for every cached pair, the shared counter is what limits the loop.
 							long rowPairs = 0;
 							for (int j = i + 1; j < videos.Count; j++) {
-								if (cancelationTokenSource.IsCancellationRequested) break;
+								if (cancelationTokenSource.IsCancellationRequested) return;
 								double clipSec = (videos[j].mediaInfo?.Duration ?? TimeSpan.Zero).TotalSeconds;
 								double ratio = clipSec / sourceSec;
 								if (ratio < Settings.PartialClipMinRatio) break;
@@ -2734,6 +2964,7 @@ namespace VDF.Core {
 							}
 							Interlocked.Add(ref pairsChecked, rowPairs);
 						}
+						rowDone?.Invoke(i);
 						IncrementProgress(Path.GetFileName(videos[i].Path), rowWork?.Invoke(i) ?? 0);
 					});
 			}
@@ -2769,7 +3000,7 @@ namespace VDF.Core {
 				indexOf[videos[i]] = i;
 			var cache = PartialClipVisualCache.Load(file, key, out string status);
 			// The visual check can run for an hour on a cold cache; a crash must not lose it (#865).
-			var checkpoint = new PeriodicCheckpoint(TimeSpan.FromMinutes(Settings.DatabaseCheckpointIntervalMinutes));
+			Action progressSaves = BeginProgressSaves(() => cache.Save(file, key, keepOnly: null));
 			long asked = 0, reused = 0;
 
 			var assignments = AssignAndVerifyPartialClips(videos, matches, (source, clip, offsetSec, clipFrames) => {
@@ -2780,10 +3011,8 @@ namespace VDF.Core {
 					return (cachedSim >= Settings.PartialClipVisualThreshold, cachedSim);
 				}
 				bool pass = VerifyPartialClipVisually(source, clip, offsetSec, out float visualSim, out var decodedBy, clipFrames, stopWhenHopeless: true);
-				if (decodedBy is { } path) {
+				if (decodedBy is { } path)
 					cache.Put(pair with { Decoder = path }, visualSim);
-					checkpoint.TryRun(() => cache.Save(file, key, keepOnly: null));
-				}
 				return (pass, visualSim);
 			});
 
@@ -2792,7 +3021,7 @@ namespace VDF.Core {
 			foreach (var id in identities)
 				currentByPath.TryAdd(id.Audio.Path, id);
 			// Also after a cancel: every stored result is complete on its own.
-			cache.Save(file, key, AllDatabasePaths(), currentByPath);
+			FinishProgressSaves(progressSaves, () => cache.Save(file, key, AllDatabasePaths(), currentByPath));
 			Logger.Instance.Info(status == "loaded"
 				? $"Partial clip detection: visual check reused {reused} of {asked} pair result(s) from its cache, decoded {asked - reused}."
 				: $"Partial clip detection: visual check cache not used ({status}).");
@@ -3419,11 +3648,33 @@ namespace VDF.Core {
 				$"groups with >5 items: {groupsOver5}, >10 items: {groupsOver10}");
 		}
 
-		public async void CleanupDatabase() {
+		public async Task CleanupDatabase(IProgress<(int Checked, int Total)>? progress = null) {
 			await Task.Run(() => {
-				DatabaseUtils.CleanupDatabase(preserveDeletedContentMemory: Settings.RememberDeletedContent);
+				DatabaseUtils.CleanupDatabase(preserveDeletedContentMemory: Settings.RememberDeletedContent,
+					Settings.MaxDegreeOfParallelism, progress);
+				if (!isScanning) // a scan writes these files itself, and trims them when it is done
+					TrimCacheFiles();
 			});
 			DatabaseCleaned?.Invoke(this, new EventArgs());
+		}
+		/// <summary>
+		/// Removes what the files next to the database hold about videos that are no longer in it. Scans
+		/// do that too, but only for the features that are on.
+		/// </summary>
+		internal static void TrimCacheFiles() {
+			var paths = AllDatabasePaths();
+			if (paths.Count == 0) // more likely not loaded than really empty
+				return;
+			void Trim(string file, Func<int> trim) {
+				int removed = trim();
+				if (removed > 0)
+					Logger.Instance.Info($"Database cleanup removed {removed:N0} outdated records from {Path.GetFileName(file)}");
+			}
+			Trim(PartialClipCache.FilePath, () => PartialClipCache.Trim(PartialClipCache.FilePath, paths));
+			Trim(PartialClipVisualCache.FilePath, () => PartialClipVisualCache.Trim(PartialClipVisualCache.FilePath, paths));
+			Trim(AI.UnionEmbeddingStore.StorePath, () => AI.UnionEmbeddingStore.Trim(paths));
+			Trim(AI.DenseEmbeddingStore.StorePath, () => AI.DenseEmbeddingStore.Trim(paths));
+			Trim(AI.AiPartialVerifyCache.FilePath, () => AI.AiPartialVerifyCache.Trim(AI.AiPartialVerifyCache.FilePath, paths));
 		}
 		public static void ClearDatabase() => DatabaseUtils.ClearDatabase();
 
@@ -3896,12 +4147,13 @@ namespace VDF.Core {
 			Logger.Instance.Info("Scan paused by user");
 			ElapsedTimer.Stop();
 			SearchTimer.Stop();
+			processedFilesSaved = -1;
 			pauseTokenSource.IsPaused = true;
 			// Safe suspend point: flush completed work off the caller's (UI) thread so closing
 			// the app while paused loses nothing. Files that were mid-processing when the pause
-			// hit finish first (workers park at WaitWhilePaused between files) and land in the
-			// next checkpoint or the final save.
-			Task.Run(FlushDatabase);
+			// hit finish first (workers park at WaitWhilePaused between files); TryCheckpoint
+			// saves again when they are done.
+			Task.Run(TryCheckpoint);
 		}
 
 		public void Resume() {

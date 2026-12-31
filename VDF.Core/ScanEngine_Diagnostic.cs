@@ -483,7 +483,7 @@ namespace VDF.Core {
 			if (similarity < simThreshold && similarity >= PartialClipNearMissSimilarity) {
 				// The scan's second look at near misses (RecheckNearMisses).
 				sb.AppendLine("Close to the threshold: reading the shorter video's audio again to compare it at sub-second offsets...");
-				if (extractShiftedFingerprints(clip, CancellationToken.None) is { } shifted) {
+				if (GetShiftedFingerprints(clip, frameStore: null, CancellationToken.None) is { } shifted) {
 					var (fineSimilarity, fineOffsetSec) = CompareShiftedFingerprints(shifted, source.AudioFingerprint);
 					sb.AppendLine($"Best audio match at a sub-second offset: {formatSimilarity(fineSimilarity)} at offset {formatSeconds(fineOffsetSec)}");
 					if (fineSimilarity > similarity)

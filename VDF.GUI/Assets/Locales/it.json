@@ -465,6 +465,7 @@
 	"CleanupDryRun.Reason.Manual": "Selezione manuale",
 	"CleanupDryRun.Reason.Mixed": "Motivi di selezione diversi",
 	"Busy.CleaningDatabase": "Pulizia del database…",
+	"Busy.CheckingFilesExist": "Verifica dei file ancora esistenti… {0:N0}/{1:N0}",
 	"Busy.SavingScanResults": "Salvataggio dei risultati della scansione su disco…",
 	"Busy.ImportScanResults": "Importazione dei risultati della scansione dal disco…",
 	"Busy.LoadMissingThumbnails": "Caricamento delle miniature mancanti…",

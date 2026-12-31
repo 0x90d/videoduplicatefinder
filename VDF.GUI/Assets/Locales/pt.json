@@ -460,6 +460,7 @@
 	"CleanupDryRun.Reason.Manual": "Seleção manual",
 	"CleanupDryRun.Reason.Mixed": "Motivos de seleção mistos",
 	"Busy.CleaningDatabase": "Limpando banco de dados...",
+	"Busy.CheckingFilesExist": "Verificando quais arquivos ainda existem... {0:N0}/{1:N0}",
 	"Busy.SavingScanResults": "Salvando resultados da varredura no disco...",
 	"Busy.ImportScanResults": "Importando resultados da varredura do disco...",
 	"Busy.LoadMissingThumbnails": "Carregando miniaturas ausentes...",

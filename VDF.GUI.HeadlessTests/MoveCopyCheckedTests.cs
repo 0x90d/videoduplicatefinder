@@ -109,6 +109,59 @@ public class MoveCopyCheckedTests {
 		Assert.Equal(["film.mp4", "photo.jpg"], Directory.GetFiles(second).Select(Path.GetFileName).Order());
 	}));
 
+	/// <summary>The rows keep their old paths until all files are moved, and moving does not rebuild the list.</summary>
+	[Fact]
+	public Task ACheckEndingDuringAMove_DoesNotShowMovedFilesAsDeleted() => HeadlessUi.Run(() => InOwnFolder(async dir => {
+		var vm = new MainWindowVM();
+		string target = Path.Combine(dir, "target");
+		var group = Guid.NewGuid();
+		var items = new[] { "a.mp4", "b.mp4" }.Select(name => Checked(vm, Path.Combine(dir, name), isImage: false)).ToList();
+		foreach (var item in items) item.ItemInfo.GroupId = group;
+		PickerDialogUtils.TestFolderPicker = () => [target];
+		vm.RebuildResultsList();
+		using var check = new ManualResetEventSlim();
+		vm.RememberedFileExists = path => {
+			check.Wait(TimeSpan.FromSeconds(30));
+			return File.Exists(path);
+		};
+		vm.RebuildResultsList(); // the check now holds the old paths
+		var rows = vm.ResultsRows.OfType<ResultsItemRow>().ToList();
+		Assert.Equal(2, rows.Count);
+		var best = rows.Single(r => r.IsBest);
+		// Saving the database comes after the last file, so this stops the move right there.
+		using var held = new ManualResetEventSlim();
+		using var release = new ManualResetEventSlim();
+		var slowDisk = Task.Run(() => {
+			lock (DatabaseUtils.saveLock) {
+				held.Set();
+				release.Wait(TimeSpan.FromSeconds(30));
+			}
+		});
+		held.Wait();
+		try {
+			var command = Start(vm, move: true);
+			await WaitFor(() => Directory.Exists(target) && Directory.GetFiles(target).Length == 2 && !items.Any(i => File.Exists(i.ItemInfo.Path)),
+				"The files were not moved.");
+			check.Set();
+			await vm.RememberedFilesCheck;
+			Assert.False(command.IsCompleted);
+			release.Set();
+			await WaitFor(() => command.IsCompleted, "The command did not finish.");
+			await command;
+
+			Assert.All(items, i => Assert.Equal(target, Path.GetDirectoryName(i.ItemInfo.Path)));
+			Assert.Equal(rows, vm.ResultsRows.OfType<ResultsItemRow>());
+			Assert.All(rows, r => Assert.False(r.IsTombstone || r.IsOffline));
+			Assert.All(rows, r => Assert.DoesNotContain(App.Lang["DupList.AlreadyDeleted"], r.AccessibleName));
+			Assert.Same(best, rows.Single(r => r.IsBest));
+		}
+		finally {
+			check.Set();
+			release.Set();
+			await slowDisk;
+		}
+	}));
+
 	[Theory]
 	[InlineData(true)]
 	[InlineData(false)]

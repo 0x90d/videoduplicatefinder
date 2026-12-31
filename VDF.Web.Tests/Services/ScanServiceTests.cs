@@ -76,4 +76,16 @@ public sealed class ScanServiceTests : IDisposable {
 		Assert.Contains(@"C:\videos", scan.Settings.IncludeList);
 		Assert.Contains(@"C:\videos\skip", scan.Settings.BlackList);
 	}
+
+	/// <summary>What the server calls when it is stopped.</summary>
+	[Fact]
+	public void SaveProgress_SavesTheRunningStage() {
+		int saves = 0;
+		Action registered = scan.Engine.BeginProgressSaves(() => saves++);
+
+		scan.SaveProgress();
+		scan.Engine.FinishProgressSaves(registered, () => { });
+
+		Assert.Equal(1, saves);
+	}
 }

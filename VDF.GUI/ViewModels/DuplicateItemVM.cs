@@ -151,6 +151,15 @@ namespace VDF.GUI.ViewModels {
 		[JsonIgnore]
 		public bool IsOffline => ItemInfo != null && VDF.Core.ScanEngine.PathIsOffline(ItemInfo.Path);
 
+		// The results list asks about every file on every rebuild, which is slow on a network
+		// share (#952), so it remembers "exists" for the path it saw and checks that in the
+		// background. Never remembers "missing": a reconnected drive has to recover by itself.
+		// Only for display; anything that touches a file checks the file itself.
+		string? pathSeenOnDisk;
+		internal bool IsSeenOnDisk => pathSeenOnDisk == ItemInfo.Path;
+		internal void RememberSeenOnDisk() => pathSeenOnDisk = ItemInfo.Path;
+		internal void ForgetSeenOnDisk() => pathSeenOnDisk = null;
+
 		[JsonInclude]
 		public string ThumbnailKey { get; set; }
 

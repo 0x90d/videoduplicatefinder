@@ -97,4 +97,28 @@ public sealed class DenseSamplingFailureMemoryTests : IDisposable {
 		Assert.Equal(1, retry.LastDenseSamplingCounts.Failed);
 		Assert.Equal(0, retry.LastDenseSamplingCounts.SkippedFailed);
 	}
+
+	/// <summary>#865: sampling a large library takes hours, so its keyframes must be on disk before the stage ends.</summary>
+	[SkippableFact]
+	public void SampledKeyframes_AreSavedBeforeTheStageEnds() {
+		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
+		Skip.If(_fixture.H264_8bit == null, "test videos not generated");
+		using var guard = new FfmpegStaticStateGuard();
+		FfmpegEngine.UseNativeBinding = false;
+		FfmpegEngine.HardwareAccelerationMode = FFHardwareAccelerationMode.none;
+		Add(_fixture.H264_8bit!, "a.mp4", TimeSpan.FromSeconds(10));
+		Add(_fixture.H264_8bit!, "b.mp4", TimeSpan.FromSeconds(10));
+
+		var engine = new ScanEngine();
+		int? saved = null;
+		engine.Progress += (_, e) => {
+			// The last video is done; the save at the end of the stage comes after this.
+			if (saved != null || e.CurrentPosition != 2 || e.MaxPosition != 2) return;
+			engine.SaveProgress();
+			saved = DenseEmbeddingStore.Load().Count;
+		};
+		engine.ScanForPartialDuplicatesVisual();
+
+		Assert.Equal(2, saved);
+	}
 }

@@ -67,26 +67,29 @@ namespace VDF.Core {
 
 			// ── Phase A: dense keyframe embeddings (sidecar-cached) ─────────────
 			var store = DenseEmbeddingStore.Load();
+			if (store.LoadFailed) {
+				Logger.Instance.Warn(T("Log.AiPartialSkipped"));
+				return;
+			}
 			store.RekeyToDatabase(AllDatabasePaths(), DatabaseUtils.Database);
 			if (store.Count > 0)
 				Logger.Instance.Info($"AI partial detection: keyframe cache loaded ({store.Count:N0} record(s)).");
 			InitProgress(videos.Count, T("Scan.Stage.AiDenseSampling"));
 			var dense = new DenseEmbeddingStore.DenseRecord?[videos.Count];
 			int extracted = 0, cached = 0, failed = 0, skippedFailed = 0;
+			Action progressSaves;
 			using (var embedder = new OnnxEmbedder(AiComponents.ModelPath)) {
 				object embedLock = new();
 				// Sampling keyframes for a large library runs for hours, and the sidecar used
 				// to be written only after the very last file - so a crash, or the kill that
 				// ends a run the user believes is hung, threw ALL of it away and the next scan
 				// started from zero (#865). Checkpoint on the database's own interval instead.
-				var storeCheckpoint = new PeriodicCheckpoint(TimeSpan.FromMinutes(Settings.DatabaseCheckpointIntervalMinutes));
-				void TryCheckpointStore() =>
-					storeCheckpoint.TryRun(() => {
-						// No pruning mid-phase: records are still being added, and the keep-set
-						// is only meaningful for the final save.
-						store.Save(keepOnly: null);
-						Logger.Instance.Info($"AI partial detection: keyframe cache checkpointed ({store.Count:N0} record(s)).");
-					});
+				progressSaves = BeginProgressSaves(() => {
+					// No pruning mid-phase: records are still being added, and the keep-set
+					// is only meaningful for the final save.
+					store.Save(keepOnly: null);
+					Logger.Instance.Info($"AI partial detection: keyframe cache checkpointed ({store.Count:N0} record(s)).");
+				});
 				void ProcessVideo(int i) {
 					if (!pauseTokenSource.TryWaitWhilePaused(cancelationTokenSource.Token))
 						return;
@@ -136,7 +139,6 @@ namespace VDF.Core {
 					}
 					finally {
 						IncrementProgress(Path.GetFileName(entry.Path));
-						TryCheckpointStore();
 					}
 				}
 
@@ -184,7 +186,7 @@ namespace VDF.Core {
 			// Its own stage: writing a multi-gigabyte sidecar is minutes of silence that
 			// otherwise sat behind the sampling phase's completed counters (#865).
 			InitProgress(1, T("Scan.Stage.AiPersist"));
-			store.Save(AllDatabasePaths());
+			FinishProgressSaves(progressSaves, () => store.Save(WithPathsOnMissingDrives(AllDatabasePaths(), store.Paths)));
 			IncrementProgress(string.Empty);
 			if (cancelationTokenSource.IsCancellationRequested)
 				return;
@@ -439,7 +441,6 @@ namespace VDF.Core {
 
 			string file = AiPartialVerifyCache.FilePath;
 			var cache = AiPartialVerifyCache.Load(file);
-			var checkpoint = new PeriodicCheckpoint(TimeSpan.FromMinutes(Settings.DatabaseCheckpointIntervalMinutes));
 			var exactOffsets = new System.Collections.Concurrent.ConcurrentDictionary<(int, int), double>();
 			long asked = 0, reused = 0;
 			using var embedder = new OnnxEmbedder(AiComponents.ModelPath);
@@ -449,6 +450,7 @@ namespace VDF.Core {
 					return embedder.EmbedBatchQuantized(frames);
 			}, ReadAiPartialFrames);
 
+			Action progressSaves = BeginProgressSaves(() => cache.Save(file, keepOnly: null));
 			var kept = RunPartialClipVisualGate(videos, candidates, (source, clip, offsetSec, _) => {
 				Interlocked.Increment(ref asked);
 				int si = indexOf[source], ci = indexOf[clip];
@@ -469,7 +471,6 @@ namespace VDF.Core {
 						return (false, 0f); // nothing to look at, so nothing that confirms it
 					measured = fresh.Value;
 					cache.Put(key, measured);
-					checkpoint.TryRun(() => cache.Save(file, keepOnly: null));
 				}
 				bool pass = AiPartialVerifier.Passes(measured);
 				if (pass)
@@ -479,8 +480,8 @@ namespace VDF.Core {
 				return (pass, measured.Embedding);
 			}, aiPass: true);
 
-			cache.Save(file, AllDatabasePaths(), Enumerable.Range(0, videos.Count).Where(i => dense[i] != null)
-				.Select(IdentityOf).GroupBy(id => id.Path).ToDictionary(g => g.Key, g => g.First(), CoreUtils.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal));
+			FinishProgressSaves(progressSaves, () => cache.Save(file, AllDatabasePaths(), Enumerable.Range(0, videos.Count).Where(i => dense[i] != null)
+				.Select(IdentityOf).GroupBy(id => id.Path).ToDictionary(g => g.Key, g => g.First(), CoreUtils.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)));
 			Logger.Instance.Info($"AI partial detection: compared the footage of {asked} pair(s), {reused} of them answered from the last scan.");
 			return kept.Select(k => (k.sourceIdx, k.clipIdx, k.sim, exactOffsets[(k.sourceIdx, k.clipIdx)])).ToList();
 		}

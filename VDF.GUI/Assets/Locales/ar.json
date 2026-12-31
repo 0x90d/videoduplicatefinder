@@ -465,6 +465,7 @@
 	"CleanupDryRun.Reason.Manual": "تحديد يدوي",
 	"CleanupDryRun.Reason.Mixed": "أسباب تحديد مختلطة",
 	"Busy.CleaningDatabase": "جارٍ تنظيف قاعدة البيانات...",
+	"Busy.CheckingFilesExist": "جارٍ التحقق من الملفات التي لا تزال موجودة... {0:N0}/{1:N0}",
 	"Busy.SavingScanResults": "جارٍ حفظ نتائج الفحص على القرص...",
 	"Busy.ImportScanResults": "جارٍ استيراد نتائج الفحص من القرص...",
 	"Busy.LoadMissingThumbnails": "جارٍ تحميل الصور المصغرة المفقودة...",

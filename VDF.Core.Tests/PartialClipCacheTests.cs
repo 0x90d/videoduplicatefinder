@@ -42,6 +42,7 @@ public class PartialClipCacheTests : IDisposable {
 	}
 
 	string CacheFile => Path.Combine(dbFolder, PartialClipCache.FileName);
+	string InterruptedFile => Path.Combine(dbFolder, PartialClipCache.InterruptedFileName);
 
 	FileEntry Add(string folder, string name, double durationSeconds, uint[] fingerprint) {
 		string dir = Path.Combine(root, folder);
@@ -105,7 +106,31 @@ public class PartialClipCacheTests : IDisposable {
 
 	(List<string> result, long computed) RunWithoutCache(Action<Settings>? configure = null) {
 		File.Delete(CacheFile);
+		File.Delete(InterruptedFile);
 		return Run(configure);
+	}
+
+	/// <summary>One source after the other, stopped once <paramref name="lastSource"/> is done. Returns the pairs computed.</summary>
+	long RunStoppedAfter(int lastSource, Action<Settings>? configure = null) {
+		var engine = NewEngine(configure);
+		engine.Settings.MatchingMaxDegreeOfParallelism = 1;
+		engine.PartialSourceDone = i => {
+			if (i == lastSource)
+				engine.cancelationTokenSource.Cancel();
+		};
+		engine.ScanForPartialDuplicates();
+		return engine.PartialPairsComputed;
+	}
+
+	/// <summary>Videos of different lengths, many of them clips of a longer one.</summary>
+	void AddRandomLibrary(int seed, int count) {
+		var rng = new Random(seed);
+		uint[] longest = Unrelated(seed, 200);
+		for (int k = 0; k < count; k++) {
+			int len = 100 - k * 3;
+			int start = rng.Next(0, 200 - len);
+			Add("f" + rng.Next(3), $"v{k}.mp4", len, k % 2 == 0 ? longest[start..(start + len)] : Unrelated(seed + k, len));
+		}
 	}
 
 	[Fact]
@@ -120,6 +145,37 @@ public class PartialClipCacheTests : IDisposable {
 		var second = Run();
 		Assert.Equal(first.result, second.result);
 		Assert.Equal(0, second.computed);
+	}
+
+	/// <summary>
+	/// A cache that cannot be loaded costs this scan's comparing, but nothing stored: only a complete
+	/// comparison replaces the file, and a stopped one leaves it alone.
+	/// </summary>
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void FileLockedWhileLoading_IsReplacedOnlyByACompleteComparison(bool stopped) {
+		AddBasicLibrary();
+		var first = Run();
+		byte[] before = File.ReadAllBytes(CacheFile);
+
+		FileStream? cacheLock = new(CacheFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+		var engine = NewEngine();
+		engine.Progress += (_, _) => { // the first report comes right after loading
+			if (Interlocked.Exchange(ref cacheLock, null) is not { } held) return;
+			held.Dispose();
+			if (stopped) engine.cancelationTokenSource.Cancel();
+		};
+		engine.ScanForPartialDuplicates();
+		Assert.Null(cacheLock);
+
+		if (stopped)
+			Assert.Equal(before, File.ReadAllBytes(CacheFile));
+		else
+			Assert.Equal(first.computed, engine.PartialPairsComputed);
+		var next = Run();
+		Assert.Equal(0, next.computed);
+		Assert.Equal(first.result, next.result);
 	}
 
 	/// <summary>A HashSet hands freed slots out last-in first-out, so this swaps the order the pass sees.</summary>
@@ -307,6 +363,7 @@ public class PartialClipCacheTests : IDisposable {
 			foreach (var e in added.ToList())
 				Remove(e);
 			File.Delete(CacheFile);
+			File.Delete(InterruptedFile);
 			var rng = new Random(seed);
 			var entries = new List<FileEntry>();
 			int n = 0;
@@ -330,7 +387,11 @@ public class PartialClipCacheTests : IDisposable {
 
 			for (int k = 0; k < 14; k++)
 				entries.Add(NewVideo());
-			Run();
+			// Every third library was compared to the end; the others only up to some source.
+			if (seed % 3 == 0)
+				Run();
+			else
+				RunStoppedAfter(rng.Next(0, 13));
 
 			for (int k = 0; k < 6; k++) {
 				switch (rng.Next(3)) {
@@ -347,10 +408,305 @@ public class PartialClipCacheTests : IDisposable {
 				}
 			}
 
+			// And some are interrupted a second time after the changes.
+			if (seed % 2 == 0)
+				RunStoppedAfter(rng.Next(0, added.Count - 1));
+
 			var withCache = Run();
-			Assert.Equal(RunWithoutCache().result, withCache.result);
+			Assert.False(File.Exists(InterruptedFile));
+			var withoutCache = RunWithoutCache();
+			Assert.Equal(withoutCache.result, withCache.result);
+			Assert.True(withCache.computed < withoutCache.computed);
 			anyMatches |= withCache.result.Count > 0;
 		}
 		Assert.True(anyMatches, "the planted partial matches never produced a result, so the comparison proves nothing");
+	}
+
+	[Theory]
+	[InlineData(0)]
+	[InlineData(4)]
+	[InlineData(12)]
+	public void StoppedComparison_GoesOnWhereItStopped(int lastSource) {
+		AddRandomLibrary(1, 14);
+		var uninterrupted = Run();
+		Assert.True(uninterrupted.result.Count > 0);
+		File.Delete(CacheFile);
+
+		long before = RunStoppedAfter(lastSource);
+		Assert.True(before > 0);
+		var resumed = Run();
+
+		Assert.Equal(uninterrupted.computed, before + resumed.computed);
+		Assert.Equal(uninterrupted.result, resumed.result);
+		Assert.True(File.Exists(CacheFile));
+		Assert.False(File.Exists(InterruptedFile)); // the complete cache knows all of it
+	}
+
+	[Theory]
+	[InlineData("same")]
+	[InlineData("added")]
+	[InlineData("removed")]
+	[InlineData("changed")]
+	public void StopRightAfterResuming_KeepsWhatWasDoneBefore(string change) {
+		AddRandomLibrary(2, 14);
+		RunStoppedAfter(9);
+		switch (change) {
+			case "added": Add("f0", "new.mp4", 99, Unrelated(50, 99)); break; // near the top: every source has a new partner
+			case "removed": Remove(added[3]); break;
+			case "changed": added[3].AudioFingerprint = Unrelated(51, added[3].AudioFingerprint!.Length); break;
+		}
+		byte[] afterFirstStop = File.ReadAllBytes(InterruptedFile);
+		long needed = Run().computed;
+		File.Delete(CacheFile);
+		File.WriteAllBytes(InterruptedFile, afterFirstStop);
+
+		long second = RunStoppedAfter(0);
+		var third = Run();
+
+		Assert.Equal(needed, second + third.computed); // no pair twice
+		Assert.Equal(RunWithoutCache().result, third.result);
+	}
+
+	[Fact]
+	public void StoppedComparison_LeavesTheCompleteCacheAlone() {
+		AddRandomLibrary(3, 14);
+		Run();
+		byte[] complete = File.ReadAllBytes(CacheFile);
+
+		// Another library and another setting: neither has anything in the complete cache.
+		var library = added.ToList();
+		library.ForEach(Remove);
+		AddRandomLibrary(4, 14);
+		RunStoppedAfter(5);
+		RunStoppedAfter(5, s => s.PartialClipSimilarityThreshold = 0.95);
+		Assert.Equal(complete, File.ReadAllBytes(CacheFile));
+
+		added.ToList().ForEach(Remove);
+		foreach (var e in library) {
+			DatabaseUtils.Database.Add(e);
+			added.Add(e);
+		}
+		Assert.Equal(0, Run().computed);
+	}
+
+	[Fact]
+	public void StoppingWithAnotherSetting_KeepsTheProgressOfTheFirst() {
+		AddRandomLibrary(5, 14);
+		long all = Run().computed;
+		File.Delete(CacheFile);
+		long before = RunStoppedAfter(9);
+
+		RunStoppedAfter(0, s => s.PartialClipSimilarityThreshold = 0.95);
+
+		Assert.Equal(all - before, Run().computed);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public async Task ProgressIsOnDisk_WithoutTheLastSave(bool paused) {
+		AddRandomLibrary(6, 14);
+		var uninterrupted = Run();
+		File.Delete(CacheFile);
+		long firstSources = PairsOfFirstSources(6);
+
+		var engine = NewEngine();
+		engine.PrepareCompare(); // Pause only does something while a scan runs
+		engine.Settings.MatchingMaxDegreeOfParallelism = 1;
+		engine.Settings.DatabaseCheckpointIntervalMinutes = paused ? 0 : 5; // 0 turns off the periodic saves only
+		using var reached = new ManualResetEventSlim();
+		using var goOn = new ManualResetEventSlim();
+		engine.PartialSourceDone = i => {
+			if (i == 5 && paused)
+				engine.Pause();
+			else if (i == 5)
+				engine.lastCheckpointTime = DateTime.UtcNow - TimeSpan.FromMinutes(6);
+			else if (i == 6 && !paused) {
+				reached.Set();
+				goOn.Wait(); // here the process would be killed
+			}
+		};
+		var scan = Task.Run(engine.ScanForPartialDuplicates);
+		if (!paused)
+			Assert.True(reached.Wait(TimeSpan.FromSeconds(30)));
+		// A paused scan saves in the background, and again when the source being compared at the click is done.
+		Assert.True(SpinWait.SpinUntil(() => File.Exists(InterruptedFile), TimeSpan.FromSeconds(30)));
+		await Task.Delay(paused ? 1500 : 0);
+		byte[] onDisk = File.ReadAllBytes(InterruptedFile);
+		engine.cancelationTokenSource.Cancel();
+		goOn.Set();
+		await scan.WaitAsync(TimeSpan.FromSeconds(30));
+
+		File.WriteAllBytes(InterruptedFile, onDisk);
+		File.Delete(CacheFile);
+		var resumed = Run();
+		Assert.Equal(uninterrupted.result, resumed.result);
+		Assert.Equal(uninterrupted.computed - firstSources, resumed.computed);
+		Assert.False(File.Exists(Path.Combine(dbFolder, "ScannedFiles.db")), "The comparison did not change the database, so nothing had to write it.");
+	}
+
+	[Fact]
+	public async Task ErrorDuringTheComparison_KeepsWhatWasDone() {
+		AddRandomLibrary(7, 14);
+		long all = Run().computed;
+		File.Delete(CacheFile);
+		long firstSources = PairsOfFirstSources(6);
+
+		var engine = NewEngine(s => s.CustomDatabaseFolder = dbFolder);
+		engine.Settings.MatchingMaxDegreeOfParallelism = 1;
+		engine.PartialSourceDone = i => {
+			if (i == 5)
+				throw new InvalidOperationException("injected");
+		};
+		var aborted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		engine.ScanAborted += (_, _) => aborted.TrySetResult();
+		engine.StartCompare();
+		await aborted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+		Assert.Equal(all - firstSources, Run().computed);
+	}
+
+	/// <summary>
+	/// Stop reports the end at once, so the next scan can start while a thread of the stopped one is still
+	/// busy. When that one ends, the running scan keeps its saves and nobody is told that it is over.
+	/// </summary>
+	[Fact]
+	public async Task StoppedScanEndingLate_LeavesTheRunningScanAlone() {
+		AddRandomLibrary(10, 14);
+		var expected = RunWithoutCache();
+		File.Delete(CacheFile);
+
+		var engine = NewEngine(s => s.CustomDatabaseFolder = dbFolder);
+		engine.Settings.MatchingMaxDegreeOfParallelism = 1;
+		using ManualResetEventSlim oldBusy = new(), oldGoesOn = new(), newBusy = new(), newGoesOn = new();
+		int calls = 0;
+		engine.PartialSourceDone = _ => {
+			switch (Interlocked.Increment(ref calls)) {
+				case 1: oldBusy.Set(); oldGoesOn.Wait(TimeSpan.FromSeconds(30)); break;
+				case 2: newBusy.Set(); newGoesOn.Wait(TimeSpan.FromSeconds(30)); break;
+			}
+		};
+		int aborted = 0, done = 0;
+		engine.ScanAborted += (_, _) => Interlocked.Increment(ref aborted);
+		engine.ScanDone += (_, _) => Interlocked.Increment(ref done);
+		try {
+			engine.StartCompare();
+			Assert.True(oldBusy.Wait(TimeSpan.FromSeconds(30)));
+			engine.Stop();
+			engine.StartCompare();
+			Assert.True(newBusy.Wait(TimeSpan.FromSeconds(30)));
+
+			oldGoesOn.Set();
+			Assert.True(SpinWait.SpinUntil(() => File.Exists(InterruptedFile), TimeSpan.FromSeconds(30))); // it still saves what it did
+			await Task.Delay(500);
+
+			Assert.Equal(1, aborted); // by Stop
+			Assert.Equal(0, done);
+			Assert.True(engine.IsScanRunning);
+			File.Delete(InterruptedFile);
+			engine.SaveProgress();
+			Assert.True(File.Exists(InterruptedFile), "the running scan has nothing registered to save any more");
+		}
+		finally {
+			oldGoesOn.Set();
+			newGoesOn.Set();
+		}
+		Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref done) + Volatile.Read(ref aborted) > 1, TimeSpan.FromSeconds(30)));
+		Assert.Equal((1, 1), (aborted, done));
+		Assert.Equal(expected.result, Normalize(engine));
+	}
+
+	long PairsOfFirstSources(int count) {
+		long pairs = RunStoppedAfter(count - 1);
+		File.Delete(InterruptedFile);
+		return pairs;
+	}
+
+	/// <summary>Written byte by byte: the file must load with everything in it, whatever this version writes.</summary>
+	[Fact]
+	public void CacheFileOfVersion4_LoadsCompletely() {
+		AddBasicLibrary();
+		var videos = added.OrderByDescending(e => e.mediaInfo!.Duration).ToList(); // source, other, clip
+		var settings = NewEngine().Settings;
+		using (var w = new BinaryWriter(File.Create(CacheFile))) {
+			w.Write(0x43435056);
+			w.Write(4);
+			w.Write((float)settings.PartialClipSimilarityThreshold);
+			w.Write(settings.PartialClipMinRatio);
+			w.Write((int)settings.FolderMatchMode);
+			w.Write(settings.SameFolderDepth);
+			w.Write(videos.Count);
+			foreach (var v in videos) {
+				w.Write(v.Path);
+				w.Write(PartialClipCache.HashFingerprint(v.AudioFingerprint!));
+				w.Write(v.AudioFingerprint!.Length);
+				w.Write(v.mediaInfo!.Duration.Ticks);
+			}
+			w.Write(1); // matches
+			w.Write(0); w.Write(2); w.Write(0.87f); w.Write(4d); // not what comparing gives, so it must come from the file
+			w.Write(1); // open near misses
+			w.Write(0); w.Write(1);
+		}
+		var engine = NewEngine();
+		var reread = new List<string>();
+		engine.extractShiftedFingerprints = (entry, _) => {
+			reread.Add(Path.GetFileName(entry.Path));
+			return null;
+		};
+
+		engine.ScanForPartialDuplicates();
+
+		Assert.Equal(0, engine.PartialPairsComputed);
+		Assert.Equal("other.mp4", Assert.Single(reread));
+		Assert.Equal(4, Assert.Single(engine.Duplicates, d => d.Path == videos[2].Path).PartialClipOffset.TotalSeconds);
+	}
+
+	[Theory]
+	[InlineData(false)]
+	[InlineData(true)]
+	public void DamagedProgressFile_IsIgnored(bool truncated) {
+		AddRandomLibrary(8, 14);
+		var expected = Run();
+		File.Delete(CacheFile);
+		RunStoppedAfter(9);
+		byte[] good = File.ReadAllBytes(InterruptedFile);
+		File.WriteAllBytes(InterruptedFile, truncated ? good[..(good.Length - 9)] : Unrelated(1, 50).Select(v => (byte)v).ToArray());
+
+		var again = Run();
+
+		Assert.Equal(expected.computed, again.computed);
+		Assert.Equal(expected.result, again.result);
+	}
+
+	[Fact]
+	public void ResultsOfAnUnfinishedSource_AreNotSaved() {
+		AddRandomLibrary(9, 4);
+		var ids = PartialClipCache.BuildIdentities(added);
+		var key = new PartialClipCache.SettingsKey(0.8f, 0.1, 0, 1);
+		PartialClipCache Fresh() => PartialClipCache.Load(CacheFile, key, ids, out _);
+
+		Fresh().SaveInterrupted(InterruptedFile, key, new[] { true, false, false, true },
+			new[] { (0, 2, 0.9f, 1d), (1, 2, 0.9f, 1d) }, new[] { (0, 3), (1, 3) });
+
+		var loaded = Fresh();
+		Assert.True(loaded.AddInterrupted(InterruptedFile, key));
+		Assert.True(loaded.IsCompared(0, 1) && loaded.IsCompared(0, 2) && loaded.IsCompared(0, 3));
+		Assert.True(loaded.TryGetMatch(0, 2, out _) && loaded.IsOpenNearMiss(0, 3));
+		Assert.False(loaded.IsCompared(1, 2) || loaded.IsCompared(1, 3));
+		Assert.False(loaded.TryGetMatch(1, 2, out _) || loaded.IsOpenNearMiss(1, 3));
+	}
+
+	/// <summary>A finished source was only compared with the files after it.</summary>
+	[Fact]
+	public void InterruptedComparisonInAnotherOrder_IsComparedAgain() {
+		var ids = new[] { "a", "b", "c" }.Select(n => new PartialClipCache.Identity(n, 1, 5, n == "c" ? 10 : 20)).ToArray();
+		var key = new PartialClipCache.SettingsKey(0.8f, 0.1, 0, 1);
+		PartialClipCache.Load(CacheFile, key, ids, out _).SaveInterrupted(InterruptedFile, key, new[] { true, false, true },
+			Array.Empty<(int, int, float, double)>(), Array.Empty<(int, int)>());
+
+		var swapped = PartialClipCache.Load(CacheFile, key, new[] { ids[1], ids[0], ids[2] }, out _);
+		swapped.AddInterrupted(InterruptedFile, key);
+
+		Assert.False(swapped.IsCompared(0, 1) || swapped.IsCompared(1, 0));
 	}
 }

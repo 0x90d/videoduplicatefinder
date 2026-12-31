@@ -82,13 +82,22 @@ namespace VDF.CLI.Commands {
 				"https://github.com/BtbN/FFmpeg-Builds/releases; macOS: brew upgrade ffmpeg), or run without --native-ffmpeg.";
 		}
 
+		/// <summary>
+		/// Ctrl+C: the process ends as soon as the command returns, whatever the scan's threads are
+		/// doing, so what they have finished is saved before.
+		/// </summary>
+		static void SaveAndStop(ScanEngine engine) {
+			engine.SaveProgress();
+			engine.Stop();
+		}
+
 		/// <summary>Runs StartSearch() only (enumerate files and build hashes).</summary>
 		internal static async Task RunSearchAsync(ScanEngine engine, CancellationToken ct) {
 			var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
 			engine.BuildingHashesDone += OnDone;
 			engine.ScanAborted += OnAborted;
-			ct.Register(() => { engine.Stop(); tcs.TrySetCanceled(); });
+			ct.Register(() => { SaveAndStop(engine); tcs.TrySetCanceled(); });
 
 			// searchAndCompare:false — the CLI drives comparison as a separate awaitable step
 			// (RunCompareAsync). Letting StartSearch auto-chain into StartCompare would run the
@@ -96,6 +105,8 @@ namespace VDF.CLI.Commands {
 			// database file (#803).
 			engine.StartSearch(searchAndCompare: false);
 			await tcs.Task;
+			// A stopped scan reports its hashes as done too; the comparison must not start then.
+			ct.ThrowIfCancellationRequested();
 
 			engine.BuildingHashesDone -= OnDone;
 			engine.ScanAborted -= OnAborted;
@@ -110,7 +121,7 @@ namespace VDF.CLI.Commands {
 
 			engine.ScanDone += OnDone;
 			engine.ScanAborted += OnAborted;
-			ct.Register(() => { engine.Stop(); tcs.TrySetCanceled(); });
+			ct.Register(() => { SaveAndStop(engine); tcs.TrySetCanceled(); });
 
 			engine.StartCompare();
 			await tcs.Task;

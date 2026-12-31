@@ -439,6 +439,10 @@ namespace VDF.GUI.ViewModels {
 			IsBusyOverlayText = string.Format(App.Lang["Busy.Moving"], 0, selectedItems.Count);
 			int errorCounter;
 			var renames = new List<(DuplicateItemVM Item, string NewPath)>();
+			// The rows get their new paths when all files are done, and moving does not rebuild the
+			// list: a running check would show files as deleted that have only moved (#952).
+			foreach (var item in selectedItems)
+				item.ForgetSeenOnDisk();
 			try {
 				errorCounter = await Task.Run(() => {
 					// Database entries must be resolved by the OLD path, before the move.

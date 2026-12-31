@@ -90,4 +90,47 @@ public class PauseBeforeCompareTests {
 			try { Directory.Delete(dbDir, true); } catch { /* best effort */ }
 		}
 	}
+
+	/// <summary>
+	/// Pause while the scan still looks for files, then close the app: what gathering starts with
+	/// is saved although the click came before there was anything to save.
+	/// </summary>
+	[SkippableFact]
+	public async Task PauseBeforeReading_SavesOnceReadingWouldStart() {
+		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
+		Skip.If(_fixture.H264_8bit == null, "H264 test video not generated");
+
+		string scanDir = Directory.CreateTempSubdirectory("vdf-pause-scan").FullName;
+		string dbDir = Directory.CreateTempSubdirectory("vdf-pause-db").FullName;
+		using var guard = new FfmpegStaticStateGuard();
+		var engine = new ScanEngine();
+		var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+		try {
+			File.Copy(_fixture.H264_8bit!, Path.Combine(scanDir, "a.mp4"));
+			engine.Settings.CustomDatabaseFolder = dbDir;
+			engine.Settings.IncludeList.Add(scanDir);
+			engine.Settings.UseNativeFfmpegBinding = false;
+			engine.Settings.HardwareAccelerationMode = FFHardwareAccelerationMode.none;
+			engine.Settings.DatabaseCheckpointIntervalMinutes = 0;
+			engine.FilesEnumerated += (_, _) => engine.Pause();
+			engine.BuildingHashesDone += (_, _) => finished.TrySetResult();
+
+			engine.StartSearch(searchAndCompare: false);
+			string database = Path.Combine(dbDir, "ScannedFiles.db");
+			for (int i = 0; i < 300 && !File.Exists(database); i++)
+				await Task.Delay(100);
+
+			Assert.True(File.Exists(database));
+			Assert.False(finished.Task.IsCompleted);
+		}
+		finally {
+			engine.Stop();
+			await finished.Task.WaitAsync(TimeSpan.FromSeconds(60));
+			VDF.Core.Utils.DatabaseUtils.Database.Clear();
+			VDF.Core.Utils.DatabaseUtils.CustomDatabaseFolder = null;
+			VDF.Core.Utils.DatabaseUtils.InvalidateDatabaseFolder();
+			try { Directory.Delete(scanDir, true); } catch { /* best effort */ }
+			try { Directory.Delete(dbDir, true); } catch { /* best effort */ }
+		}
+	}
 }

@@ -21,7 +21,7 @@ namespace VDF.Core.Tests;
 
 /// <summary>
 /// #935: an excerpt cut between two one-second blocks of its source scores just below the
-/// threshold. The scan reads such a clip once more and compares it at sub-second offsets.
+/// threshold. The scan gives such a clip a second look at sub-second offsets.
 /// </summary>
 [Collection("DatabaseUtils")] // reads the shared static database and redirects the database folder
 public class PartialClipNearMissTests : IDisposable {
@@ -325,6 +325,60 @@ public class PartialClipNearMissTests : IDisposable {
 		Assert.Equal(new[] { "a.mp4", "b.mp4", "source.mp4" }, engine.Duplicates.Select(d => Path.GetFileName(d.Path)).Order());
 	}
 
+	/// <summary>Stop reports the end at once, so the next scan can start while the stopped one is still finishing.</summary>
+	[Fact]
+	public void NextScanStartedRightAfterAStop_DoesNotMakeTheStoppedOneLookComplete() {
+		uint[] first = RandomBlocks(80), second = RandomBlocks(60);
+		Add("first.mp4", first);
+		Add("second.mp4", second);
+		Add("near.mp4", Excerpt(first, 10, NearMissBits, 20));
+		var match = Add("match.mp4", Excerpt(second, 5, MatchingBits, 21));
+		var stopped = NewEngine(_ => ShiftedByHalfASecond(first, 11));
+		stopped.Settings.MatchingMaxDegreeOfParallelism = 1;
+		stopped.PartialSourceDone = i => {
+			if (i != 0)
+				return;
+			stopped.cancelationTokenSource.Cancel();
+			stopped.cancelationTokenSource = new CancellationTokenSource(); // what the next scan starts with
+		};
+
+		stopped.ScanForPartialDuplicates();
+
+		Assert.Empty(reads);
+		Assert.Empty(stopped.Duplicates); // they are the next scan's by now
+		Assert.False(File.Exists(PartialClipCache.FilePath), "the comparison was not complete");
+		var (engine, _) = Scan(_ => ShiftedByHalfASecond(first, 11));
+		Assert.Contains(engine.Duplicates, d => d.Path == match.Path);
+	}
+
+	[Fact]
+	public void KilledDuringTheRecheck_KeepsWhatTheLastCheckpointHad() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		Add("a.mp4", Excerpt(source, 10, NearMissBits, 20));
+		Add("b.mp4", Excerpt(source, 30, NearMissBits, 21));
+		uint[][] ReadClip(FileEntry e) => ShiftedByHalfASecond(source, Path.GetFileName(e.Path) == "a.mp4" ? 11 : 31);
+		byte[]? atTheKill = null;
+		ScanEngine killed = null!;
+		killed = NewEngine(e => {
+			if (reads.Count == 1)
+				killed.lastCheckpointTime = DateTime.UtcNow - TimeSpan.FromHours(1);
+			else
+				atTheKill = File.ReadAllBytes(PartialClipCache.FilePath);
+			return ReadClip(e);
+		});
+		killed.Settings.MaxDegreeOfParallelism = 1;
+		killed.ScanForPartialDuplicates();
+		string done = reads.First();
+		File.WriteAllBytes(PartialClipCache.FilePath, atTheKill!);
+
+		var (engine, read) = Scan(ReadClip);
+
+		Assert.Equal(0, engine.PartialPairsComputed);
+		Assert.Equal(done == "a.mp4" ? "b.mp4" : "a.mp4", Assert.Single(read));
+		Assert.Equal(new[] { "a.mp4", "b.mp4", "source.mp4" }, engine.Duplicates.Select(d => Path.GetFileName(d.Path)).Order());
+	}
+
 	[Fact]
 	public void StopDuringThePairComparison_SavesNothing() {
 		uint[] source = RandomBlocks(60);
@@ -335,7 +389,148 @@ public class PartialClipNearMissTests : IDisposable {
 		stopped.ScanForPartialDuplicates();
 
 		Assert.False(File.Exists(PartialClipCache.FilePath));
+		Assert.False(File.Exists(PartialClipCache.InterruptedFilePath));
 		Assert.Equal(2, Scan(_ => ShiftedByHalfASecond(source, 11)).engine.Duplicates.Count);
+	}
+
+	/// <summary>Per-frame fingerprints of a clip cut half a second before <paramref name="block"/> of the source.</summary>
+	static uint[] FramesFromHalfASecondBefore(uint[] source, int block, int frames = 158) =>
+		// Without its first 4 frames the clip starts at the block; frames are 1365 samples apart at 11025 Hz.
+		// All frames of a second are alike here, so a shift next to the right one scores the same.
+		Enumerable.Range(0, frames).Select(i => i < 4 ? 0u : source[block + i * 1365 / 11025]).ToArray();
+
+	(ScanEngine engine, string[] read) ScanWithFrames(Func<FileEntry, uint[]?> read) {
+		reads.Clear();
+		var engine = new ScanEngine();
+		engine.Settings.EnablePartialClipDetection = true;
+		engine.Settings.PartialClipSimilarityThreshold = 0.8;
+		engine.Settings.PartialClipRequireVisualMatch = false; // no frame decoding in this test
+		engine.extractFrameFingerprints = (entry, _) => {
+			reads.Enqueue(Path.GetFileName(entry.Path));
+			return read(entry);
+		};
+		engine.ElapsedTimer.Start();
+		engine.ScanForPartialDuplicates();
+		return (engine, reads.ToArray());
+	}
+
+	/// <summary>Another source that <paramref name="clip"/> just misses, at 40.5 seconds.</summary>
+	FileEntry AddSourceOf(FileEntry clip, uint[] source, string name) {
+		uint[] blocks = RandomBlocks(90);
+		Array.Copy(source, 11, blocks, 41, ClipSeconds);
+		for (int i = 0; i < ClipSeconds; i++)
+			blocks[70 + i] = clip.AudioFingerprint![i] ^ 0xFF000000;
+		return Add(name, blocks);
+	}
+
+	[Fact]
+	public void NewSource_IsComparedWithoutReadingTheClipAgain_AlsoAfterTheClipWasRenamed() {
+		uint[] source = RandomBlocks(60);
+		var first = Add("source.mp4", source);
+		var clip = Add("clip.mp4", Excerpt(source, 10, NearMissBits));
+		var (engine, read) = ScanWithFrames(_ => FramesFromHalfASecondBefore(source, 11));
+		Assert.Equal("clip.mp4", Assert.Single(read));
+		Assert.Equal(10.5, Assert.Single(engine.Duplicates, d => d.Path == clip.Path).PartialClipOffset.TotalSeconds, tolerance: 0.3);
+
+		DatabaseUtils.Database.Remove(first);
+		DatabaseUtils.Database.Remove(clip);
+		clip.Path = Path.Combine(folder, "renamed.mp4");
+		DatabaseUtils.Database.Add(clip);
+		AddSourceOf(clip, source, "new source.mp4");
+		(engine, read) = ScanWithFrames(_ => null);
+
+		Assert.Empty(read);
+		Assert.Equal(40.5, Assert.Single(engine.Duplicates, d => d.Path == clip.Path).PartialClipOffset.TotalSeconds, tolerance: 0.3);
+	}
+
+	/// <summary>
+	/// The next scan runs while the stopped one still reads a clip: it stores the audio it reads all the
+	/// same, and neither leaves the file open.
+	/// </summary>
+	[Fact]
+	public void ScanStartedWhileAStoppedOneStillReads_StoresTheAudio() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		var clip = Add("clip.mp4", Excerpt(source, 10, NearMissBits));
+		var engine = new ScanEngine();
+		engine.Settings.EnablePartialClipDetection = true;
+		engine.Settings.PartialClipSimilarityThreshold = 0.8;
+		engine.Settings.PartialClipRequireVisualMatch = false;
+		int read = 0;
+		engine.extractFrameFingerprints = (_, _) => {
+			if (Interlocked.Increment(ref read) > 1)
+				return FramesFromHalfASecondBefore(source, 11);
+			engine.cancelationTokenSource.Cancel();
+			engine.cancelationTokenSource = new CancellationTokenSource(); // what the next scan starts with
+			engine.ScanForPartialDuplicates();
+			return null; // the stopped read ends after it
+		};
+		engine.ElapsedTimer.Start();
+		engine.ScanForPartialDuplicates();
+
+		Assert.Equal(2, read);
+		Assert.Contains(engine.Duplicates, d => d.Path == clip.Path);
+		using (File.OpenHandle(AudioFrameStore.FilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+		using var store = AudioFrameStore.Open(AudioFrameStore.FilePath)!;
+		Assert.True(store.Contains(clip.AudioFingerprint!));
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void OpeningALargeStore_ShowsAsAStage(bool large) {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		Add("clip.mp4", Excerpt(source, 10, NearMissBits));
+		using (AudioFrameStore.Open(AudioFrameStore.FilePath)) { }
+		var engine = NewEngine(_ => null);
+		if (large)
+			engine.frameStoreSizeWorthAStage = 1;
+		var stages = new ConcurrentQueue<string>();
+		engine.Progress += (_, p) => stages.Enqueue(p.CurrentStage);
+
+		engine.ScanForPartialDuplicates();
+
+		Assert.Equal(large, stages.Contains("preparing the stored audio fingerprints"));
+	}
+
+	[Fact]
+	public void ChangedClip_IsReadAgain() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		var clip = Add("clip.mp4", Excerpt(source, 10, NearMissBits));
+		ScanWithFrames(_ => RandomBlocks(158));
+
+		clip.AudioFingerprint = Excerpt(source, 30, NearMissBits);
+		var (engine, read) = ScanWithFrames(_ => FramesFromHalfASecondBefore(source, 31));
+
+		Assert.Single(read);
+		Assert.Equal(30.5, Assert.Single(engine.Duplicates, d => d.Path == clip.Path).PartialClipOffset.TotalSeconds, tolerance: 0.3);
+	}
+
+	[Fact]
+	public void ReadCutShort_IsNotStored() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		Add("clip.mp4", Excerpt(source, 10, NearMissBits));
+		ScanWithFrames(_ => FramesFromHalfASecondBefore(source, 11, frames: 60));
+
+		Assert.Single(ScanWithFrames(_ => FramesFromHalfASecondBefore(source, 11)).read);
+		using var store = AudioFrameStore.Open(AudioFrameStore.FilePath);
+		Assert.Equal(1, store!.Count);
+	}
+
+	[Fact]
+	public void StoreThatCannotBeOpened_FallsBackToReadingTheClip() {
+		Directory.CreateDirectory(AudioFrameStore.FilePath); // a folder in the file's place
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		Add("clip.mp4", Excerpt(source, 10, NearMissBits));
+
+		var (engine, read) = ScanWithFrames(_ => FramesFromHalfASecondBefore(source, 11));
+
+		Assert.Single(read);
+		Assert.Equal(2, engine.Duplicates.Count);
 	}
 
 	[Fact]

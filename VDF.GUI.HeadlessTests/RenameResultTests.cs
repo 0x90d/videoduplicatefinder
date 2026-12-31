@@ -17,6 +17,7 @@
 using VDF.Core;
 using VDF.Core.Utils;
 using VDF.Core.ViewModels;
+using VDF.GUI.Data;
 using VDF.GUI.ViewModels;
 using VDF.GUI.Views;
 
@@ -28,7 +29,7 @@ namespace VDF.GUI.HeadlessTests;
 /// file that was kept.
 /// </summary>
 public class RenameResultTests {
-	static async Task InOwnFolder(Func<string, Task> body) {
+	internal static async Task InOwnFolder(Func<string, Task> body) {
 		HeadlessUi.Shell();
 		string dir = Directory.CreateTempSubdirectory("vdf-rename").FullName;
 		string? folder = DatabaseUtils.CustomDatabaseFolder;
@@ -97,6 +98,42 @@ public class RenameResultTests {
 		DatabaseUtils.Database.Clear();
 		Assert.True(DatabaseUtils.LoadDatabase());
 		Assert.Equal(target, Assert.Single(DatabaseUtils.Database).Path);
+	}));
+
+	/// <summary>A delete changes the database just like a rename does.</summary>
+	[Fact]
+	public Task ADelete_DoesNotWaitForTheDatabase() => HeadlessUi.Run(() => InOwnFolder(async dir => {
+		var vm = new MainWindowVM();
+		var group = Guid.NewGuid();
+		var discarded = Result(vm, Path.Combine(dir, "a.mp4"), group);
+		var kept = Result(vm, Path.Combine(dir, "b.mp4"), group);
+		var third = Result(vm, Path.Combine(dir, "c.mp4"), group);
+		discarded.Checked = true;
+		vm.RebuildResultsList();
+		// Stands for a database that takes long to write; lets go after 3 seconds whatever happens.
+		using var held = new ManualResetEventSlim();
+		using var release = new ManualResetEventSlim();
+		var slowDisk = Task.Run(() => {
+			lock (DatabaseUtils.saveLock) {
+				held.Set();
+				release.Wait(TimeSpan.FromSeconds(3));
+			}
+		});
+		held.Wait();
+
+		vm.DeleteCheckedItemsPermanentlyCommand.Execute().Subscribe();
+		MessageBoxView? Dialog() => HeadlessUi.Shell().Window.OwnedWindows.OfType<MessageBoxView>().SingleOrDefault();
+		await HeadlessUi.Until(() => Dialog() != null);
+		Dialog()!.Close(MessageBoxButtons.Yes);
+		await HeadlessUi.Until(() => vm.Duplicates.Count == 2);
+
+		Assert.False(slowDisk.IsCompleted, "The delete waited until the database was written.");
+		Assert.False(File.Exists(discarded.ItemInfo.Path));
+		release.Set();
+		await slowDisk;
+		DatabaseUtils.Database.Clear();
+		Assert.True(DatabaseUtils.LoadDatabase());
+		Assert.Equal(new[] { kept.ItemInfo.Path, third.ItemInfo.Path }, DatabaseUtils.Database.Select(e => e.Path).Order());
 	}));
 
 	[Theory]

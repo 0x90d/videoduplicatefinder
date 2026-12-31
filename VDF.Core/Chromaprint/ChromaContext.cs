@@ -42,6 +42,7 @@ namespace VDF.Core.Chromaprint {
 		// ──────────────────────────────────────────────────────────────────────
 		const int FrameHop = 1365; // samples between consecutive frames
 		// Frames per second = 11025 / 1365 ≈ 8.07
+		const int FirstFrameIndex = 4; // the 5-tap ChromaFilter yields nothing for the frames before
 
 		// ──────────────────────────────────────────────────────────────────────
 		// Pipeline objects  (allocated once, reused across Start/Finish cycles)
@@ -57,17 +58,15 @@ namespace VDF.Core.Chromaprint {
 		short[] _samples = Array.Empty<short>();
 		int _sampleCount;
 
-		readonly List<uint> _secondFrames = new(16);
-		readonly List<uint> _aggregated = new();
-		int _frameIndex;
+		readonly List<uint> _frames = new();
+		uint[] _aggregated = Array.Empty<uint>();
 
 		/// <summary>Reset state and prepare for a new file.</summary>
 		public void Start() {
 			_samples = Array.Empty<short>();
 			_sampleCount = 0;
-			_frameIndex = 0;
-			_secondFrames.Clear();
-			_aggregated.Clear();
+			_frames.Clear();
+			_aggregated = Array.Empty<uint>();
 			_filter.Reset();
 		}
 
@@ -91,21 +90,44 @@ namespace VDF.Core.Chromaprint {
 		}
 
 		/// <summary>
-		/// Flushes the last partial 1-second bucket.  Call once after all audio
-		/// has been fed.
+		/// Aggregates the frames into 1-second buckets, the last one partial.  Call once after all
+		/// audio has been fed.
 		/// </summary>
-		public void Finish() {
-			if (_secondFrames.Count > 0) {
-				_aggregated.Add(FingerprintCalculator.AggregateMajorityVote(_secondFrames));
-				_secondFrames.Clear();
-			}
-		}
+		public void Finish() => _aggregated = AggregateSeconds(_frames.ToArray());
 
 		/// <summary>
 		/// Returns the aggregated fingerprint: one <c>uint</c> per second of audio.
 		/// Only valid after <see cref="Finish"/> has been called.
 		/// </summary>
-		public uint[] GetRawFingerprint() => _aggregated.ToArray();
+		public uint[] GetRawFingerprint() => _aggregated;
+
+		/// <summary>The per-frame fingerprints <see cref="GetRawFingerprint"/> is made of, about 8 per second of audio.</summary>
+		internal uint[] GetFrameFingerprints() => _frames.ToArray();
+
+		/// <summary>
+		/// One majority-vote <c>uint</c> per second. <paramref name="frames"/> are per-frame fingerprints
+		/// from the first one the filter yields; leaving out the first k of them gives the fingerprint of
+		/// the same audio started k frames later.
+		/// </summary>
+		internal static uint[] AggregateSeconds(ReadOnlySpan<uint> frames) {
+			var secondFrames = new List<uint>(16);
+			var aggregated = new List<uint>(frames.Length / 8 + 1);
+			for (int i = 0; i < frames.Length; i++) {
+				// Determine which 1-second bucket this frame belongs to
+				double frameSec = (double)(i + FirstFrameIndex) * FrameHop / Chroma.SampleRate;
+				double bucket = Math.Floor(frameSec);
+
+				if (secondFrames.Count > 0 && bucket > aggregated.Count) {
+					// Close the previous bucket
+					aggregated.Add(FingerprintCalculator.AggregateMajorityVote(secondFrames));
+					secondFrames.Clear();
+				}
+				secondFrames.Add(frames[i]);
+			}
+			if (secondFrames.Count > 0)
+				aggregated.Add(FingerprintCalculator.AggregateMajorityVote(secondFrames));
+			return aggregated.ToArray();
+		}
 
 		// ──────────────────────────────────────────────────────────────────────
 		// Private helpers
@@ -127,22 +149,7 @@ namespace VDF.Core.Chromaprint {
 				// Temporal FIR smoothing — produces output only once buffer is primed
 				if (_filter.Feed(_chromaBuf, _filteredBuf)) {
 					ChromaNormalizer.Normalize(_filteredBuf);
-					uint fp = FingerprintCalculator.Compute(_filteredBuf);
-
-					// Determine which 1-second bucket this frame belongs to
-					double frameSec = (double)_frameIndex * FrameHop / Chroma.SampleRate;
-					double bucket = Math.Floor(frameSec);
-
-					if (_secondFrames.Count > 0 && bucket > _aggregated.Count) {
-						// Close the previous bucket
-						_aggregated.Add(FingerprintCalculator.AggregateMajorityVote(_secondFrames));
-						_secondFrames.Clear();
-					}
-
-					_secondFrames.Add(fp);
-					_frameIndex++;
-				} else {
-					_frameIndex++;
+					_frames.Add(FingerprintCalculator.Compute(_filteredBuf));
 				}
 
 				pos += FrameHop;

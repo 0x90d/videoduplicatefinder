@@ -170,6 +170,75 @@ public class PartialClipVisualCacheTests : IDisposable {
 		Assert.Equal(0, second.decodes);
 	}
 
+	FileStream LockCacheFile() => new(CacheFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+	/// <summary>
+	/// A locked file counted as unreadable, and the save at the end replaced it with the pairs of this
+	/// scan alone. What it holds for videos of another scan was gone.
+	/// </summary>
+	[Fact]
+	public void FileLockedWhileLoading_KeepsWhatItHoldsForOtherVideos() {
+		var (_, _, clip) = AddBasicLibrary();
+		var first = Run();
+		clip.invalid = true; // not part of the next scan, but still in the database
+		Add("e", "clip2.mp4", 20, SourceFp[6..9], gray: 10);
+
+		FileStream? cacheLock = LockCacheFile();
+		decodes.Clear();
+		var engine = NewEngine(null);
+		var decode = engine.DecodeGrayFrames;
+		engine.DecodeGrayFrames = (string file, IReadOnlyList<double> times, bool log, out FfmpegEngine.GrayFrameSource by, Func<int, byte[], bool>? keep) => {
+			Interlocked.Exchange(ref cacheLock, null)?.Dispose(); // the other program is done
+			return decode(file, times, log, out by, keep);
+		};
+		engine.ScanForPartialDuplicates();
+		Assert.Contains("clip2.mp4", decodes);
+		Assert.Null(cacheLock);
+
+		clip.invalid = false;
+		var all = Run();
+		Assert.Equal(0, all.decodes);
+		Assert.Equal(RunWithoutCache(), all.result);
+		Assert.NotEqual(first.result, all.result);
+	}
+
+	[Fact]
+	public void FileThatStaysLocked_IsNotTouched_AndTheResultsAreTheSame() {
+		AddBasicLibrary();
+		var first = Run();
+		byte[] before = File.ReadAllBytes(CacheFile);
+
+		using (LockCacheFile())
+			Assert.Equal(first.result, Run().result);
+
+		Assert.Equal(before, File.ReadAllBytes(CacheFile));
+		Assert.Empty(Directory.GetFiles(dbFolder, "*.tmp"));
+		Assert.Equal(0, Run().decodes);
+	}
+
+	[Fact]
+	public void ResultsAreSavedWhileTheCheckRuns() {
+		AddBasicLibrary();
+		Add("e", "clip2.mp4", 29, SourceFp[5..9], gray: 10);
+		var engine = NewEngine(null);
+		engine.Settings.MaxDegreeOfParallelism = 1;
+		int entriesOnDisk = 0, clipsDone = 0;
+		engine.DecodeGrayFrames = (string file, IReadOnlyList<double> times, bool logging, out FfmpegEngine.GrayFrameSource decodedBy, Func<int, byte[], bool>? keepDecoding) => {
+			if (File.Exists(CacheFile))
+				entriesOnDisk++;
+			return Decode(file, times, logging, out decodedBy, keepDecoding);
+		};
+		engine.Progress += (_, e) => {
+			// As soon as the check starts: its first finished clip finds the interval elapsed.
+			if (e.CurrentStage == "verifying partial clips" && clipsDone++ == 0)
+				engine.lastCheckpointTime = DateTime.UtcNow - TimeSpan.FromHours(1);
+		};
+
+		engine.ScanForPartialDuplicates();
+
+		Assert.True(entriesOnDisk > 0, "the second clip was decoded without the first one's results on disk");
+	}
+
 	[Fact]
 	public void NewVideo_OnlyItsPairsAreDecoded() {
 		AddBasicLibrary();

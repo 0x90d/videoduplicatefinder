@@ -465,6 +465,7 @@
 	"CleanupDryRun.Reason.Manual": "수동 선택",
 	"CleanupDryRun.Reason.Mixed": "혼합된 선택 사유",
 	"Busy.CleaningDatabase": "데이터베이스 정리 중...",
+	"Busy.CheckingFilesExist": "아직 존재하는 파일 확인 중... {0:N0}/{1:N0}",
 	"Busy.SavingScanResults": "스캔 결과를 디스크에 저장 중...",
 	"Busy.ImportScanResults": "디스크에서 스캔 결과 가져오는 중...",
 	"Busy.LoadMissingThumbnails": "누락된 썸네일 불러오는 중...",

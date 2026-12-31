@@ -194,6 +194,9 @@ namespace VDF.Web.Services {
 			Notify();
 		}
 
+		/// <summary>For the end of the server: keeps what a running scan has finished so far.</summary>
+		internal void SaveProgress() => _engine.SaveProgress();
+
 		public void Stop() {
 			_engine.Stop();
 			_cts.Cancel();
@@ -570,9 +573,18 @@ namespace VDF.Web.Services {
 
 		/// <summary>Removes database entries for files that no longer exist or have errors.</summary>
 		public async Task<int> CleanDatabaseAsync() {
-			await ScanEngine.LoadDatabase(Settings.CustomDatabaseFolder);
+			if (IsBusy || _engine.IsScanRunning)
+				throw new InvalidOperationException("A scan is running. Wait for it to finish first.");
+			// Loading would take the default folder instead, which can hold another library.
+			if (!string.IsNullOrWhiteSpace(Settings.CustomDatabaseFolder) && !Directory.Exists(Settings.CustomDatabaseFolder))
+				throw new IOException("The database folder could not be found.");
+			if (!await ScanEngine.LoadDatabase(Settings.CustomDatabaseFolder))
+				throw new IOException("The scan database could not be read.");
+			// Without a file, loading leaves in memory what came from the folder used before.
+			if (!VDF.Core.Utils.DatabaseUtils.DatabaseFileExists)
+				return 0;
 			int before = DatabaseEntryCount;
-			await Task.Run(() => _engine.CleanupDatabase());
+			await _engine.CleanupDatabase();
 			return before - DatabaseEntryCount;
 		}
 

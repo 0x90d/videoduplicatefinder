@@ -98,10 +98,11 @@ public class PreferredCodecsTests {
 		try {
 			var buttons = dialog.GetVisualDescendants().OfType<Button>().Where(b => b.Content is string).ToList();
 			Assert.Equal(4, buttons.Count);
+			const double margin = 16; // how wide the text is depends on the system's font, so keep the window's margin free
 			Assert.All(buttons, b => {
 				double left = b.TranslatePoint(default, dialog)!.Value.X, right = b.TranslatePoint(new Point(b.Bounds.Width, 0), dialog)!.Value.X;
-				Assert.InRange(Math.Min(left, right), 0, dialog.ClientSize.Width);
-				Assert.InRange(Math.Max(left, right), 0, dialog.ClientSize.Width);
+				Assert.InRange(Math.Min(left, right), margin - 1, dialog.ClientSize.Width - margin + 1);
+				Assert.InRange(Math.Max(left, right), margin - 1, dialog.ClientSize.Width - margin + 1);
 			});
 		}
 		finally {

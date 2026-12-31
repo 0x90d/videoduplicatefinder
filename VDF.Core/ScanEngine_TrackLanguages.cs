@@ -108,6 +108,7 @@ namespace VDF.Core {
 					MediaInfo? info = probe(entry.Path);
 					if (info != null) {
 						MergeTrackLanguages(entry.mediaInfo!, info);
+						databaseUnsaved = true;
 						foreach (var item in items)
 							item.ApplyTrackLanguages(entry.mediaInfo!.Streams);
 						Interlocked.Increment(ref probed);
