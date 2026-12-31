@@ -364,6 +364,23 @@ public sealed class PartialClipNearMissScanTests : IDisposable {
 		}
 	}
 
+	/// <summary>A stopped scan that is still finishing has the file open when the next one starts.</summary>
+	[SkippableFact]
+	public async Task ScanStartedWhileAStoppedOneIsFinishing_StoresTheAudio() {
+		UseMode(native: false);
+		MakeDarkVideo("film.mkv", Melody(935), 0, ClipSeconds);
+		try {
+			using (AudioFrameStore.Open(Path.Combine(dir, AudioFrameStore.FileName)))
+				await ScanFilms(partialClips: true);
+
+			using var store = AudioFrameStore.Open(AudioFrameStore.FilePath)!;
+			Assert.True(store.Contains(Assert.Single(DatabaseUtils.Database).AudioFingerprint!));
+		}
+		finally {
+			DatabaseUtils.Database.Clear();
+		}
+	}
+
 	/// <summary>Leaving out the first frames of the one read gives what cutting the file there would.</summary>
 	[SkippableTheory]
 	[InlineData(false)]

@@ -24,6 +24,7 @@
   "Scan.Stage.AudioFingerprint": "오디오 지문",
   "Scan.Stage.ComparingDuplicates": "중복 비교",
   "Scan.Stage.ValidatingGroups": "중복 그룹 검증",
+  "Scan.Stage.AudioFrames": "저장된 오디오 지문 준비",
   "Scan.Stage.PartialCompare": "부분 클립 비교",
   "Scan.Stage.PartialNearMiss": "근접한 부분 클립 다시 확인",
   "Scan.Stage.PartialVisualVerify": "부분 클립 확인",

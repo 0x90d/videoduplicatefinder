@@ -24,6 +24,7 @@
   "Scan.Stage.AudioFingerprint": "Audio-Fingerabdruck",
   "Scan.Stage.ComparingDuplicates": "Duplikate vergleichen",
   "Scan.Stage.ValidatingGroups": "Duplikatgruppen prüfen",
+  "Scan.Stage.AudioFrames": "Gespeicherte Audio-Fingerabdrücke vorbereiten",
   "Scan.Stage.PartialCompare": "Teilclips vergleichen",
   "Scan.Stage.PartialNearMiss": "Knapp verfehlte Teilclips erneut prüfen",
   "Scan.Stage.PartialVisualVerify": "Teilclips visuell prüfen",

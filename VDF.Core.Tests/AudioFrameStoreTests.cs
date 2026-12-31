@@ -138,9 +138,26 @@ public class AudioFrameStoreTests : IDisposable {
 	}
 
 	[Fact]
-	public void SecondOpen_IsRefused() {
-		using var store = Open();
+	public void FileOpenInAnotherProcess_IsRefused() {
+		using var other = File.OpenHandle(StoreFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
 		Assert.Null(AudioFrameStore.Open(StoreFile));
+	}
+
+	/// <summary>A stopped scan can still have the file open when the next one starts.</summary>
+	[Fact]
+	public void SecondOpen_SharesTheStore_UntilBothAreDone() {
+		var stopped = Open();
+		var next = Open();
+		stopped.Put(Fingerprint(1), Frames(1));
+		stopped.Dispose();
+		next.Put(Fingerprint(2), Frames(2));
+		Assert.Equal(Frames(1), next.TryGet(Fingerprint(1)));
+		Assert.Equal(Frames(2), next.TryGet(Fingerprint(2)));
+		next.Dispose();
+
+		using (File.OpenHandle(StoreFile, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { } // nobody has it open any more
+		using var reopened = Open();
+		Assert.Equal(2, reopened.Count);
 	}
 
 	const int RecordSize = 28 + 160 * sizeof(uint); // of Frames(seed)
@@ -197,6 +214,37 @@ public class AudioFrameStoreTests : IDisposable {
 		Assert.Equal(2, damaged.Count);
 		Assert.Equal(Frames(2), damaged.TryGet(Fingerprint(2)));
 		Assert.Equal(Frames(3), damaged.TryGet(Fingerprint(3)));
+	}
+
+	[Fact]
+	public void Prune_TellsHowFarItIs_AndDoesNotHoldUpAFlush() {
+		Fill(1, 2, 3, 4);
+		using var store = Open();
+		var calls = new List<(int, int)>();
+		store.Prune(new[] { Fingerprint(2), Fingerprint(4) }, (done, total) => {
+			calls.Add((done, total));
+			var flush = new Thread(store.Flush) { IsBackground = true }; // the closing app saves the progress
+			flush.Start();
+			Assert.True(flush.Join(TimeSpan.FromSeconds(20)), "Flush waits for Prune");
+		});
+		Assert.Equal(new[] { (0, 2), (1, 2), (2, 2) }, calls);
+
+		calls.Clear();
+		store.Prune(new[] { Fingerprint(2), Fingerprint(4) }, (done, total) => calls.Add((done, total)));
+		Assert.Empty(calls);
+	}
+
+	[Fact]
+	public void PruneStopped_LeavesTheFileAsItWas() {
+		Fill(1, 2, 3, 4);
+		byte[] before = File.ReadAllBytes(StoreFile);
+		using (var store = Open()) {
+			using var stop = new CancellationTokenSource();
+			store.Prune(new[] { Fingerprint(2), Fingerprint(4) }, (done, _) => { if (done == 1) stop.Cancel(); }, stop.Token);
+			Assert.Equal(Frames(1), store.TryGet(Fingerprint(1)));
+		}
+		Assert.Equal(before, File.ReadAllBytes(StoreFile));
+		Assert.Equal(new[] { StoreFile }, Directory.GetFiles(folder));
 	}
 
 	[Fact]

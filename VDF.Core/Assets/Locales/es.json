@@ -24,6 +24,7 @@
   "Scan.Stage.AudioFingerprint": "huella de audio",
   "Scan.Stage.ComparingDuplicates": "comparando duplicados",
   "Scan.Stage.ValidatingGroups": "validando grupos de duplicados",
+  "Scan.Stage.AudioFrames": "preparando las huellas de audio guardadas",
   "Scan.Stage.PartialCompare": "comparando clips parciales",
   "Scan.Stage.PartialNearMiss": "revisando de nuevo clips casi coincidentes",
   "Scan.Stage.PartialVisualVerify": "verificando clips parciales",

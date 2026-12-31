@@ -24,6 +24,7 @@
   "Scan.Stage.AudioFingerprint": "empreinte audio",
   "Scan.Stage.ComparingDuplicates": "comparaison des doublons",
   "Scan.Stage.ValidatingGroups": "validation des groupes de doublons",
+  "Scan.Stage.AudioFrames": "préparation des empreintes audio enregistrées",
   "Scan.Stage.PartialCompare": "comparaison des clips partiels",
   "Scan.Stage.PartialNearMiss": "nouvelle vérification des clips presque identiques",
   "Scan.Stage.PartialVisualVerify": "vérification des clips partiels",

@@ -33,6 +33,10 @@ namespace VDF.Core.Utils {
 	/// Records are only ever appended, straight to the file, so whatever ends the process costs at most
 	/// the record being written. The file is rewritten only by <see cref="Prune"/>. Best effort: every
 	/// failure is a warning, and the caller reads the video instead. Thread-safe.
+	///
+	/// A stopped scan can still be finishing when the next one starts, and the file cannot be opened
+	/// twice, so everyone in this process who opens it gets the same store. It is closed when the last
+	/// of them has disposed it, which each does exactly once.
 	/// </summary>
 	internal sealed class AudioFrameStore : IDisposable {
 		[StructLayout(LayoutKind.Sequential, Pack = 4)]
@@ -52,12 +56,16 @@ namespace VDF.Core.Utils {
 		const int MaxFrameCount = 1 << 26; // three months of audio
 		internal const string FileName = "AudioFrames.bin";
 
+		static readonly Dictionary<string, AudioFrameStore> openStores = new(CoreUtils.IsWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
 		readonly object sync = new();
 		readonly string path;
 		readonly Dictionary<Key, (long Offset, int FrameCount)> index = new();
 		SafeFileHandle? file; // null once disposed, or when the file could not be reopened
 		long end; // where the next record goes
 		bool writeFailed;
+		volatile bool rewriting;
+		int users = 1; // guarded by openStores
 
 		internal static string FilePath => Path.Combine(DatabaseUtils.GetDatabaseFolderPath(), FileName);
 
@@ -71,12 +79,27 @@ namespace VDF.Core.Utils {
 		/// <summary>Null, with a warning, when the file cannot be used, e.g. because another VDF process has it open.</summary>
 		internal static AudioFrameStore? Open(string path) {
 			try {
-				return new AudioFrameStore(path);
+				path = Path.GetFullPath(path);
+				lock (openStores) {
+					if (openStores.TryGetValue(path, out AudioFrameStore? store) && store.TryShare())
+						return store;
+					return openStores[path] = new AudioFrameStore(path);
+				}
 			}
 			catch (Exception e) {
 				Logger.Instance.Warn($"Partial clip detection: the stored audio frames cannot be used, near misses are read from the videos ({e.Message}): {path}");
 				return null;
 			}
+		}
+
+		bool TryShare() {
+			lock (sync) {
+				if (file == null)
+					return false;
+				writeFailed = false; // the disk may have space again
+			}
+			users++;
+			return true;
 		}
 
 		void OpenFile() {
@@ -250,6 +273,10 @@ namespace VDF.Core.Utils {
 
 		/// <summary>Makes everything stored so far survive a power loss too. Callable at any time, also after Dispose.</summary>
 		internal void Flush() {
+			// Prune flushes what it writes. Waiting for it would hold up whoever saves the progress, e.g.
+			// the closing app, and lock up if Prune in turn waits for that thread to show its progress.
+			if (rewriting)
+				return;
 			lock (sync) {
 				if (file == null)
 					return;
@@ -265,9 +292,11 @@ namespace VDF.Core.Utils {
 		/// <summary>
 		/// Drops the records of fingerprints that are not in <paramref name="databaseFingerprints"/>, which
 		/// should be those of the whole database, not only of the current scan. That rewrites the file, up
-		/// to 1 GB for a large library, so it waits until a quarter of the file can go.
+		/// to several GB for a large library, so it waits until a quarter of the file can go.
 		/// </summary>
-		internal void Prune(IEnumerable<uint[]> databaseFingerprints) {
+		/// <param name="onRecord">Called with the records done and their total, first with 0 before the
+		/// rewriting starts. Not called when there is nothing to rewrite.</param>
+		internal void Prune(IEnumerable<uint[]> databaseFingerprints, Action<int, int>? onRecord = null, CancellationToken ct = default) {
 			var known = databaseFingerprints.Select(KeyOf).ToHashSet();
 			lock (sync) {
 				if (file == null)
@@ -278,16 +307,21 @@ namespace VDF.Core.Utils {
 					return;
 
 				string temp = path + ".tmp";
+				rewriting = true;
 				try {
 					using (SafeFileHandle target = File.OpenHandle(temp, FileMode.Create, FileAccess.Write, FileShare.None)) {
 						RandomAccess.Write(target, Magic, 0);
 						long written = Magic.Length;
+						int done = 0;
+						onRecord?.Invoke(done, kept.Count);
 						foreach (var (offset, frameCount) in kept) {
+							ct.ThrowIfCancellationRequested();
 							byte[] record = new byte[HeaderSize + frameCount * sizeof(uint)];
 							if (ReadUpTo(file, record, offset) != record.Length)
 								throw new EndOfStreamException();
 							RandomAccess.Write(target, record, written);
 							written += record.Length;
+							onRecord?.Invoke(++done, kept.Count);
 						}
 						RandomAccess.FlushToDisk(target);
 					}
@@ -295,9 +329,15 @@ namespace VDF.Core.Utils {
 					file = null;
 					File.Move(temp, path, overwrite: true);
 				}
+				catch (OperationCanceledException) {
+					try { File.Delete(temp); } catch (Exception) { }
+				}
 				catch (Exception e) {
 					Logger.Instance.Warn($"Partial clip detection: could not remove the stored audio frames of removed videos: {e.Message}");
 					try { File.Delete(temp); } catch (Exception) { }
+				}
+				finally {
+					rewriting = false;
 				}
 				if (file != null)
 					return;
@@ -312,9 +352,15 @@ namespace VDF.Core.Utils {
 
 		public void Dispose() {
 			Flush();
-			lock (sync) {
-				file?.Dispose();
-				file = null;
+			lock (openStores) {
+				if (users == 0 || --users > 0)
+					return;
+				if (openStores.GetValueOrDefault(path) == this)
+					openStores.Remove(path);
+				lock (sync) {
+					file?.Dispose();
+					file = null;
+				}
 			}
 		}
 	}

@@ -24,6 +24,7 @@
   "Scan.Stage.AudioFingerprint": "البصمة الصوتية",
   "Scan.Stage.ComparingDuplicates": "مقارنة الملفات المكررة",
   "Scan.Stage.ValidatingGroups": "التحقق من مجموعات الملفات المكررة",
+  "Scan.Stage.AudioFrames": "تحضير البصمات الصوتية المحفوظة",
   "Scan.Stage.PartialCompare": "مقارنة المقاطع الجزئية",
   "Scan.Stage.PartialNearMiss": "إعادة فحص المقاطع القريبة من التطابق",
   "Scan.Stage.PartialVisualVerify": "التحقق من المقاطع الجزئية",

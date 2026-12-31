@@ -443,6 +443,57 @@ public class PartialClipNearMissTests : IDisposable {
 		Assert.Equal(40.5, Assert.Single(engine.Duplicates, d => d.Path == clip.Path).PartialClipOffset.TotalSeconds, tolerance: 0.3);
 	}
 
+	/// <summary>
+	/// The next scan runs while the stopped one still reads a clip: it stores the audio it reads all the
+	/// same, and neither leaves the file open.
+	/// </summary>
+	[Fact]
+	public void ScanStartedWhileAStoppedOneStillReads_StoresTheAudio() {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		var clip = Add("clip.mp4", Excerpt(source, 10, NearMissBits));
+		var engine = new ScanEngine();
+		engine.Settings.EnablePartialClipDetection = true;
+		engine.Settings.PartialClipSimilarityThreshold = 0.8;
+		engine.Settings.PartialClipRequireVisualMatch = false;
+		int read = 0;
+		engine.extractFrameFingerprints = (_, _) => {
+			if (Interlocked.Increment(ref read) > 1)
+				return FramesFromHalfASecondBefore(source, 11);
+			engine.cancelationTokenSource.Cancel();
+			engine.cancelationTokenSource = new CancellationTokenSource(); // what the next scan starts with
+			engine.ScanForPartialDuplicates();
+			return null; // the stopped read ends after it
+		};
+		engine.ElapsedTimer.Start();
+		engine.ScanForPartialDuplicates();
+
+		Assert.Equal(2, read);
+		Assert.Contains(engine.Duplicates, d => d.Path == clip.Path);
+		using (File.OpenHandle(AudioFrameStore.FilePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+		using var store = AudioFrameStore.Open(AudioFrameStore.FilePath)!;
+		Assert.True(store.Contains(clip.AudioFingerprint!));
+	}
+
+	[Theory]
+	[InlineData(true)]
+	[InlineData(false)]
+	public void OpeningALargeStore_ShowsAsAStage(bool large) {
+		uint[] source = RandomBlocks(60);
+		Add("source.mp4", source);
+		Add("clip.mp4", Excerpt(source, 10, NearMissBits));
+		using (AudioFrameStore.Open(AudioFrameStore.FilePath)) { }
+		var engine = NewEngine(_ => null);
+		if (large)
+			engine.frameStoreSizeWorthAStage = 1;
+		var stages = new ConcurrentQueue<string>();
+		engine.Progress += (_, p) => stages.Enqueue(p.CurrentStage);
+
+		engine.ScanForPartialDuplicates();
+
+		Assert.Equal(large, stages.Contains("preparing the stored audio fingerprints"));
+	}
+
 	[Fact]
 	public void ChangedClip_IsReadAgain() {
 		uint[] source = RandomBlocks(60);

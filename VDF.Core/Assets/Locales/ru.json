@@ -24,6 +24,7 @@
   "Scan.Stage.AudioFingerprint": "аудио-отпечаток",
   "Scan.Stage.ComparingDuplicates": "сравнение дубликатов",
   "Scan.Stage.ValidatingGroups": "проверка групп дубликатов",
+  "Scan.Stage.AudioFrames": "подготовка сохранённых аудио-отпечатков",
   "Scan.Stage.PartialCompare": "сравнение частичных клипов",
   "Scan.Stage.PartialNearMiss": "повторная проверка почти совпавших клипов",
   "Scan.Stage.PartialVisualVerify": "проверка частичных клипов",
