@@ -49,6 +49,33 @@ namespace VDF.Core.Utils {
 		public static bool IsCurrentFolderWritable => _CurrentFolderWritable.Value;
 		public static bool IsRunningInContainer => _RunningInContainer.Value;
 
+		/// <summary>
+		/// The Mac app (*.app) this program runs in, null outside of one. Its own folder is the part an
+		/// upgrade replaces, so data is not kept there as everywhere else (#999).
+		/// </summary>
+		public static string? MacApp { get; } =
+			RuntimeInformation.IsOSPlatform(OSPlatform.OSX) ? MacAppOf(AppContext.BaseDirectory) : null;
+
+		/// <summary>
+		/// Set when the data in the Mac app could not be copied out of it: this session goes on using it
+		/// there. Has no effect once one of the folders below was asked for.
+		/// </summary>
+		internal static bool KeepDataInMacApp;
+
+		static readonly Lazy<bool> _KeepsDataNextToProgram = new(() =>
+			IsPortable(IsCurrentFolderWritable, IsRunningInContainer, MacApp != null, KeepDataInMacApp));
+
+		internal static bool IsPortable(bool writable, bool container, bool macApp, bool keepDataInMacApp) =>
+			writable && !container && (!macApp || keepDataInMacApp);
+
+		internal static string? MacAppOf(string programFolder) {
+			string folder = Path.TrimEndingDirectorySeparator(programFolder);
+			if (Path.GetFileName(folder) != "MacOS" || Path.GetDirectoryName(folder) is not { } contents ||
+				Path.GetFileName(contents) != "Contents" || Path.GetDirectoryName(contents) is not { } app)
+				return null;
+			return app.EndsWith(".app", StringComparison.OrdinalIgnoreCase) ? app : null;
+		}
+
 		public static bool CanWriteToDirectory(string path) {
 			try {
 				if (!Directory.Exists(path))
@@ -70,13 +97,13 @@ namespace VDF.Core.Utils {
 		}
 
 		static string ResolveStateFolder() {
-			if (!IsRunningInContainer && IsCurrentFolderWritable)
+			if (_KeepsDataNextToProgram.Value)
 				return CurrentFolder;
 			return GetDefaultStateFolder();
 		}
 
 		static string ResolveSettingsFolder() {
-			if (!IsRunningInContainer && IsCurrentFolderWritable)
+			if (_KeepsDataNextToProgram.Value)
 				return CurrentFolder;
 			return GetDefaultSettingsFolder();
 		}

@@ -33,6 +33,7 @@ namespace VDF.GUI.Utils;
 /// </summary>
 static class Appearance {
 	static bool started;
+	static SettingsFile? followedSettings;
 	static double? systemTextScale;
 	static bool? systemAnimations;
 	static bool? systemHighContrastOverride;
@@ -82,6 +83,7 @@ static class Appearance {
 
 	public static void Attach(Window window) {
 		Start();
+		FollowSettings();
 		if (windows.Contains(window)) return;
 		windows.Add(window);
 		window.Closed += (_, _) => windows.Remove(window);
@@ -113,18 +115,25 @@ static class Appearance {
 		appliedScale = ScaleNow;
 		if (app.PlatformSettings is { } platform)
 			platform.ColorValuesChanged += (_, _) => Apply(); // the user switched the system while the app runs
-		SettingsFile.Instance.PropertyChanged += (_, e) => {
-			if (e.PropertyName is nameof(SettingsFile.ThemeMode) or nameof(SettingsFile.AlwaysHighContrast)) Apply();
-			if (e.PropertyName == nameof(SettingsFile.UiScalePercent)) Rescale();
-			if (e.PropertyName == nameof(SettingsFile.AlwaysReduceMotion)) ApplyMotion();
-		};
 		RightToLeftKeys.Register();
 		App.Lang.PropertyChanged += (_, e) => {
 			if (e.PropertyName == nameof(LanguageService.IsRightToLeft))
 				foreach (var window in windows)
 					ApplyDirection(window);
 		};
+	}
+
+	/// <summary>Loading the settings replaces the instance, and a message can be shown before that.</summary>
+	static void FollowSettings() {
+		if (ReferenceEquals(followedSettings, SettingsFile.Instance)) return;
+		followedSettings = SettingsFile.Instance;
+		followedSettings.PropertyChanged += (_, e) => {
+			if (e.PropertyName is nameof(SettingsFile.ThemeMode) or nameof(SettingsFile.AlwaysHighContrast)) Apply();
+			if (e.PropertyName == nameof(SettingsFile.UiScalePercent)) Rescale();
+			if (e.PropertyName == nameof(SettingsFile.AlwaysReduceMotion)) ApplyMotion();
+		};
 		Apply();
+		Rescale();
 	}
 
 	// Set on the application, not per window: the managed window chrome (caption bar,
