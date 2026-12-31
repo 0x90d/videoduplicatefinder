@@ -42,6 +42,10 @@ namespace VDF.Core.Utils {
 		/// <see cref="ScanEngine.CompareShiftedFingerprints"/>), the folder check
 		/// (<see cref="ScanEngine.SameFolderAtDepth"/>) or the shared candidate loop change
 		/// behaviour: cached results from the old behaviour would otherwise be reused.
+		/// Not bumped when the shifted fingerprints of the near-miss check came to be made from the frames
+		/// of one pass over the audio (<see cref="FFTools.ChromaprintEngine.ShiftedFingerprints"/>) instead of
+		/// one pass per shift: they describe the same audio at starts at most 0.01 seconds apart, so a pair
+		/// settled either way is as valid as one settled now, and settling them all again takes hours.
 		/// </summary>
 		internal const int FormatVersion = 4;
 
