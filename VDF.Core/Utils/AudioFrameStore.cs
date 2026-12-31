@@ -296,15 +296,18 @@ namespace VDF.Core.Utils {
 		/// </summary>
 		/// <param name="onRecord">Called with the records done and their total, first with 0 before the
 		/// rewriting starts. Not called when there is nothing to rewrite.</param>
-		internal void Prune(IEnumerable<uint[]> databaseFingerprints, Action<int, int>? onRecord = null, CancellationToken ct = default) {
+		/// <param name="always">Do not wait for a quarter.</param>
+		/// <returns>How many records were dropped.</returns>
+		internal int Prune(IEnumerable<uint[]> databaseFingerprints, Action<int, int>? onRecord = null, CancellationToken ct = default, bool always = false) {
 			var known = databaseFingerprints.Select(KeyOf).ToHashSet();
 			lock (sync) {
 				if (file == null)
-					return;
+					return 0;
+				int before = index.Count;
 				var kept = index.Where(r => known.Contains(r.Key)).Select(r => r.Value).OrderBy(r => r.Offset).ToList();
 				long keptLength = Magic.Length + kept.Sum(r => HeaderSize + r.FrameCount * (long)sizeof(uint));
-				if (end - keptLength < end / 4 || keptLength == end)
-					return;
+				if (keptLength == end || !always && end - keptLength < end / 4)
+					return 0;
 
 				string temp = path + ".tmp";
 				rewriting = true;
@@ -340,14 +343,23 @@ namespace VDF.Core.Utils {
 					rewriting = false;
 				}
 				if (file != null)
-					return;
+					return 0;
 				try {
 					OpenFile();
 				}
 				catch (Exception e) {
 					Logger.Instance.Warn($"Partial clip detection: could not reopen the stored audio frames: {e.Message}");
 				}
+				return before - kept.Count;
 			}
+		}
+
+		/// <summary>Drops the records of videos that left the database, and returns how many.</summary>
+		internal static int Trim(string path, IEnumerable<uint[]> databaseFingerprints) {
+			if (!File.Exists(path))
+				return 0;
+			using AudioFrameStore? store = Open(path);
+			return store?.Prune(databaseFingerprints, always: true) ?? 0;
 		}
 
 		public void Dispose() {

@@ -194,6 +194,38 @@ public class CacheFileTrimTests : IDisposable {
 	}
 
 	[Fact]
+	public void Trim_InterruptedComparisonAndAudioFrames_DropOnlyTheRemovedVideo() {
+		// Only the first two sources were finished.
+		PartialClipCache.Load(PartialClipCache.FilePath, PairSettings, AudioIds(files), out _).SaveInterrupted(
+			PartialClipCache.InterruptedFilePath, PairSettings, new[] { true, true, false, false },
+			new[] { (0, 2, 0.9f, 1.25), (1, 2, 0.85f, 2.0) }, new[] { (0, 3) });
+		using (var store = AudioFrameStore.Open(AudioFrameStore.FilePath)!)
+			foreach (var f in files)
+				store.Put(f.AudioFingerprint!, new[] { (uint)f.FileSize, 5u });
+		DatabaseUtils.Database.Remove(files[1]);
+
+		ScanEngine.TrimCacheFiles();
+
+		// The remaining files are known without the one that is gone in between.
+		var left = new[] { files[0], files[2], files[3] };
+		var pairs = PartialClipCache.Load(PartialClipCache.FilePath, PairSettings, AudioIds(left), out _);
+		Assert.True(pairs.AddInterrupted(PartialClipCache.InterruptedFilePath, PairSettings));
+		Assert.True(pairs.IsCompared(0, 1));
+		Assert.True(pairs.IsCompared(0, 2));
+		Assert.False(pairs.IsCompared(1, 2));
+		Assert.True(pairs.TryGetMatch(0, 1, out var match));
+		Assert.Equal((0.9f, 1.25), match);
+		Assert.True(pairs.IsOpenNearMiss(0, 2));
+		Assert.DoesNotContain("1.mp4", System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(PartialClipCache.InterruptedFilePath)));
+
+		// A quarter or less can go too: here nobody waits for a scan.
+		using var frames = AudioFrameStore.Open(AudioFrameStore.FilePath)!;
+		Assert.Equal(3, frames.Count);
+		Assert.Null(frames.TryGet(files[1].AudioFingerprint!));
+		Assert.Equal(new[] { 103u, 5u }, frames.TryGet(files[3].AudioFingerprint!));
+	}
+
+	[Fact]
 	public void Trim_NothingRemoved_LeavesTheFilesAlone() {
 		WriteCaches();
 		var before = CacheFiles(dir);
