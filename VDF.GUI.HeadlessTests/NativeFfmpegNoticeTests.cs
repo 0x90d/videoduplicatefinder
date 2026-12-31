@@ -90,6 +90,11 @@ public class NativeFfmpegNoticeTests {
 			Assert.All(required, file => Assert.Contains(file, message));
 	});
 
+	/// <summary>macOS has no download to offer, so the message itself has to say how to get the libraries (#932).</summary>
+	[Fact]
+	public Task OnMacOS_TheLibrariesMessageSaysHowToInstall() => HeadlessUi.Run(() =>
+		Assert.Equal(OperatingSystem.IsMacOS(), MainWindowVM.GetNativeLibrariesMissingMessage().Contains("brew install ffmpeg")));
+
 	[Fact]
 	public Task WhereADownloadExists_ItIsOffered() => HeadlessUi.Run(() => {
 		string text = MainWindowVM.NativeMismatchText(Folder, "FFmpeg 8", "FFmpeg 9", canDownload: true);

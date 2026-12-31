@@ -1732,7 +1732,10 @@ Non-Windows setup:
 			string versionPart = ffMajor == 0 ? "FFmpeg" : $"FFmpeg {ffMajor}.x";
 			string archPart = ArchString(RuntimeInformation.ProcessArchitecture);
 
-			return string.Format(App.Lang["Message.NativeFfmpegLibrariesMissing"], versionPart, archPart, RequiredLibraryNames);
+			string msg = string.Format(App.Lang["Message.NativeFfmpegLibrariesMissing"], versionPart, archPart, RequiredLibraryNames);
+			if (OperatingSystem.IsMacOS())
+				msg += $"\n\n{string.Format(App.Lang["Message.NativeFfmpegLibrariesInstallMac"], versionPart)}\n  brew install ffmpeg";
+			return msg;
 		}
 
 		public ReactiveCommand<string, Unit> StartScanCommand => ReactiveCommand.CreateFromTask(async (string command) => {
@@ -1756,7 +1759,11 @@ Non-Windows setup:
 			else if (nativeMissing ||
 				(!SettingsFile.Instance.UseNativeFfmpegBinding && !ScanEngine.FFmpegExists) ||
 				!ScanEngine.FFprobeExists) {
-				await DownloadSharedFfmpegAsync();
+				// With the executables there and nothing to download on this platform (macOS), only the
+				// libraries are missing: the message below says so, a download attempt could not help.
+				bool onlyLibrariesMissing = nativeMissing && ScanEngine.FFmpegExists && ScanEngine.FFprobeExists;
+				if (!onlyLibrariesMissing || Core.FFTools.FfmpegDownloader.GetDownloadPlans().Count > 0)
+					await DownloadSharedFfmpegAsync();
 			}
 			// Native binding on, shared libraries still missing, but the ffmpeg/ffprobe
 			// executables ARE present: don't claim "FFmpeg was not found" — point the user
