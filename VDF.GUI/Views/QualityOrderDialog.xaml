@@ -9,7 +9,7 @@
         xmlns:app="clr-namespace:VDF.GUI;assembly=VDF.GUI"
         x:DataType="vm:QualityOrderVM"
         CanResize="false"
-        MaxWidth="540"
+        MaxWidth="600"
         Icon="/Assets/icon.ico"
         SizeToContent="WidthAndHeight"
         WindowStartupLocation="CenterOwner"
