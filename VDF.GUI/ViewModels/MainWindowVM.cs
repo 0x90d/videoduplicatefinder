@@ -479,11 +479,18 @@ namespace VDF.GUI.ViewModels {
 					.Throttle(TimeSpan.FromMilliseconds(500), RxSchedulers.MainThreadScheduler)
 						.Subscribe(_ => { RebuildSearchPathIndex(); RefreshResultsView(); });
 
+			PropertyChanged += (_, e) => {
+				if (e.PropertyName is nameof(IsScanning) or nameof(IsPaused) or nameof(IsLoadingThumbnails))
+					UpdateSleepPrevention();
+			};
+
 			SettingsFile.Instance.PropertyChanged += (_, e) => {
 				if (e.PropertyName == nameof(SettingsFile.EnablePartialClipDetection))
 					this.RaisePropertyChanged(nameof(ResultsShowClipOffsetColumn));
 				if (e.PropertyName == nameof(SettingsFile.ResultsShowDateModified))
 					RebuildResultsList();
+				if (e.PropertyName == nameof(SettingsFile.PreventSleepWhileScanning))
+					UpdateSleepPrevention();
 				// Editing any profile-managed knob re-derives the Setup screen's selection
 				// (switches the card to Custom when values no longer match a bundle).
 				if (e.PropertyName is nameof(SettingsFile.Percent)

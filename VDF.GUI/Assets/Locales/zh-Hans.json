@@ -488,6 +488,8 @@
 	"MainWindow.Settings.NotifyScheduledScanComplete": "计划扫描完成时通知",
 	"MainWindow.Settings.NotifyOnScanComplete": "扫描完成时发送桌面通知",
 	"MainWindow.Settings.NotifyOnScanCompleteTooltip": "扫描完成时发送系统桌面通知。在应用最小化时非常有用。",
+	"MainWindow.Settings.PreventSleepWhileScanning": "扫描时阻止计算机进入睡眠状态",
+	"MainWindow.Settings.PreventSleepWhileScanningTooltip": "在扫描和加载缩略图期间，防止计算机自动进入睡眠状态。显示器仍可关闭，您也仍可手动让计算机进入睡眠状态。",
 	"Notification.ScanComplete.Title": "Video Duplicate Finder",
 	"Notification.ScanComplete.Message": "扫描完成。发现 {0} 个重复文件组。",
 	"MainWindow.Settings.ScanScheduler": "扫描计划",

@@ -493,6 +493,8 @@
 	"MainWindow.Settings.NotifyScheduledScanComplete": "예약 스캔 완료 시 알림",
 	"MainWindow.Settings.NotifyOnScanComplete": "스캔 완료 시 데스크톱 알림",
 	"MainWindow.Settings.NotifyOnScanCompleteTooltip": "어떤 스캔이든 끝나면 OS 데스크톱 알림을 보냅니다. 앱이 최소화되어 있을 때 유용합니다.",
+	"MainWindow.Settings.PreventSleepWhileScanning": "스캔 중 컴퓨터가 절전 모드로 전환되지 않게 하기",
+	"MainWindow.Settings.PreventSleepWhileScanningTooltip": "스캔하는 동안과 썸네일을 불러오는 동안 컴퓨터가 저절로 절전 모드로 들어가지 않게 합니다. 화면은 계속 꺼질 수 있으며, 직접 컴퓨터를 절전 모드로 전환할 수도 있습니다.",
 	"Notification.ScanComplete.Title": "Video Duplicate Finder",
 	"Notification.ScanComplete.Message": "스캔 완료. 중복 그룹 {0}개를 찾았습니다.",
 	"MainWindow.Settings.ScanScheduler": "스캔 스케줄러",
