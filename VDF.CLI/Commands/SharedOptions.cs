@@ -112,7 +112,7 @@ namespace VDF.CLI.Commands {
 		};
 
 		internal static readonly Option<FFHardwareAccelerationMode> HardwareAccel = new("--hardware-accel") {
-			Description = "FFmpeg hardware acceleration mode (none, auto, cuda, vaapi, etc.). Default: none.",
+			Description = "FFmpeg hardware acceleration mode (none, auto, cuda, vaapi, etc.). 'auto' uses the GPU or the CPU, whichever is faster for each kind of video. Default: none.",
 			DefaultValueFactory = _ => FFHardwareAccelerationMode.none
 		};
 

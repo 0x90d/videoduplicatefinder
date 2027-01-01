@@ -461,6 +461,7 @@ namespace VDF.Core.FFTools {
 			bool recordFailure,
 			out FfmpegErrorCategory failureCategory,
 			out Exception? failure,
+			ref int decodedFrames,
 			AI.IEmbeddingFrameSink? embeddingSink = null) {
 			const int N = 32;
 			failureCategory = FfmpegErrorCategory.Unknown;
@@ -548,6 +549,7 @@ namespace VDF.Core.FFTools {
 					converter?.Dispose();
 					aiConverter?.Dispose();
 				}
+				decodedFrames += vsd.DecodedFrames;
 				RecordNativeSuccess();
 				return true;
 			}
@@ -1160,7 +1162,97 @@ namespace VDF.Core.FFTools {
 			return (gray, rgb);
 		}
 
+		/// <summary>What 'auto' has found out about the GPU and the CPU in this scan.</summary>
+		internal static readonly HardwareAutoTuner AutoTuner = new();
+
 		internal static bool GetGrayBytesFromVideo(FileEntry videoFile, List<float> positions, double maxSamplingDurationSeconds, bool extendedLogging, Action<int>? onSampleComplete = null, AI.IEmbeddingFrameSink? embeddingSink = null) {
+			if (HardwareAccelerationMode != FFHardwareAccelerationMode.auto || _hardwareDisabledForSession)
+				return SampleVideo(videoFile, positions, maxSamplingDurationSeconds, extendedLogging, softwareDecodeOnly: false, onSampleComplete, embeddingSink, out _);
+
+			bool native = ShouldUseNativeBinding;
+			// Looking for a GPU is not part of any video's time, so it comes first.
+			bool hasGpu = !native || AutoHardwareDeviceType.Value != AVHWDeviceType.AV_HWDEVICE_TYPE_NONE;
+			int samples = positions.Count(p => {
+				double position = videoFile.GetGrayBytesIndex(p, maxSamplingDurationSeconds);
+				return !videoFile.grayBytes.ContainsKey(position) || embeddingSink?.WantsEmbedding(videoFile, position) == true;
+			});
+			if (!hasGpu || samples == 0 || HardwareAutoTuner.Kind.Of(videoFile.mediaInfo, native) is not { } kind)
+				return SampleVideo(videoFile, positions, maxSamplingDurationSeconds, extendedLogging, softwareDecodeOnly: true, onSampleComplete, embeddingSink, out _);
+
+			HardwareAutoTuner.Turn turn = AutoTuner.Next(kind);
+			TimedSink? sink = embeddingSink == null ? null : new TimedSink(embeddingSink);
+			double? seconds = null;
+			double frames = 0;
+			long start = Stopwatch.GetTimestamp();
+			try {
+				bool sampled = SampleVideo(videoFile, positions, maxSamplingDurationSeconds, extendedLogging, softwareDecodeOnly: !turn.OnGpu, onSampleComplete, sink, out int decodedFrames);
+				if (sampled) {
+					// A video the GPU rejects counts with the time of both attempts: that is what it costs.
+					seconds = (Stopwatch.GetElapsedTime(start) - (sink?.Waited ?? TimeSpan.Zero)).TotalSeconds / samples;
+					frames = (double)decodedFrames / samples;
+				}
+				return sampled;
+			}
+			finally {
+				AutoTuner.Finished(turn, seconds, frames);
+			}
+		}
+
+		/// <summary>
+		/// Measures how long a video waits for the AI to take its frames. That says how busy the AI
+		/// is, not how fast the video was decoded.
+		/// </summary>
+		sealed class TimedSink(AI.IEmbeddingFrameSink sink) : AI.IEmbeddingFrameSink {
+			public TimeSpan Waited { get; private set; }
+
+			public bool WantsEmbedding(FileEntry entry, double positionKey) => sink.WantsEmbedding(entry, positionKey);
+
+			public void SubmitFrame(FileEntry entry, double positionKey, byte[] rgb224) {
+				long start = Stopwatch.GetTimestamp();
+				sink.SubmitFrame(entry, positionKey, rgb224);
+				Waited += Stopwatch.GetElapsedTime(start);
+			}
+		}
+
+		// For rescans: with every picture cached nothing is sampled, so the thumbnails are timed.
+		internal static readonly HardwareAutoTuner ThumbnailTuner = new();
+
+		/// <summary>
+		/// The thumbnails of one video. 'auto' makes them where sampling that kind of video was
+		/// faster, or, when this scan did not sample any, where the last thumbnails were.
+		/// </summary>
+		internal sealed class ThumbnailTurn : IDisposable {
+			readonly HardwareAutoTuner.Turn? turn;
+			readonly long start = Stopwatch.GetTimestamp();
+			int pictures;
+			public bool OnCpu { get; }
+
+			public ThumbnailTurn(MediaInfo? info) {
+				if (HardwareAccelerationMode != FFHardwareAccelerationMode.auto || HardwareAutoTuner.Kind.Of(info, ShouldUseNativeBinding) is not { } kind)
+					return;
+				if (AutoTuner.GpuIsFaster(kind) is { } gpuIsFaster) {
+					OnCpu = !gpuIsFaster;
+					return;
+				}
+				turn = ThumbnailTuner.Next(kind);
+				OnCpu = !turn.Value.OnGpu;
+			}
+
+			public byte[]? Extract(string filePath, TimeSpan position, int maxWidth, bool extendedLogging) {
+				byte[]? jpeg = ExtractThumbnailJpeg(filePath, position, maxWidth, extendedLogging, softwareDecodeOnly: OnCpu);
+				if (jpeg is { Length: > 0 })
+					pictures++;
+				return jpeg;
+			}
+
+			public void Dispose() {
+				if (turn != null)
+					ThumbnailTuner.Finished(turn.Value, pictures > 0 ? Stopwatch.GetElapsedTime(start).TotalSeconds / pictures : null, 0);
+			}
+		}
+
+		static bool SampleVideo(FileEntry videoFile, List<float> positions, double maxSamplingDurationSeconds, bool extendedLogging, bool softwareDecodeOnly, Action<int>? onSampleComplete, AI.IEmbeddingFrameSink? embeddingSink, out int decodedFrames) {
+			decodedFrames = 0;
 			// Count missing up front so the TooDark check below compares against samples
 			// we actually extracted this run, not the total positions (which may already
 			// be partially cached from a prior scan).
@@ -1187,7 +1279,7 @@ namespace VDF.Core.FFTools {
 			Exception? nativeFailure = null;
 			FfmpegErrorCategory nativeFailureCategory = FfmpegErrorCategory.Unknown;
 			// The process would use the same hardware decoder and get no picture out of it either.
-			bool hardwareFailed = false;
+			bool processInSoftware = softwareDecodeOnly;
 			bool ProcessFailed() {
 				if (nativeFailure != null && nativeFailureCategory == FfmpegErrorCategory.CorruptOrTruncated)
 					Interlocked.Increment(ref _confirmedCorruptFiles);
@@ -1199,7 +1291,7 @@ namespace VDF.Core.FFTools {
 			// The for-loop fallback below recreates them per position, so on a 4-position scan
 			// this avoids ~3x of the per-file FFmpeg setup cost.
 			if (ShouldUseNativeBinding) {
-				AVHWDeviceType deviceType = GetConfiguredHardwareDeviceType();
+				AVHWDeviceType deviceType = softwareDecodeOnly ? AVHWDeviceType.AV_HWDEVICE_TYPE_NONE : GetConfiguredHardwareDeviceType();
 				bool hardware = deviceType != AVHWDeviceType.AV_HWDEVICE_TYPE_NONE;
 				// A software retry walks the positions again; only report progress past the
 				// furthest point reached so the file's progress never goes backwards.
@@ -1211,7 +1303,7 @@ namespace VDF.Core.FFTools {
 					}
 				};
 				bool decoded = TryGetGrayBytesFromVideoNativeBatch(videoFile, positions, maxSamplingDurationSeconds, ref tooDarkCounter, reportProgress,
-					deviceType, recordFailure: !hardware, out nativeFailureCategory, out Exception? hardwareFailure, embeddingSink);
+					deviceType, recordFailure: !hardware, out nativeFailureCategory, out Exception? hardwareFailure, ref decodedFrames, embeddingSink);
 				if (!hardware)
 					nativeFailure = hardwareFailure;
 				if (!decoded && hardware) {
@@ -1222,7 +1314,7 @@ namespace VDF.Core.FFTools {
 					// damaged one.
 					deviceType = AVHWDeviceType.AV_HWDEVICE_TYPE_NONE;
 					decoded = TryGetGrayBytesFromVideoNativeBatch(videoFile, positions, maxSamplingDurationSeconds, ref tooDarkCounter, reportProgress,
-						deviceType, recordFailure: true, out nativeFailureCategory, out nativeFailure, embeddingSink);
+						deviceType, recordFailure: true, out nativeFailureCategory, out nativeFailure, ref decodedFrames, embeddingSink);
 					if (decoded) {
 						RecordHardwareRescue();
 						LogSoftwareFallback(videoFile.Path, hardwareFailure!);
@@ -1238,7 +1330,7 @@ namespace VDF.Core.FFTools {
 						videoFile.Flags.Set(EntryFlags.ThumbnailError, false);
 					return true;
 				}
-				hardwareFailed = hardware;
+				processInSoftware |= hardware;
 				if (ShouldSkipProcessRetryForCorruptFile(nativeFailureCategory, deviceType) && TrustsNativeCorruptVerdict(isRetry)) {
 					// The gray frames may all be present (cached, or extracted before the
 					// failure) with only AI embedding frames missing — then the file stays
@@ -1266,7 +1358,7 @@ namespace VDF.Core.FFTools {
 				// Both frames wanted: one seek+decode via the split filter instead of two
 				// full FFmpeg runs. Not with CustomFFArguments — see GetGrayAndRgb224Cli.
 				if (needGray && needRgb && string.IsNullOrWhiteSpace(CustomFFArguments)) {
-					(byte[]? data, byte[]? rgb) = GetGrayAndRgb224Cli(videoFile.Path, TimeSpan.FromSeconds(position), softwareDecodeOnly: hardwareFailed, extendedLogging);
+					(byte[]? data, byte[]? rgb) = GetGrayAndRgb224Cli(videoFile.Path, TimeSpan.FromSeconds(position), softwareDecodeOnly: processInSoftware, extendedLogging);
 					if (data == null)
 						return ProcessFailed();
 					if (!GrayBytesUtils.VerifyGrayScaleValues(data))
@@ -1286,7 +1378,7 @@ namespace VDF.Core.FFTools {
 						File = videoFile.Path,
 						Position = TimeSpan.FromSeconds(position),
 						GrayScale = 1,
-						SoftwareDecodeOnly = hardwareFailed,
+						SoftwareDecodeOnly = processInSoftware,
 					}, extendedLogging);
 					if (data == null)
 						return ProcessFailed();
@@ -1303,7 +1395,7 @@ namespace VDF.Core.FFTools {
 						File = videoFile.Path,
 						Position = TimeSpan.FromSeconds(position),
 						Rgb224 = true,
-						SoftwareDecodeOnly = hardwareFailed,
+						SoftwareDecodeOnly = processInSoftware,
 					}, extendedLogging);
 					if (rgb != null)
 						embeddingSink!.SubmitFrame(videoFile, position, rgb);
@@ -1518,7 +1610,7 @@ namespace VDF.Core.FFTools {
 		/// position (ignored for images). FFmpeg does the scaling and encoding directly.
 		/// Returns null if extraction fails.
 		/// </summary>
-		public static byte[]? ExtractThumbnailJpeg(string filePath, TimeSpan position, int maxWidth = 0, bool extendedLogging = false, int jpegQuality = 0) {
+		public static byte[]? ExtractThumbnailJpeg(string filePath, TimeSpan position, int maxWidth = 0, bool extendedLogging = false, int jpegQuality = 0, bool softwareDecodeOnly = false) {
 			return GetThumbnail(new FfmpegSettings {
 				File = filePath,
 				Position = position,
@@ -1526,6 +1618,7 @@ namespace VDF.Core.FFTools {
 				Fullsize = (byte)(maxWidth == 0 ? 1 : 0),
 				MaxWidth = maxWidth,
 				JpegQuality = jpegQuality,
+				SoftwareDecodeOnly = softwareDecodeOnly,
 			}, extendedLogging);
 		}
 

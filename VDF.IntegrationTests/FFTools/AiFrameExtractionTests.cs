@@ -52,16 +52,18 @@ public class AiFrameExtractionTests {
 	}
 
 	[SkippableTheory]
-	[InlineData(false)]
-	[InlineData(true)]
-	public void GetGrayBytesFromVideo_FeedsSinkWithRgb224Frames(bool native) {
+	[InlineData(false, FFHardwareAccelerationMode.none)]
+	[InlineData(true, FFHardwareAccelerationMode.none)]
+	[InlineData(false, FFHardwareAccelerationMode.auto)]
+	[InlineData(true, FFHardwareAccelerationMode.auto)]
+	public void GetGrayBytesFromVideo_FeedsSinkWithRgb224Frames(bool native, FFHardwareAccelerationMode mode) {
 		Skip.If(!_fixture.FfmpegCliAvailable, _fixture.FfmpegNotFoundReason);
 		Skip.If(native && !_fixture.NativeBindingAvailable, "native FFmpeg libraries not present");
 		Skip.If(_fixture.H264_8bit == null, "H264 test video not generated");
 
 		using var guard = new FfmpegStaticStateGuard();
 		FfmpegEngine.UseNativeBinding = native;
-		FfmpegEngine.HardwareAccelerationMode = FFHardwareAccelerationMode.none;
+		FfmpegEngine.HardwareAccelerationMode = mode;
 
 		var entry = EntryFor(_fixture.H264_8bit!);
 		var sink = new RecordingSink();

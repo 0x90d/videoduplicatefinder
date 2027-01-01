@@ -509,6 +509,8 @@ namespace VDF.Core {
 					aiEmbeddingPipeline = null;
 				}
 				Logger.Instance.Info(T("Log.FinishedGatheringHashes", SearchTimer.StopGetElapsedAndRestart()));
+				foreach (string line in FfmpegEngine.AutoTuner.Summary())
+					Logger.Instance.Info($"Hardware acceleration 'auto': {line}.");
 				// Save before signaling completion: consumers (e.g. the CLI) may treat the
 				// event as "done" and exit the process, which previously killed this thread
 				// mid-write and left a torn ScannedFiles_new.db behind.
@@ -677,6 +679,8 @@ namespace VDF.Core {
 			CancelAllTasks();
 
 			FfmpegEngine.HardwareAccelerationMode = Settings.HardwareAccelerationMode;
+			FfmpegEngine.AutoTuner.Reset();
+			FfmpegEngine.ThumbnailTuner.Reset();
 			FfmpegEngine.CustomFFArguments = Settings.CustomFFArguments;
 			FfmpegEngine.UseNativeBinding = Settings.UseNativeFfmpegBinding;
 			DatabaseUtils.CustomDatabaseFolder = Settings.CustomDatabaseFolder;
@@ -3848,9 +3852,10 @@ namespace VDF.Core {
 						list = new List<byte[]>(positionList.Count);
 						timeStamps = new List<TimeSpan>(positionList.Count);
 						int failedPositions = 0;
+						using var turn = new FfmpegEngine.ThumbnailTurn(FindDatabaseEntry(entry.Path)?.mediaInfo);
 						for (int j = 0; j < positionList.Count; j++) {
 							var timestamp = TimeSpan.FromSeconds(entry.Duration.TotalSeconds * positionList[j]);
-							var b = FfmpegEngine.ExtractThumbnailJpeg(entry.Path, timestamp, maxDim, Settings.ExtendedFFToolsLogging);
+							var b = turn.Extract(entry.Path, timestamp, maxDim, Settings.ExtendedFFToolsLogging);
 							if (b == null || b.Length == 0) {
 								failedPositions++;
 								Logger.Instance.Warn($"Failed extracting thumbnail at {timestamp} for '{entry.Path}', skipping that position.");
@@ -3940,9 +3945,10 @@ namespace VDF.Core {
 						list = new List<byte[]>(positionList.Count);
 						timeStamps = new List<TimeSpan>(positionList.Count);
 						int failedPositions = 0;
+						using var turn = new FfmpegEngine.ThumbnailTurn(FindDatabaseEntry(entry.Path)?.mediaInfo);
 						for (int j = 0; j < positionList.Count; j++) {
 							var timestamp = TimeSpan.FromSeconds(entry.Duration.TotalSeconds * positionList[j]);
-							var b = FfmpegEngine.ExtractThumbnailJpeg(entry.Path, timestamp, maxDim, Settings.ExtendedFFToolsLogging);
+							var b = turn.Extract(entry.Path, timestamp, maxDim, Settings.ExtendedFFToolsLogging);
 							if (b == null || b.Length == 0) {
 								failedPositions++;
 								Logger.Instance.Warn($"Failed extracting thumbnail at {timestamp} for '{entry.Path}', skipping that position.");

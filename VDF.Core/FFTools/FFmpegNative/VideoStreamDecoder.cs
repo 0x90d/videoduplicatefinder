@@ -190,6 +190,8 @@ namespace VDF.Core.FFTools.FFmpegNative {
 		/// it cannot decode.
 		/// </summary>
 		public bool DecodedOnGpu { get; private set; }
+		/// <summary>Frames decoded so far, with those on the way from a keyframe to a position.</summary>
+		public int DecodedFrames { get; private set; }
 		public AVRational StreamSampleAspectRatio { get; }
 		/// <summary>
 		/// True when the container carries stream groups (e.g. the HEIF tile grid of an Apple
@@ -398,6 +400,7 @@ namespace VDF.Core.FFTools.FFmpegNative {
 						return false;
 					}
 
+					DecodedFrames++;
 					if (_pCodecContext->hw_device_ctx != null && _pFrame->hw_frames_ctx == null && !DecodedOnGpu)
 						_hardwareUnused = true;
 
