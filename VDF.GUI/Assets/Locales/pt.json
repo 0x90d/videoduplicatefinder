@@ -488,6 +488,8 @@
 	"MainWindow.Settings.NotifyScheduledScanComplete": "Notificar quando a varredura agendada for concluída",
 	"MainWindow.Settings.NotifyOnScanComplete": "Notificação da área de trabalho ao concluir a varredura",
 	"MainWindow.Settings.NotifyOnScanCompleteTooltip": "Envia uma notificação da área de trabalho do SO quando qualquer varredura termina. Útil quando o aplicativo está minimizado.",
+	"MainWindow.Settings.PreventSleepWhileScanning": "Impedir que o computador entre em suspensão durante a varredura",
+	"MainWindow.Settings.PreventSleepWhileScanningTooltip": "Evita que o computador entre em suspensão sozinho durante uma varredura e enquanto as miniaturas são carregadas. A tela ainda pode desligar e você ainda pode suspender o computador manualmente.",
 	"Notification.ScanComplete.Title": "Video Duplicate Finder",
 	"Notification.ScanComplete.Message": "Varredura concluída. {0} grupo(s) de duplicatas encontrado(s).",
 	"MainWindow.Settings.ScanScheduler": "Agendador de varredura",

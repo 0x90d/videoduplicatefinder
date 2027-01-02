@@ -488,6 +488,8 @@
 	"MainWindow.Settings.NotifyScheduledScanComplete": "Notifier lorsque l'analyse planifiée est terminée",
 	"MainWindow.Settings.NotifyOnScanComplete": "Notification bureau à la fin du scan",
 	"MainWindow.Settings.NotifyOnScanCompleteTooltip": "Envoie une notification bureau du système lorsqu'un scan est terminé. Utile quand l'application est réduite.",
+	"MainWindow.Settings.PreventSleepWhileScanning": "Empêcher la mise en veille de l'ordinateur pendant le scan",
+	"MainWindow.Settings.PreventSleepWhileScanningTooltip": "Empêche l'ordinateur de se mettre en veille de lui-même pendant un scan et pendant le chargement des miniatures. L'écran peut toujours s'éteindre et vous pouvez toujours mettre l'ordinateur en veille vous-même.",
 	"Notification.ScanComplete.Title": "Video Duplicate Finder",
 	"Notification.ScanComplete.Message": "Scan terminé. {0} groupe(s) de doublons trouvé(s).",
 	"MainWindow.Settings.ScanScheduler": "Planificateur d'analyse",

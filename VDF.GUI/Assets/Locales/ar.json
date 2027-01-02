@@ -493,6 +493,8 @@
 	"MainWindow.Settings.NotifyScheduledScanComplete": "إعلام عند اكتمال الفحص المجدول",
 	"MainWindow.Settings.NotifyOnScanComplete": "إعلام سطح المكتب عند اكتمال الفحص",
 	"MainWindow.Settings.NotifyOnScanCompleteTooltip": "إرسال إعلام سطح مكتب لنظام التشغيل عند انتهاء أي فحص. مفيد عندما يكون التطبيق مصغراً.",
+	"MainWindow.Settings.PreventSleepWhileScanning": "منع الكمبيوتر من الدخول في وضع السكون أثناء الفحص",
+	"MainWindow.Settings.PreventSleepWhileScanningTooltip": "يمنع الكمبيوتر من الدخول في وضع السكون تلقائياً أثناء الفحص وأثناء تحميل الصور المصغرة. لا يزال بإمكان الشاشة أن تنطفئ، ولا يزال بإمكانك وضع الكمبيوتر في وضع السكون بنفسك.",
 	"Notification.ScanComplete.Title": "أداة العثور على النسخ المكررة للفيديو",
 	"Notification.ScanComplete.Message": "اكتمل الفحص. تم العثور على {0} مجموعة مكررة.",
 	"MainWindow.Settings.ScanScheduler": "جدول الفحص",

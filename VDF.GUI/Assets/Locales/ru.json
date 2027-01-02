@@ -493,6 +493,8 @@
 	"MainWindow.Settings.NotifyScheduledScanComplete": "Уведомлять о завершении запланированного сканирования",
 	"MainWindow.Settings.NotifyOnScanComplete": "Уведомление рабочего стола при завершении сканирования",
 	"MainWindow.Settings.NotifyOnScanCompleteTooltip": "Отправлять уведомление ОС рабочего стола по завершении любого сканирования. Полезно, когда приложение свернуто.",
+	"MainWindow.Settings.PreventSleepWhileScanning": "Не давать компьютеру засыпать во время сканирования",
+	"MainWindow.Settings.PreventSleepWhileScanningTooltip": "Не даёт компьютеру самостоятельно переходить в спящий режим во время сканирования и загрузки миниатюр. Экран по-прежнему может отключаться, и вы по-прежнему можете сами перевести компьютер в спящий режим.",
 	"Notification.ScanComplete.Title": "Video Duplicate Finder",
 	"Notification.ScanComplete.Message": "Сканирование завершено. Найдено {0} групп(а/ы) дубликатов.",
 	"MainWindow.Settings.ScanScheduler": "Планировщик сканирования",

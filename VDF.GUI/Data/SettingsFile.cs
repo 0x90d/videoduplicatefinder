@@ -701,6 +701,11 @@ namespace VDF.GUI.Data {
 			get;
 			set => this.RaiseAndSetIfChanged(ref field, value);
 		}
+		[JsonPropertyName("PreventSleepWhileScanning")]
+		public bool PreventSleepWhileScanning {
+			get;
+			set => this.RaiseAndSetIfChanged(ref field, value);
+		} = true;
 
 		[JsonPropertyName("KeyboardShortcuts")]
 		public Dictionary<string, string> KeyboardShortcuts {

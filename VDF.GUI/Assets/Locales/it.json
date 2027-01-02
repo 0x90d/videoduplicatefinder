@@ -493,6 +493,8 @@
 	"MainWindow.Settings.NotifyScheduledScanComplete": "Notifica al termine della scansione programmata",
 	"MainWindow.Settings.NotifyOnScanComplete": "Notifica desktop al termine della scansione",
 	"MainWindow.Settings.NotifyOnScanCompleteTooltip": "Invia una notifica desktop al termine di ogni scansione. Utile quando l'app è ridotta a icona.",
+	"MainWindow.Settings.PreventSleepWhileScanning": "Impedisci la sospensione del computer durante la scansione",
+	"MainWindow.Settings.PreventSleepWhileScanningTooltip": "Evita che il computer entri da solo in sospensione durante una scansione e mentre si caricano le miniature. Lo schermo può comunque spegnersi e puoi sempre sospendere il computer manualmente.",
 	"Notification.ScanComplete.Title": "Video Duplicate Finder",
 	"Notification.ScanComplete.Message": "Scansione completata. Trovati {0} gruppi di duplicati.",
 	"MainWindow.Settings.ScanScheduler": "Pianificazione",
