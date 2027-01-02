@@ -69,11 +69,11 @@ public class SleepPreventionTests {
 			Assert.Contains("\0\0\0\0\0\0\0\0\u0004\0\0\0", call);
 			await Answer(stream, 'o', "/request", timeout.Token);
 
-			Task<int> closed = stream.ReadAsync(new byte[1], timeout.Token).AsTask();
+			Task closed = ReadUntilClosed(stream, timeout.Token);
 			await Task.Delay(200);
 			Assert.False(closed.IsCompleted);
 			hold.Dispose();
-			Assert.Equal(0, await closed);
+			await closed;
 		}
 		finally {
 			File.Delete(path);
@@ -102,6 +102,13 @@ public class SleepPreventionTests {
 			string answer = command.StartsWith("AUTH") ? $"OK {Guid.NewGuid():N}\r\n" : "ERROR\r\n";
 			await stream.WriteAsync(Encoding.ASCII.GetBytes(answer), ct);
 		}
+	}
+
+	static async Task ReadUntilClosed(Stream stream, CancellationToken ct) {
+		try {
+			Assert.Equal(0, await stream.ReadAsync(new byte[1], ct));
+		}
+		catch (IOException) { } // Windows reports the closed connection as a reset
 	}
 
 	/// <summary>The whole message as text, one character per byte.</summary>
